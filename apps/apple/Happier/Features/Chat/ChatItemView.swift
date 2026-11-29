@@ -265,39 +265,43 @@ private struct ThinkingRow: View {
     @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // The same line as a tool call or a work summary: icon, caption, chevron.
-            Button {
-                AppHaptics.light()
-                withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "brain")
-                        .font(.caption2)
-                        .frame(width: 14)
-                    Text("Thought process")
-                        .font(.caption.weight(.medium))
-                    DisclosureChevron(expanded: expanded)
-                    Spacer(minLength: 4)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 3)
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.pressable)
-            .accessibilityHint(expanded ? "Hides the thought process" : "Shows the thought process")
-            if expanded {
-                Text(message.text)
-                    .font(.footnote)
-                    .italic()
+        HStack {
+            // A thought bubble: the agent's gray, trailing off in small circles instead of a tail.
+            VStack(alignment: .leading, spacing: 5) {
+                // The same line as a tool call or a work summary: icon, caption, chevron.
+                Button {
+                    AppHaptics.light()
+                    withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "brain")
+                            .font(.caption2)
+                            .frame(width: 14)
+                        Text("Thought process")
+                            .font(.caption.weight(.medium))
+                        DisclosureChevron(expanded: expanded)
+                    }
                     .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .padding(.leading, 24)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityHint(expanded ? "Hides the thought process" : "Shows the thought process")
+                if expanded {
+                    Text(message.text)
+                        .font(.subheadline)
+                        .italic()
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, expanded ? 10 : 7)
+            .background(Color.agentBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .thoughtTrail()
+            Spacer(minLength: 40)
         }
-        .padding(.trailing, 40)
     }
 }
 

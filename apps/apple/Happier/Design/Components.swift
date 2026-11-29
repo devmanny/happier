@@ -373,16 +373,25 @@ struct TypingIndicator: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
             .background(Color.agentBubble, in: Capsule())
-            .background(alignment: .bottomLeading) {
-                // iMessage's typing bubble trails off in two small circles instead of a pointed tail.
-                ZStack(alignment: .bottomLeading) {
-                    Circle().fill(Color.agentBubble).frame(width: 13, height: 13).offset(x: 1, y: 2)
-                    Circle().fill(Color.agentBubble).frame(width: 6, height: 6).offset(x: -4, y: 8)
-                }
-            }
-            .padding(.leading, 4)
-            .padding(.bottom, 6)
+            .thoughtTrail()
             .accessibilityLabel("Agent is working")
+    }
+}
+
+extension View {
+    /// The trail of a bubble the agent has not said out loud (typing, thinking): two small circles
+    /// off its bottom-leading corner, as in iMessage's typing bubble and a comic's thought bubble,
+    /// in place of a message bubble's pointed tail.
+    func thoughtTrail() -> some View {
+        background(alignment: .bottomLeading) {
+            ZStack(alignment: .bottomLeading) {
+                Circle().fill(Color.agentBubble).frame(width: 13, height: 13).offset(x: 1, y: 2)
+                Circle().fill(Color.agentBubble).frame(width: 6, height: 6).offset(x: -4, y: 8)
+            }
+            .accessibilityHidden(true)
+        }
+        .padding(.leading, 4)
+        .padding(.bottom, 6)
     }
 }
 
