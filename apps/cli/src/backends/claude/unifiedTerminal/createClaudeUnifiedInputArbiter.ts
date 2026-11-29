@@ -1020,6 +1020,9 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
       providerAcceptanceByBatch.set(next, acceptance);
       headInputState = 'injecting';
       injectingProviderAcceptance = injectionAcceptance;
+      // Provider evidence for this attempt can be written as soon as the bytes reach the terminal,
+      // long before the injector finishes proving the composer cleared. Correlation windows open here.
+      const injectionStartedAtMs = nowMs();
       let result: TerminalInputInjectionResult;
       try {
         result = await opts.injectPrompt(
@@ -1066,7 +1069,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         pendingProviderAcceptance = injectionAcceptance;
         pendingAcceptanceCompletedCompaction = false;
         headInputState = 'awaiting_provider_acceptance';
-        opts.onProviderAcceptancePending?.(next, acceptance, result.at);
+        opts.onProviderAcceptancePending?.(next, acceptance, Math.min(injectionStartedAtMs, result.at));
         // Notify a successful injection at most once per batch. An ambiguous retry
         // re-injects the same batch; re-firing onPromptInjected would double-record
         // its accepted-echo bookkeeping and could suppress a later identical
@@ -1131,7 +1134,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         return;
       }
       if (failureAction.kind === 'retain_terminal_custody') {
-        opts.onProviderAcceptancePending?.(next, acceptance);
+        opts.onProviderAcceptancePending?.(next, acceptance, injectionStartedAtMs);
         if (providerAcceptedDuringInjection && queue[0] === next) {
           queue.shift();
           await acceptBatch(next, acceptance);

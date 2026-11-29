@@ -497,6 +497,7 @@ describe('createClaudeUnifiedInputArbiter', () => {
     expect(onProviderAcceptancePending).toHaveBeenCalledWith(
       expect.objectContaining({ userMessageLocalIds: ['after-write-local'] }),
       expect.objectContaining({ acceptedAs: 'new_turn' }),
+      10_000,
     );
     expect(onInjectionFailure).toHaveBeenCalledWith(expect.objectContaining({
       failureState: 'failed_ambiguous',

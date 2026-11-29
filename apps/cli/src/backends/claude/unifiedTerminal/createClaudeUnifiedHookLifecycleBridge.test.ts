@@ -369,6 +369,59 @@ describe('createClaudeUnifiedHookLifecycleBridge', () => {
     }
   });
 
+  it('accepts the exact prompt Happier injected as the first prompt after a native resume (incident cmvxboooo00r1ko0191208wlt)', async () => {
+    // A queued handoff prompt is delivered right after `claude --resume`. Its UserPromptSubmit is the
+    // first prompt hook of the resumed session; dropping it left the 117K replay prompt unaccepted
+    // once a slow post-submit screen check pushed transcript evidence out of its window.
+    let subscribedHook: ((data: SessionHookData) => void) | undefined;
+    const injectedBatch = { message: '<pasted_content id="3c5d">\nreplayed context\n\nmy question\n</pasted_content id="3c5d">' };
+    const confirmPromptAcceptedByProvider = vi.fn().mockResolvedValue(true);
+    const confirmPromptAcceptedByProviderIf = vi.fn(async (matcher: (batch: any) => boolean) => matcher(injectedBatch));
+    const onAcceptedPromptSubmitEvidence = vi.fn();
+    const bridge = createClaudeUnifiedHookLifecycleBridge({
+      subscribeClaudeSessionHooks: (callback) => {
+        subscribedHook = callback;
+        return () => { subscribedHook = undefined; };
+      },
+      arbiter: {
+        observeLifecycle: vi.fn(),
+        confirmPromptAcceptedByProvider,
+        confirmPromptAcceptedByProviderIf,
+        drainWhenSafe: vi.fn().mockResolvedValue(undefined),
+      },
+      completionQuiescenceMs: 0,
+      onAcceptedPromptSubmitEvidence,
+    });
+
+    try {
+      bridge.start({ abortSignal: new AbortController().signal });
+      const hook = subscribedHook;
+      if (typeof hook !== 'function') throw new Error('Claude session hook subscription was not registered');
+      hook({ hook_event_name: 'SessionStart', session_id: 'claude-session-id', source: 'resume' });
+      hook({
+        hook_event_name: 'UserPromptSubmit',
+        session_id: 'claude-session-id',
+        prompt_id: 'resumed-prompt-id',
+        prompt: 'replayed context\n\nmy question',
+      });
+
+      await vi.waitFor(() => expect(onAcceptedPromptSubmitEvidence).toHaveBeenCalledWith({
+        batch: injectedBatch,
+        promptId: 'resumed-prompt-id',
+        sessionId: 'claude-session-id',
+      }));
+      expect(confirmPromptAcceptedByProviderIf).toHaveBeenCalledWith(expect.any(Function), 'prompt_submit');
+      // Claude's own continuation prompt carries no Happier identity: the identity-free rule stays off.
+      hook({ hook_event_name: 'SessionStart', session_id: 'claude-session-id', source: 'resume' });
+      confirmPromptAcceptedByProviderIf.mockResolvedValueOnce(false);
+      hook({ hook_event_name: 'UserPromptSubmit', session_id: 'claude-session-id', prompt: 'Continue from where you left off.' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(confirmPromptAcceptedByProvider).not.toHaveBeenCalled();
+    } finally {
+      bridge.dispose();
+    }
+  });
+
   it('waits for async provider prompt start before completing a terminal-originated turn', async () => {
     let subscribedHook: ((data: SessionHookData) => void) | undefined;
     let resolveProviderStarted: (() => void) | undefined;

@@ -368,7 +368,9 @@ The brief is produced by `buildSessionAgentTransitionActivationBrief`, which
 composes the transition-specific inputs and delegates retrieval, budget,
 escaping and framing to the canonical Replay seed owner. It is carried in
 `metadata.replaySeedV1` and prefixed onto the first provider-accepted prompt by
-the existing seed owner; `seedText` is blanked the instant the target accepts it.
+the existing seed owner; `seedText` is blanked the instant the target accepts it,
+or when a replacement Claude runner settles an inherited delivery whose prompt
+carried that seed.
 
 The frame is built with continuity `same_session_agent_change` — deliberately
 not `previous_session`, which would print this Session's own id as its

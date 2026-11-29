@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { buildHappierReplayPromptFromDialog } from '@happier-dev/agents';
+
 import type { InheritedUncertainPendingDelivery } from '@/api/session/sessionClientPort';
 import {
   classifyClaudeInheritedPendingDelivery,
@@ -32,6 +34,13 @@ const assistant = (atMs: number) => ({
 const CREATED = Date.parse('2026-11-10T16:36:31.459Z');
 const RESTART = Date.parse('2026-11-10T16:57:34.000Z');
 const PROMPT = 'Acabo de reiniciar la MAC, revisa si llegó todo';
+// The seed a handoff prefixes to the target's first prompt, quoting the earlier conversation.
+const replaySeed = (quoted: string) => buildHappierReplayPromptFromDialog({
+  previousSessionId: 'sess_prev',
+  strategy: 'recent_messages',
+  recentMessagesCount: 10,
+  dialog: [{ role: 'User', createdAt: 1, text: quoted }, { role: 'Assistant', createdAt: 2, text: 'listo' }],
+});
 
 function classify(rows: readonly unknown[], overrides: Partial<Parameters<typeof classifyClaudeInheritedPendingDelivery>[0]> = {}) {
   return classifyClaudeInheritedPendingDelivery({
@@ -88,6 +97,19 @@ describe('classifyClaudeInheritedPendingDelivery', () => {
     expect(classify([userPrompt(`${PROMPT}\n\n<happier_session_reference>\n- session id: s2\n</happier_session_reference>`, CREATED + 1_000)])).toBe('received');
     // A different, longer message that merely starts with the same words is not this prompt.
     expect(classify([userPrompt(`${PROMPT}\n\nY además revisa los logs`, CREATED + 1_000)])).toBe('undetermined');
+  });
+
+  it('recognizes the first prompt after a handoff, which carries the replay seed before it (incident cmvxboooo00r1ko0191208wlt)', () => {
+    const board = '[Happier · your open tasks (update them with tarea_actualizar and their id).]\n- t1 Publicar build';
+    // Claude wraps the whole paste; the seed quotes the earlier conversation, this prompt included.
+    const wrapped = (text: string) => `\n\n<pasted_content id="3c5d">\n${text}\n</pasted_content id="3c5d">\n`;
+    const seed = replaySeed(PROMPT);
+    expect(classify([userPrompt(wrapped(`${seed}\n\n${PROMPT}`), CREATED + 1_000)])).toBe('received');
+    expect(classify([userPrompt(wrapped(`${seed}\n\n${PROMPT}\n\n${board}`), CREATED + 1_000)])).toBe('received');
+    // Another prompt after the same seed only quotes this one.
+    expect(classify([userPrompt(`${seed}\n\notra pregunta`, CREATED + 1_000)])).toBe('undetermined');
+    // Only Happier's own seed may precede the stored text.
+    expect(classify([userPrompt(`Texto previo cualquiera\n\n${PROMPT}`, CREATED + 1_000)])).toBe('undetermined');
   });
 
   it('is not received when the dead predecessor never consumed it, even if its native queue held it', () => {
@@ -186,6 +208,33 @@ describe('recoverClaudeUnifiedInheritedPendingDeliveries', () => {
     expect(port.settleInheritedPendingDeliveryAccepted).toHaveBeenCalledWith('consumed');
     expect(port.redeliverInheritedPendingDelivery).toHaveBeenCalledTimes(1);
     expect(port.redeliverInheritedPendingDelivery).toHaveBeenCalledWith('lost');
+  });
+
+  it('retires the replay seed a settled handoff prompt carried, and never a seed it did not carry', async () => {
+    const seed = replaySeed('lo anterior');
+    const path = await transcript([assistant(CREATED - 1_000), userPrompt(`${seed}\n\nprimero`, CREATED + 10_000)]);
+    const seedMetadata = (seedText: string) => ({
+      replaySeedV1: { v: 1, seedText, sourceSessionId: 'sess_prev', sourceCutoffSeqInclusive: 4, createdAtMs: 1 },
+    });
+    const recover = async (initial: ReturnType<typeof seedMetadata>) => {
+      let metadata: unknown = initial;
+      const port = {
+        ...client([inherited('handoff', 'primero')]),
+        updateMetadata: vi.fn(async (updater: (current: any) => any) => { metadata = updater(metadata); }),
+      };
+      const decisions = await recoverClaudeUnifiedInheritedPendingDeliveries({
+        client: port, transcriptPath: path, predecessorConfirmedDead: true, evidenceBeforeMs: RESTART,
+      });
+      return { decisions, metadata };
+    };
+
+    const delivered = await recover(seedMetadata(seed));
+    expect(delivered.decisions).toEqual([{ localId: 'handoff', verdict: 'received', outcome: 'settled' }]);
+    expect(delivered.metadata).toMatchObject({ replaySeedV1: { seedText: '', appliedToLocalId: 'handoff' } });
+
+    // A later handoff's seed is still owed to the provider.
+    const newer = replaySeed('otra conversación');
+    expect((await recover(seedMetadata(newer))).metadata).toEqual(seedMetadata(newer));
   });
 
   it('does not settle an ordinary row behind one still unresolved, which the server would refuse', async () => {

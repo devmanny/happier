@@ -74,7 +74,14 @@ Hookless discovery identifies the main transcript without settling Pending; its
 newly created transcript enters that same ordered live importer from the first row.
 The queued indicator and exact-row interrupt action remain owned by terminal
 custody until that acceptance. Prompts injected to start a new turn may still use
-their exact submission hook as acceptance evidence.
+their exact submission hook as acceptance evidence, including the first prompt
+hook after a native resume: Claude's own continuation prompt there never settles
+a delivery through the identity-free hook rule, but exact text still names the
+prompt Happier wrote. Transcript correlation for an attempt opens when its
+injection starts, not when the injector finishes proving the composer cleared, so
+a slow post-submit screen check cannot leave the prompt's own row outside the
+echo window. Both gaps together left a 117K-character handoff prompt unaccepted
+for 40 minutes under heavy swap (incident `cmvxboooo00r1ko0191208wlt`).
 
 In development source, identical unresolved Claude terminal attempts remain
 ambiguous: transcript text and a new provider UUID cannot identify a Pending
@@ -315,8 +322,13 @@ megabytes). Only rows between the row's creation and this runtime's start count:
 
 - exactly one main-chain consumption of the exact prompt (a user prompt or a
   consumed `queued_command`; the stored text, optionally followed by the
-  provider-only context Happier appends) settles the row through the ordinary
-  accepted settlement, so it commits to the transcript with its `localId`;
+  provider-only context Happier appends, and on the first prompt after a handoff
+  preceded by the replay seed) settles the row through the ordinary accepted
+  settlement, so it commits to the transcript with its `localId`. A settled row
+  that carried the seed also retires it, as provider acceptance does in a live
+  runner, when the session's live seed is the one that prompt carried; otherwise
+  the next prompt carried the whole seed again (incident `cmvxboooo00r1ko0191208wlt`,
+  28 Nov 2026);
 - no consumption at all, in a transcript that already existed when the row was
   created and once the predecessor's terminal host is gone, sends the row again once
   through `delivery/send-as-new`. A prompt only held in Claude's native queue

@@ -651,11 +651,11 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
           if (!sidechain) observeCompactionCompleted();
         } else if (hookEventName === 'UserPromptSubmit') {
           const taskNotification = isClaudeTaskNotificationUserPromptHook(data);
-          if (!sidechain && nativeResumeContinuationPending && !taskNotification) {
-            nativeResumeContinuationPending = false;
-            opts.onTrustedProviderProgress?.();
-            observeProviderPromptStarted();
-          } else if (!sidechain && !taskNotification) {
+          if (!sidechain && !taskNotification) {
+            // The first prompt after a native resume may be Claude's own continuation. It carries no
+            // Happier identity, so it never settles a delivery by the identity-free rule below; its
+            // exact text still accepts the one prompt Happier injected with that text.
+            const nativeResumeContinuation = nativeResumeContinuationPending;
             nativeResumeContinuationPending = false;
             opts.onTrustedProviderProgress?.();
             observeProviderPromptStarted();
@@ -682,7 +682,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
                   sessionId,
                 });
               }).catch(() => undefined);
-            } else {
+            } else if (!nativeResumeContinuation) {
               // Hooks without prompt identity can retain the legacy non-Pending confirmation only.
               // They are not sufficient to choose a durable Pending localId.
               void opts.arbiter.confirmPromptAcceptedByProvider().catch(() => undefined);

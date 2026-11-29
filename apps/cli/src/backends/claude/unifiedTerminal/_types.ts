@@ -49,6 +49,7 @@ export type ClaudeUnifiedPromptAcceptedHandler<Mode = unknown> = (
 export type ClaudeUnifiedPromptProviderAcceptancePendingHandler<Mode = unknown> = (
   batch: ClaudeUnifiedPromptBatch<Mode>,
   acceptance: ClaudeUnifiedPromptAcceptance,
+  /** When this attempt's bytes could first have reached the provider: the injection start. */
   observedAtMs?: number | undefined,
 ) => void;
 
