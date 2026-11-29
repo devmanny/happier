@@ -325,6 +325,7 @@ export function query(config: {
 	            fallbackModel,
 	            strictMcpConfig,
 	            includeHookEvents,
+	            includePartialMessages,
 	            canCallTool,
 	            settingsPath,
 	            extraArgs,
@@ -352,6 +353,7 @@ export function query(config: {
 	    if (resume) args.push('--resume', resume)
 	    if (strictMcpConfig) args.push('--strict-mcp-config')
 	    if (includeHookEvents) args.push('--include-hook-events')
+	    if (includePartialMessages) args.push('--include-partial-messages')
 	    // Omit `--permission-mode default` so the Claude CLI honors the user's
 	    // `permissions.defaultMode` from `.claude/settings.json` (user/project/local).
 	    // Any non-'default' mode still wins, overriding settings.json as before.

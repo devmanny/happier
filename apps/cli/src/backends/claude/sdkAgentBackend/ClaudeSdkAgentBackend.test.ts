@@ -25,7 +25,11 @@ const emitToolFlow = process.env.FAKE_CLAUDE_EMIT_TOOL_FLOW === '1';
 const emitWriteFlow = process.env.FAKE_CLAUDE_EMIT_WRITE_FLOW === '1';
 const emitDiffFlow = process.env.FAKE_CLAUDE_EMIT_DIFF_FLOW === '1';
 const emitUsage = process.env.FAKE_CLAUDE_EMIT_USAGE === '1';
+const interruptLateSuccess = process.env.FAKE_CLAUDE_INTERRUPT_LATE_SUCCESS === '1';
 
+// Mirrors Claude Code 2.1.326 stream-json (observed 2026-11-29): every user message gets exactly one
+// result, and num_turns counts the model round-trips for that one message (1 plain, 2 with a tool),
+// not a session-cumulative ordinal.
 let turn = 0;
 let didInit = false;
 let didCompact = false;
@@ -33,8 +37,28 @@ let didCompact = false;
 const args = process.argv.slice(2);
 const resumeIdx = args.findIndex((a) => a === '--resume' || a === '-r');
 const isResuming = resumeIdx >= 0;
+const includePartialMessages = args.includes('--include-partial-messages');
 // Use UUID-like values to mirror real Claude Code behavior.
 const sessionId = isResuming ? '1433467f-ff14-4292-b5b2-2aac77a808f0' : 'aada10c6-9299-4c45-abc4-91db9c0f935d';
+
+function writeStreamEvent(event) {
+  process.stdout.write(JSON.stringify({ type: 'stream_event', event, parent_tool_use_id: null, session_id: sessionId }) + '\\n');
+}
+
+// Real Claude Code only emits stream_event partials with --include-partial-messages, ahead of the
+// complete assistant message that carries the same text.
+function emitAssistantText(text) {
+  if (includePartialMessages) {
+    writeStreamEvent({ type: 'message_start', message: { role: 'assistant', content: [] } });
+    writeStreamEvent({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+    const middle = Math.ceil(text.length / 2);
+    writeStreamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(0, middle) } });
+    writeStreamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(middle) } });
+    writeStreamEvent({ type: 'content_block_stop', index: 0 });
+    writeStreamEvent({ type: 'message_stop' });
+  }
+  process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\\n');
+}
 
 // Claude Code stream-json emits an init message that includes the effective session id.
 process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId }) + '\\n');
@@ -50,8 +74,13 @@ const rl = readline.createInterface({ input: process.stdin });
       // Acknowledge the interrupt so the query wrapper unblocks, then emit a non-success result
       // to signal turn cancellation (mirrors real Claude Code behavior closely enough for tests).
       process.stdout.write(JSON.stringify({ type: 'control_response', response: { request_id: msg.request_id, subtype: 'success' } }) + '\\n');
-      if (hangTurn && turn === 1) {
-        process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error', result: 'INTERRUPTED', num_turns: turn, total_cost_usd: 0, usage: undefined, duration_ms: 1, duration_api_ms: 1, is_error: true, session_id: sessionId }) + '\\n');
+      if (hangTurn && turn === 1 && interruptLateSuccess) {
+        // The turn was already finishing when the interrupt landed: its text and success result
+        // still arrive, after the caller has cancelled it.
+        emitAssistantText('LATE_' + turn);
+        process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'LATE_' + turn, num_turns: 1, total_cost_usd: 0, usage: undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
+      } else if (hangTurn && turn === 1) {
+        process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error', result: 'INTERRUPTED', num_turns: 1, total_cost_usd: 0, usage: undefined, duration_ms: 1, duration_api_ms: 1, is_error: true, session_id: sessionId }) + '\\n');
       }
       return;
 	    }
@@ -84,7 +113,7 @@ const rl = readline.createInterface({ input: process.stdin });
       const behavior = msg2.response.response && msg2.response.response.behavior;
       const label = behavior === 'allow' ? 'TOOL_ALLOWED' : 'TOOL_DENIED';
       process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: label }] } }) + '\\n');
-      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: turn, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: 2, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
     };
     rl.on('line', onControl);
     return;
@@ -97,7 +126,7 @@ const rl = readline.createInterface({ input: process.stdin });
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'read', input: { path: 'README.md' } }] } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'OK' }] } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'TOOL_DONE' }] } }) + '\\n');
-    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: turn, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: 2, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
     return;
   }
   if (emitWriteFlow && turn === 1) {
@@ -105,7 +134,7 @@ const rl = readline.createInterface({ input: process.stdin });
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'Edit', input: { file_path: 'src/app.ts', old_string: 'old', new_string: 'new' } }] } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'OK', is_error: false }] } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'WRITE_DONE' }] } }) + '\\n');
-    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: turn, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: 2, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
     return;
   }
   if (emitDiffFlow && turn === 1) {
@@ -113,16 +142,16 @@ const rl = readline.createInterface({ input: process.stdin });
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'Diff', input: { files: [{ file_path: 'src/diff.ts', oldText: 'before', newText: 'after' }] } }] } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'OK', is_error: false }] } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'DIFF_DONE' }] } }) + '\\n');
-    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: turn, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: 2, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
     return;
   }
   if (multiChunk) {
-    process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'FAKE_ASSIST_' + turn + '_A' }] } }) + '\\n');
-    process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'FAKE_ASSIST_' + turn + '_B' }] } }) + '\\n');
+    emitAssistantText('FAKE_ASSIST_' + turn + '_A');
+    emitAssistantText('FAKE_ASSIST_' + turn + '_B');
   } else {
-    process.stdout.write(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'FAKE_ASSIST_' + turn }] } }) + '\\n');
+    emitAssistantText('FAKE_ASSIST_' + turn);
   }
-  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: turn, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'DONE_' + turn, num_turns: 1, total_cost_usd: emitUsage ? 0.123 : 0, usage: emitUsage ? { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } : undefined, duration_ms: 1, duration_api_ms: 1, is_error: false, session_id: sessionId }) + '\\n');
 });
 rl.on('close', () => process.exit(0));
 `;
@@ -154,6 +183,7 @@ async function withFakeClaudeBackend(
     emitWriteFlow?: boolean;
     emitDiffFlow?: boolean;
     emitUsage?: boolean;
+    interruptLateSuccess?: boolean;
     modelId?: string;
     includeLogPath?: boolean;
     env?: Record<string, string>;
@@ -192,6 +222,7 @@ async function withFakeClaudeBackend(
     process.env.FAKE_CLAUDE_EMIT_WRITE_FLOW = params.emitWriteFlow ? '1' : '0';
     process.env.FAKE_CLAUDE_EMIT_DIFF_FLOW = params.emitDiffFlow ? '1' : '0';
     process.env.FAKE_CLAUDE_EMIT_USAGE = params.emitUsage ? '1' : '0';
+    process.env.FAKE_CLAUDE_INTERRUPT_LATE_SUCCESS = params.interruptLateSuccess ? '1' : '0';
 
     const { ClaudeSdkAgentBackend } = await import('./ClaudeSdkAgentBackend');
     backend = new ClaudeSdkAgentBackend({
@@ -244,6 +275,7 @@ describe('ClaudeSdkAgentBackend', () => {
     delete process.env.FAKE_CLAUDE_EMIT_WRITE_FLOW;
     delete process.env.FAKE_CLAUDE_EMIT_DIFF_FLOW;
     delete process.env.FAKE_CLAUDE_EMIT_USAGE;
+    delete process.env.FAKE_CLAUDE_INTERRUPT_LATE_SUCCESS;
     if (originalDebug === undefined) {
       delete process.env.DEBUG;
     } else {
@@ -819,6 +851,72 @@ describe('ClaudeSdkAgentBackend', () => {
 
         expect(settled.startsWith('rejected:')).toBe(true);
         expect(seen.join(' ')).toContain('FAKE_ASSIST_2');
+      },
+    );
+  });
+
+  it('drops the late text and result of a cancelled turn so they neither settle nor leak into the next turn', async () => {
+    delete process.env.DEBUG;
+
+    await withFakeClaudeBackend(
+      {
+        dirPrefix: 'happier-claude-sdk-cancel-late-',
+        permissionPolicy: 'no_tools',
+        hangTurn: true,
+        interruptLateSuccess: true,
+      },
+      async ({ backend }) => {
+        const { sessionId } = await backend.startSession();
+        await backend.sendPrompt(sessionId, 'this will hang');
+        const firstCompletion = (backend as any).waitForResponseComplete().catch(() => undefined);
+
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        await backend.cancel(sessionId);
+        await firstCompletion;
+
+        const outputs: Array<{ textDelta?: string; fullText?: string }> = [];
+        backend.onMessage((msg: any) => {
+          if (msg.type === 'model-output') outputs.push(msg);
+        });
+
+        await backend.sendPrompt(sessionId, 'second turn');
+        await (backend as any).waitForResponseComplete(5_000);
+
+        const fullTexts = outputs.flatMap((msg) => (typeof msg.fullText === 'string' ? [msg.fullText] : []));
+        const streamed = outputs.map((msg) => msg.textDelta ?? '').join('');
+        expect(fullTexts.at(-1)).toBe('FAKE_ASSIST_2');
+        expect(streamed).toBe('FAKE_ASSIST_2');
+      },
+    );
+  });
+
+  it('streams Claude partial text as textDelta in order, adding up to the turn fullText', async () => {
+    delete process.env.DEBUG;
+
+    await withFakeClaudeBackend(
+      {
+        dirPrefix: 'happier-claude-sdk-deltas-',
+        permissionPolicy: 'no_tools',
+        multiChunk: true,
+      },
+      async ({ backend }) => {
+        const deltas: string[] = [];
+        const fullTexts: string[] = [];
+        backend.onMessage((msg: any) => {
+          if (msg.type !== 'model-output') return;
+          if (typeof msg.textDelta === 'string') deltas.push(msg.textDelta);
+          if (typeof msg.fullText === 'string') fullTexts.push(msg.fullText);
+        });
+
+        const { sessionId } = await backend.startSession();
+        await backend.sendPrompt(sessionId, 'hi');
+        await (backend as any).waitForResponseComplete(5_000);
+
+        // Two assistant messages, each streamed in two parts: the voice agent can speak the first
+        // part while Claude is still writing the rest.
+        expect(deltas.filter((delta) => delta.trim().length > 0)).toHaveLength(4);
+        expect(fullTexts.at(-1)).toBe('FAKE_ASSIST_1_A\nFAKE_ASSIST_1_B');
+        expect(deltas.join('')).toBe(fullTexts.at(-1));
       },
     );
   });
