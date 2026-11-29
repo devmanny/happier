@@ -343,6 +343,7 @@ private struct ChatConversationContent: View, Equatable {
                 }
             } else {
             VStack(spacing: 0) {
+            OidoListeningBar(sessionId: sessionId)
             if MessageSpeaker.shared.showsPlayer(in: sessionId) {
                 SpeechControls()
                     .padding(.top, 6)
@@ -825,6 +826,7 @@ private struct SessionToolbar: ViewModifier {
     let details: SessionDetailsMenu.Details
     /// The tasks linked to this session (iPhone, from the ⓘ menu).
     @State private var showSessionTasks = false
+    @State private var showOidoListen = false
     @Binding var showActivity: Bool
     @Binding var finding: Bool
     @Binding var pinnedToEnd: Bool
@@ -876,6 +878,9 @@ private struct SessionToolbar: ViewModifier {
                 }
             }
             .modifier(RenameSessionAlert(session: $renaming))
+            .sheet(isPresented: $showOidoListen) {
+                OidoListenSheet(sessionId: sessionId)
+            }
             .sheet(isPresented: $showSessionTasks) {
                 TasksView(openSessionId: sessionId, onlyThisSession: true)
             }
@@ -919,6 +924,7 @@ private struct SessionToolbar: ViewModifier {
         case .search: startFinding()
         case .background: AppHaptics.light(); showActivity = true
         case .sessionTasks: AppHaptics.light(); showSessionTasks = true
+        case .listenWithOido: AppHaptics.light(); showOidoListen = true
         case .toggleReadAloud:
             AppHaptics.light()
             MessageSpeaker.shared.toggleAutoRead(sessionId, store: store)
@@ -1157,7 +1163,7 @@ private struct SessionDetailsMenu: View, Equatable {
     }
 
     enum Action {
-        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud
+        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido
         case folderColor(AccountSettings.FolderColor?)
     }
 
@@ -1207,6 +1213,8 @@ private struct SessionDetailsMenu: View, Equatable {
                 }
                 // This session's tab in the integrated browser, where its agent browses.
                 Button("Browser", systemImage: "safari") { perform(.browser) }
+                // What a device hears, sent here every minute and a half for feedback.
+                Button("Listen with Oído…", systemImage: "ear.badge.waveform") { perform(.listenWithOido) }
             }
             if details.loaded {
                 // The session itself: its name and the ids other tools know it by.

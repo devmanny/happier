@@ -2,11 +2,19 @@ import AVFoundation
 import HappierKit
 import os
 
-/// Oído's ear on the app's microphone (`Microphone`, shared with dictation): the input converted
-/// to 16 kHz mono and fed to an `OidoPipeline` on its own queue (the tap's thread must not encode
-/// or write files). While a call or another app has the microphone, the stream ends there, so what
-/// was heard is chunked and queued, and a new one starts when the audio comes back.
+/// Oído's ear on the app's microphone (`Microphone`, shared with dictation) or, on the Mac, on
+/// what it plays (`SystemAudioTap`: a call's other side): the input converted to 16 kHz mono and
+/// fed to an `OidoPipeline` on its own queue (the tap's thread must not encode or write files).
+/// While a call or another app has the microphone, the stream ends there, so what was heard is
+/// chunked and queued, and a new one starts when the audio comes back.
 final class OidoCapture: @unchecked Sendable {
+    enum Input {
+        case microphone
+        #if os(macOS)
+        case systemAudio
+        #endif
+    }
+
     struct Snapshot: Sendable {
         var levelDBFS: Float
         var hearingSpeech: Bool
@@ -16,6 +24,7 @@ final class OidoCapture: @unchecked Sendable {
     /// Everything below is touched only on this queue.
     private let queue = DispatchQueue(label: "dev.happier.oido.capture", qos: .userInitiated)
     private let pipeline: OidoPipeline
+    private let input: Input
     private let onChunks: @Sendable (Int) -> Void
     private let onSnapshot: @Sendable (Snapshot) -> Void
     private let onPhase: @Sendable (MicrophoneRecovery.Phase) -> Void
@@ -23,15 +32,19 @@ final class OidoCapture: @unchecked Sendable {
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Oido.sampleRate), channels: 1, interleaved: false)!
 
     private var microphone: Microphone.Tap?
+    #if os(macOS)
+    private var systemAudio: SystemAudioTap?
+    #endif
     private var stopped = false
     private var converter: AVAudioConverter?
     private var samplesInStream = 0
     private var streamStart = Date()
     private var lastSnapshot = Date.distantPast
 
-    init(pipeline: OidoPipeline, onChunks: @escaping @Sendable (Int) -> Void, onSnapshot: @escaping @Sendable (Snapshot) -> Void,
+    init(pipeline: OidoPipeline, input: Input = .microphone, onChunks: @escaping @Sendable (Int) -> Void, onSnapshot: @escaping @Sendable (Snapshot) -> Void,
          onPhase: @escaping @Sendable (MicrophoneRecovery.Phase) -> Void, onFailure: @escaping @Sendable (String) -> Void) {
         self.pipeline = pipeline
+        self.input = input
         self.onChunks = onChunks
         self.onSnapshot = onSnapshot
         self.onPhase = onPhase
@@ -41,6 +54,18 @@ final class OidoCapture: @unchecked Sendable {
     /// Starts listening. The microphone may be busy (a call): it comes to Oído once it's free, and
     /// `onPhase` says when.
     func start() async throws {
+        #if os(macOS)
+        if case .systemAudio = input {
+            let tap = SystemAudioTap()
+            try tap.start { [weak self] buffer in self?.receive(buffer) }
+            let keep = queue.sync {
+                if !stopped { systemAudio = tap }
+                return !stopped
+            }
+            if keep { onPhase(.running) } else { tap.stop() }
+            return
+        }
+        #endif
         let microphone = try await Microphone.shared.attach(.listening, onBuffer: { [weak self] buffer in
             self?.receive(buffer)
         }, onPhase: { [weak self] phase in
@@ -63,6 +88,14 @@ final class OidoCapture: @unchecked Sendable {
             return microphone
         }
         if let microphone { Microphone.shared.detach(microphone) }
+        #if os(macOS)
+        let systemAudio = queue.sync {
+            let tap = self.systemAudio
+            self.systemAudio = nil
+            return tap
+        }
+        systemAudio?.stop()
+        #endif
         queue.sync {
             converter = nil
             endStream()

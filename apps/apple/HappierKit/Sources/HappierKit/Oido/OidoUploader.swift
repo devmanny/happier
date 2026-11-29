@@ -238,9 +238,9 @@ public actor OidoUploader {
     }
 }
 
-enum OidoHash {
+public enum OidoHash {
     /// Lowercase hex, as the daemon and the inbox compare it.
-    static func sha256(_ data: Data) -> String {
+    public static func sha256(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

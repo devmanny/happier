@@ -785,12 +785,21 @@ struct TasksView: View {
                 }
                 store.tasksRequest = nil
             }
-            .searchable(text: $query, prompt: "Search Tasks")
             .modifier(TasksTitle(presentation: presentation, title: onlyThisSession ? "Session Tasks" : "Tasks"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar {
+            .modifier(TasksControls(presentation: presentation, query: $query) {
+                // The panel keeps its controls to itself: in the window's bar they mixed with the
+                // open conversation's, and nobody could tell which were whose.
+                TasksPanelControls(query: $query) {
+                    filterMenu
+                } more: {
+                    selectButton(canSelect: !sections.isEmpty)
+                } add: {
+                    newTaskButton
+                }
+            } toolbar: {
                 if presentation == .sheet {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") { dismiss() }
@@ -798,28 +807,11 @@ struct TasksView: View {
                 }
                 ToolbarItem(placement: .primaryAction) { filterMenu }
                 ToolbarItem(placement: .primaryAction) {
-                    Button(selecting ? "Done" : "Select") {
-                        AppHaptics.light()
-                        withAnimation(.smooth) { selecting.toggle() }
-                        selection = []
-                    }
-                    .disabled(!selecting && sections.isEmpty)
+                    Button(selecting ? "Done" : "Select") { toggleSelecting() }
+                        .disabled(!selecting && sections.isEmpty)
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    if let thisSession {
-                        Menu {
-                            Button("New Task for This Session", systemImage: "plus") { create(for: thisSession) }
-                            Button("Assign Existing Task Here…", systemImage: "arrow.down.to.line") { assigningExisting = true }
-                            Divider()
-                            Button("New Task", systemImage: "checklist") { create(for: newTaskAssignee) }
-                        } label: {
-                            Label("New Task", systemImage: "plus")
-                        }
-                    } else {
-                        Button("New Task", systemImage: "plus") { create(for: newTaskAssignee) }
-                    }
-                }
-            }
+                ToolbarItem(placement: .primaryAction) { newTaskButton }
+            })
             .sheet(item: Binding(get: { creating.map(PresetAssignee.init) }, set: { creating = $0?.assignee })) { preset in
                 NewTaskSheet(assignee: preset.assignee, openSessionId: openSessionId)
                     #if os(macOS)
@@ -829,6 +821,48 @@ struct TasksView: View {
             .sheet(isPresented: $assigningExisting) {
                 if let thisSession { TaskPickerSheet(assignee: thisSession) }
             }
+        }
+    }
+
+    private func toggleSelecting() {
+        AppHaptics.light()
+        withAnimation(.smooth) { selecting.toggle() }
+        selection = []
+    }
+
+    /// The panel's "…": Select, or Done while selecting.
+    @ViewBuilder
+    private func selectButton(canSelect: Bool) -> some View {
+        if selecting {
+            Button("Done") { toggleSelecting() }
+                .buttonStyle(.glassProminent)
+        } else {
+            Menu {
+                Button("Select", systemImage: "checkmark.circle") { toggleSelecting() }
+                    .disabled(!canSelect)
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .menuIndicator(.hidden)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+        }
+    }
+
+    @ViewBuilder
+    private var newTaskButton: some View {
+        if let thisSession {
+            Menu {
+                Button("New Task for This Session", systemImage: "plus") { create(for: thisSession) }
+                Button("Assign Existing Task Here…", systemImage: "arrow.down.to.line") { assigningExisting = true }
+                Divider()
+                Button("New Task", systemImage: "checklist") { create(for: newTaskAssignee) }
+            } label: {
+                Label("New Task", systemImage: "plus")
+            }
+        } else {
+            Button("New Task", systemImage: "plus") { create(for: newTaskAssignee) }
         }
     }
 
@@ -1010,6 +1044,53 @@ struct TasksView: View {
             Label("Filter", systemImage: assignee == .all && status == .open && !showCompleted && !showArchived
                   ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }
+    }
+}
+
+/// The sheet searches and acts from its bar; the panel, from a row of its own at its top.
+private struct TasksControls<Panel: View, Bar: ToolbarContent>: ViewModifier {
+    let presentation: TasksPresentation
+    @Binding var query: String
+    @ViewBuilder let panel: () -> Panel
+    @ToolbarContentBuilder let toolbar: () -> Bar
+
+    func body(content: Content) -> some View {
+        if presentation == .panel {
+            content.safeAreaInset(edge: .top, spacing: 0) { panel() }
+        } else {
+            content
+                .searchable(text: $query, prompt: "Search Tasks")
+                .toolbar(content: toolbar)
+        }
+    }
+}
+
+/// The Tasks panel's own row: search, filter, more (Select) and new task.
+private struct TasksPanelControls<Filter: View, More: View, Add: View>: View {
+    @Binding var query: String
+    @ViewBuilder let filter: () -> Filter
+    @ViewBuilder let more: () -> More
+    @ViewBuilder let add: () -> Add
+
+    var body: some View {
+        HStack(spacing: 8) {
+            PanelSearchField(prompt: "Search Tasks", text: $query)
+            filter()
+                .labelStyle(.iconOnly)
+                .menuIndicator(.hidden)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+            more()
+            add()
+                .labelStyle(.iconOnly)
+                .menuIndicator(.hidden)
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.circle)
+        }
+        .controlSize(.regular)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 }
 

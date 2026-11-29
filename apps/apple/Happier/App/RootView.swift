@@ -235,19 +235,22 @@ struct MainView: View {
             detail
                 .inspector(isPresented: Binding(get: { tasksPanelAvailable && tasksPanelOpen },
                                                 set: { open in if tasksPanelAvailable { tasksPanelOpen = open } })) {
-                    TasksView(presentation: .panel, openSessionId: openSessionId)
+                    RightPanelView(openSessionId: openSessionId)
                         .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
                 }
                 .toolbar {
                     if tasksPanelAvailable {
+                        // Its own capsule, apart from the conversation's buttons: it opens the
+                        // panel (Tasks and Oído), it isn't one of the chat's.
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
                         ToolbarItem(placement: .primaryAction) {
                             Button {
                                 AppHaptics.light()
                                 tasksPanelOpen.toggle()
                             } label: {
-                                Label(tasksPanelOpen ? "Hide Tasks" : "Show Tasks", systemImage: "checklist")
+                                Label(tasksPanelOpen ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right")
                             }
-                            .help(Text(tasksPanelOpen ? "Hide Tasks" : "Show Tasks"))
+                            .help(Text(tasksPanelOpen ? "Hide Tasks and Oído" : "Show Tasks and Oído"))
                             .keyboardShortcut("t", modifiers: [.command, .option])
                         }
                     }

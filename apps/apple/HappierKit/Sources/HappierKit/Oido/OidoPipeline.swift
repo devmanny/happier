@@ -13,10 +13,23 @@ public final class OidoPipeline {
         public var maxSpanSeconds: Double = 600
         public var flushAfterSilenceSeconds: Double = 45
         public var silenceFloorDBFS: Float = -60
+        /// Short chunks cut at pauses, for a live transcript (nil: the all-day chunks above).
+        public var conversation: OidoConversationTiming?
+        public var speaker: String?
 
         public init(deviceId: String, source: String) {
             self.deviceId = deviceId
             self.source = source
+        }
+
+        /// The gate a conversation needs: a short pause (0.5 s) ends a span, and long speech
+        /// reaches the chunk builder every second, so a chunk can be cut on time while it goes on.
+        var gate: OidoVADParameters {
+            guard conversation != nil else { return vad }
+            var gate = vad
+            gate.minSilenceSeconds = min(vad.minSilenceSeconds, 0.5)
+            gate.maxSpanSeconds = 1
+            return gate
         }
     }
 
@@ -45,13 +58,14 @@ public final class OidoPipeline {
         self.makeClassifier = makeClassifier
         self.encode = encode
         scorer = OidoFrameScorer(silenceFloorDBFS: settings.silenceFloorDBFS)
-        segmenter = OidoSegmenter(settings.vad)
+        segmenter = OidoSegmenter(settings.gate)
         builder = Self.makeBuilder(settings)
     }
 
     private static func makeBuilder(_ s: Settings) -> OidoChunkBuilder {
         OidoChunkBuilder(deviceId: s.deviceId, source: s.source, targetSpeechSeconds: s.targetSpeechSeconds,
-                         maxSpanSeconds: s.maxSpanSeconds, flushAfterSilenceSeconds: s.flushAfterSilenceSeconds)
+                         maxSpanSeconds: s.maxSpanSeconds, flushAfterSilenceSeconds: s.flushAfterSilenceSeconds,
+                         conversation: s.conversation, speaker: s.speaker)
     }
 
     public var isRunning: Bool { streamStart != nil }
@@ -64,7 +78,7 @@ public final class OidoPipeline {
         scoredFrames = 0
         classifier = makeClassifier()
         scorer = OidoFrameScorer(silenceFloorDBFS: settings.silenceFloorDBFS)
-        segmenter = OidoSegmenter(settings.vad)
+        segmenter = OidoSegmenter(settings.gate)
     }
 
     /// Returns the manifests of the chunks this audio completed.
@@ -108,12 +122,16 @@ public final class OidoPipeline {
     private func consume(_ scored: [OidoFrameScorer.Scored]) throws -> [URL] {
         var chunks: [OidoChunk] = []
         for frame in scored {
-            for span in segmenter.push(frame.samples, probability: frame.probability) {
-                chunks += builder.add(start: date(ofFrame: span.startFrame), samples: span.samples)
+            let spans = segmenter.push(frame.samples, probability: frame.probability)
+            // A span the gate closed (not one it split from speech that goes on) ends at a pause.
+            let atPause = !segmenter.inSpeech
+            for span in spans {
+                chunks += builder.add(start: date(ofFrame: span.startFrame), samples: span.samples, atPause: atPause)
             }
             scoredFrames += 1
-            // Like the Python client: every 32 frames (≈1 s) check for a long silence, on the stream's clock.
-            if scoredFrames % 32 == 0, let chunk = builder.tick(now: date(ofFrame: scoredFrames)) { chunks.append(chunk) }
+            // Every 8 frames (≈0.25 s) check for a silence, on the stream's clock: a conversation's
+            // 2 s pause shouldn't wait for the next whole second.
+            if scoredFrames % 8 == 0, let chunk = builder.tick(now: date(ofFrame: scoredFrames)) { chunks.append(chunk) }
         }
         return try chunks.map { try spool.put($0, encode: encode) }
     }

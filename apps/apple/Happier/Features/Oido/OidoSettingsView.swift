@@ -26,6 +26,38 @@ struct OidoSettingsView: View {
             }
 
             Section {
+                Toggle(isOn: $oido.conversationMode) {
+                    Label("Conversation Mode", systemImage: "bubble.left.and.text.bubble.right")
+                }
+                if oido.conversationMode {
+                    OidoTimingStepper("Send After a Pause Of", value: $oido.conversationTiming.sendAfterSilenceSeconds, in: 1...5, step: 0.5)
+                    OidoTimingStepper("Send at a Short Pause After", value: $oido.conversationTiming.sendAtPauseAfterSeconds, in: 5...20, step: 1)
+                    OidoTimingStepper("Cut Long Speech Every", value: $oido.conversationTiming.maximumSeconds, in: 15...60, step: 5)
+                    OidoTimingStepper("Repeat at a Cut", value: $oido.conversationTiming.overlapSeconds, in: 0...8, step: 1)
+                    OidoTimingStepper("A Short Answer Waits Up To", value: $oido.conversationTiming.holdShortUtteranceSeconds, in: 2...10, step: 1)
+                    Button("Restore Defaults") { oido.conversationTiming = OidoConversationTiming() }
+                        .disabled(oido.conversationTiming == OidoConversationTiming())
+                }
+            } footer: {
+                Text("For calls and meetings: what's said goes at each pause instead of every few minutes, so the transcript shows up while you talk. A short answer waits to join what follows.")
+            }
+
+            #if os(macOS)
+            if oido.conversationMode {
+                Section {
+                    Toggle(isOn: $oido.callAudio) {
+                        Label("Call Audio", systemImage: "phone.arrow.down.left")
+                    }
+                    if let error = oido.callAudioError {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                } footer: {
+                    Text("Also transcribes what this Mac plays, such as the other side of a call, as “Ellos”, and your microphone as “Tú”. Use headphones so the microphone doesn't hear them too. macOS asks once to allow system audio recording.")
+                }
+            }
+            #endif
+
+            Section {
                 Picker("Transcribing Mac", selection: $oido.machineId) {
                     Text("Choose…").tag(String?.none)
                     ForEach(store.machines) { machine in
@@ -74,6 +106,29 @@ struct OidoSettingsView: View {
     private func applyDeviceName() {
         if let id = Oido.deviceId(from: deviceName) { oido.deviceId = id }
         deviceName = oido.deviceId
+    }
+}
+
+/// A conversation timing in seconds.
+private struct OidoTimingStepper: View {
+    let title: LocalizedStringKey
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+
+    init(_ title: LocalizedStringKey, value: Binding<Double>, in range: ClosedRange<Double>, step: Double) {
+        self.title = title
+        _value = value
+        self.range = range
+        self.step = step
+    }
+
+    var body: some View {
+        Stepper(value: $value, in: range, step: step) {
+            LabeledContent(title) {
+                Text("\(value.formatted(.number.precision(.fractionLength(0...1)))) s").monospacedDigit()
+            }
+        }
     }
 }
 

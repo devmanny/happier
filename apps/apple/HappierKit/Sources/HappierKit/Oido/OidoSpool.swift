@@ -20,9 +20,15 @@ public struct OidoManifest: Codable, Sendable, Equatable {
     public var sizeBytes: Int
     public var sha256: String
     public var contentType: String
+    /// Only on conversation chunks ("conversation"); older servers ignore these keys.
+    public var mode: String?
+    public var overlapS: Double?
+    public var previousChunkId: String?
+    public var speaker: String?
 
     enum CodingKeys: String, CodingKey {
-        case v, source, final, sha256
+        case v, source, final, sha256, mode, speaker
+        case overlapS = "overlap_s", previousChunkId = "previous_chunk_id"
         case clientChunkId = "client_chunk_id", deviceId = "device_id", startedAt = "started_at", durationS = "duration_s"
         case speechMap = "speech_map", audioFile = "audio_file", sizeBytes = "size_bytes", contentType = "content_type"
     }
@@ -71,7 +77,9 @@ public struct OidoSpool: Sendable {
             clientChunkId: chunk.clientChunkId, deviceId: chunk.deviceId, source: chunk.source,
             startedAt: OidoManifest.timestamp(chunk.startedAt), durationS: (chunk.durationSeconds * 1000).rounded() / 1000,
             speechMap: chunk.speechMap, final: chunk.final, audioFile: audio.lastPathComponent, sizeBytes: data.count,
-            sha256: OidoHash.sha256(data), contentType: "audio/mp4")
+            sha256: OidoHash.sha256(data), contentType: "audio/mp4",
+            mode: chunk.conversation ? "conversation" : nil, overlapS: chunk.overlapSeconds > 0 ? chunk.overlapSeconds : nil,
+            previousChunkId: chunk.overlapSeconds > 0 ? chunk.previousChunkId : nil, speaker: chunk.speaker)
         let url = directory.appending(path: base + ".json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

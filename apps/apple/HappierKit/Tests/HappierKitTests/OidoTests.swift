@@ -82,6 +82,115 @@ import Testing
         #expect(b.flush()?.startedAt.timeIntervalSince1970 == 170)
     }
 
+    // MARK: Conversation chunks
+
+    private func seconds(_ n: Double, value: Float = 0.1) -> [Float] { [Float](repeating: value, count: Int(n * Double(Self.sr))) }
+
+    private func conversationBuilder() -> OidoChunkBuilder {
+        let ids = Counter()
+        return OidoChunkBuilder(deviceId: "t", source: "mic", conversation: OidoConversationTiming(), makeId: { "c\(ids.next())" })
+    }
+
+    @Test func conversationSendsAfterTwoSecondsOfSilence() {
+        var b = conversationBuilder()
+        #expect(b.add(start: Date(timeIntervalSince1970: 0), samples: seconds(3), atPause: true).isEmpty)
+        #expect(b.tick(now: Date(timeIntervalSince1970: 4.5)) == nil) // 1.5 s quiet: maybe just a breath
+        let chunk = b.tick(now: Date(timeIntervalSince1970: 5))
+        #expect(chunk?.speechSeconds == 3 && chunk?.conversation == true && chunk?.overlapSeconds == 0)
+        #expect(b.isEmpty)
+    }
+
+    @Test func aShortAnswerWaitsForWhatFollowsOrGoesAloneAfterFiveSeconds() {
+        var b = conversationBuilder()
+        _ = b.add(start: Date(timeIntervalSince1970: 0), samples: seconds(1), atPause: true) // "sí"
+        #expect(b.tick(now: Date(timeIntervalSince1970: 3.5)) == nil) // too short to send on a 2 s pause
+        _ = b.add(start: Date(timeIntervalSince1970: 4), samples: seconds(2), atPause: true)
+        let joined = b.tick(now: Date(timeIntervalSince1970: 8))
+        #expect(joined?.speechMap.count == 2 && joined?.speechSeconds == 3)
+
+        _ = b.add(start: Date(timeIntervalSince1970: 20), samples: seconds(1), atPause: true)
+        #expect(b.tick(now: Date(timeIntervalSince1970: 25.9)) == nil)
+        #expect(b.tick(now: Date(timeIntervalSince1970: 26.1))?.speechSeconds == 1)
+    }
+
+    @Test func pastTenSecondsTheNextShortPauseSends() {
+        var b = conversationBuilder()
+        #expect(b.add(start: Date(timeIntervalSince1970: 0), samples: seconds(6), atPause: false).isEmpty)
+        #expect(b.add(start: Date(timeIntervalSince1970: 6), samples: seconds(5), atPause: false).isEmpty) // still talking
+        let out = b.add(start: Date(timeIntervalSince1970: 11), samples: seconds(1), atPause: true)
+        #expect(out.count == 1 && out[0].speechSeconds == 12 && out[0].speechMap == [[0, 0, 12]])
+    }
+
+    @Test func speechWithoutPausesIsCutAtThirtySecondsAndTheNextChunkRepeatsTheLastFive() throws {
+        var b = conversationBuilder()
+        var cut: [OidoChunk] = []
+        for i in 0..<30 {
+            cut += b.add(start: Date(timeIntervalSince1970: Double(i)), samples: seconds(1, value: Float(i)), atPause: false)
+        }
+        #expect(cut.count == 1)
+        let first = try #require(cut.first)
+        #expect(first.speechSeconds == 30 && first.overlapSeconds == 0 && first.samples.last == 29)
+        #expect(!b.isEmpty) // the last 5 s already start the next chunk
+        _ = b.add(start: Date(timeIntervalSince1970: 30), samples: seconds(1, value: 30), atPause: true)
+        let ticked = b.tick(now: Date(timeIntervalSince1970: 33))
+        let next = try #require(ticked)
+        #expect(next.overlapSeconds == 5 && next.previousChunkId == first.clientChunkId)
+        #expect(next.startedAt.timeIntervalSince1970 == 25)
+        #expect(next.speechMap == [[0, 0, 6]])
+        #expect(next.samples.first == 25 && next.samples.last == 30)
+    }
+
+    // MARK: Live transcript
+
+    private static let feedJSON = """
+    {"v":1,"generated_at":1794672000.5,
+     "sources":[{"device_id":"mac-mini","source":"happier-macos","mode":"conversation","last_chunk_at":1794671990,
+                 "last_heard_at":1794671989.2,"speakers":["Tú","Ellos"]},
+                {"device_id":"ipad","source":"happier-ios","mode":null,"last_chunk_at":1794660000,"last_heard_at":null,"speakers":[]}],
+     "segments":[{"id":7,"device_id":"mac-mini","speaker":"Ellos","start_ts":1794671980,"end_ts":1794671982,"text":" ¿Y el CRM"},
+                 {"id":8,"device_id":"mac-mini","speaker":"Ellos","start_ts":1794671982.5,"end_ts":1794671984,"text":"entra o va aparte?"},
+                 {"id":9,"device_id":"ipad","speaker":null,"start_ts":1794671983,"end_ts":1794671985,"text":"otra cosa"},
+                 {"id":10,"device_id":"mac-mini","speaker":"Tú","start_ts":1794671985,"end_ts":1794671988,"text":"Va en la fase dos."}],
+     "bindings":[{"session_id":"s1","device_id":"mac-mini","active":true,"since":1794671000,"title":"Llamada",
+                  "last_delivery_at":null,"last_error":null}]}
+    """
+
+    @Test func liveFeedReadsWhatTheServerWrites() throws {
+        let answer: JSONValue = ["success": true, "content": .string(Data(Self.feedJSON.utf8).base64EncodedString())]
+        let feed = try OidoLiveFeed(readFileAnswer: answer)
+        #expect(feed.sources.map(\.deviceId) == ["mac-mini", "ipad"])
+        #expect(feed.sources[0].isLive(at: Date(timeIntervalSince1970: 1_794_672_000)))
+        #expect(!feed.sources[1].isLive(at: Date(timeIntervalSince1970: 1_794_672_000)))
+        #expect(feed.binding(for: "s1")?.deviceId == "mac-mini" && feed.binding(for: "s2") == nil)
+        // One speaker's consecutive phrases read as one line; another device's never mix in.
+        let lines = feed.lines(for: "mac-mini")
+        #expect(lines.map(\.speaker) == ["Ellos", "Tú"])
+        #expect(lines[0].text == "¿Y el CRM entra o va aparte?")
+        #expect(lines[0].start == Date(timeIntervalSince1970: 1_794_671_980))
+
+        let refused: JSONValue = ["success": false, "error": "ENOENT: no such file"]
+        #expect(throws: OidoLiveFeed.Unavailable.self) { try OidoLiveFeed(readFileAnswer: refused) }
+        // An older server (no bindings yet) still reads.
+        let old = try OidoLiveFeed(json: Data(#"{"v":1,"generated_at":1,"sources":[],"segments":[]}"#.utf8))
+        #expect(old.bindings.isEmpty)
+    }
+
+    @Test func oidoFilesLiveBesideTheInbox() {
+        let paths = OidoPaths(inbox: ".local/share/oido/inbox/")
+        #expect(paths.feed == ".local/share/oido/live/feed.json")
+        #expect(paths.binding(sessionId: "s1") == ".local/share/oido/bindings/s1.json")
+        #expect(OidoPaths(inbox: "/srv/oido/inbox").feed == "/srv/oido/live/feed.json")
+    }
+
+    @Test func aBindingIsWhatTheServerReads() throws {
+        let binding = OidoSessionBinding(sessionId: "s1", deviceId: "mac-mini", active: true,
+                                         since: Date(timeIntervalSince1970: 1_794_671_000), title: "Llamada")
+        let json = try JSONValue.parse(binding.encoded())
+        #expect(json["session_id"]?.stringValue == "s1" && json["device_id"]?.stringValue == "mac-mini")
+        #expect(json["active"]?.boolValue == true && json["since"]?.doubleValue == 1_794_671_000)
+        #expect(json["interval_s"]?.doubleValue == 90 && json["v"]?.intValue == 1)
+    }
+
     // MARK: Late classifier windows
 
     @Test func framesWaitForTheClassifierWindowsThatCoverThem() {
@@ -311,7 +420,55 @@ import Testing
         #expect(abs(first.speechMap[1][1] - (6 - firstStart.timeIntervalSince(start))) < 0.35)
         let secondStart = try #require(ISO8601DateFormatter.withFractions.date(from: second.startedAt))
         #expect(abs(secondStart.timeIntervalSince(start) - 15) < 0.35)
+        #expect(first.mode == nil && first.overlapS == nil && first.previousChunkId == nil)
     }
+
+    @Test func conversationPipelineSendsAtPausesAndOverlapsForcedCuts() throws {
+        let dir = try tempDir()
+        let spool = try OidoSpool(directory: dir)
+        var settings = OidoPipeline.Settings(deviceId: "mac", source: "test")
+        settings.conversation = OidoConversationTiming()
+        settings.speaker = "Tú"
+        let pipeline = OidoPipeline(settings: settings, spool: spool, makeClassifier: { OidoLoudnessClassifier() },
+                                    encode: { samples, url in try Data(count: samples.count * 2).write(to: url) })
+        pipeline.begin(at: Date(timeIntervalSince1970: 1_794_672_000))
+        var noise = SystemRandomNumberGenerator()
+        func room(_ seconds: Double) -> [Float] { (0..<Int(seconds * Double(Self.sr))).map { _ in Float.random(in: -0.001...0.001, using: &noise) } }
+        func voice(_ seconds: Double) -> [Float] {
+            (0..<Int(seconds * Double(Self.sr))).map { Float(sin(2 * Double.pi * 180 * Double($0) / Double(Self.sr)) * 0.3) }
+        }
+        var queued: [URL] = []
+        func feed(_ piece: [Float]) throws {
+            var rest = piece[...]
+            while !rest.isEmpty {
+                queued += try pipeline.append(Array(rest.prefix(4_410)))
+                rest = rest.dropFirst(4_410)
+            }
+        }
+        try feed(room(1) + voice(3) + room(3))
+        #expect(queued.count == 1) // sent on the pause, not minutes later
+        try feed(voice(34))
+        #expect(queued.count == 2) // nobody paused: cut at 30 s
+        try feed(room(3))
+        #expect(queued.count == 3)
+        let short = try spool.manifest(at: queued[0])
+        let forced = try spool.manifest(at: queued[1])
+        let rest = try spool.manifest(at: queued[2])
+        #expect(short.mode == "conversation" && short.speaker == "Tú" && short.overlapS == nil)
+        #expect(abs(short.durationS - 3) < 0.7)
+        #expect(forced.durationS >= 30 && forced.durationS < 31.1) // speech reaches the builder a second at a time
+        let overlap = try #require(rest.overlapS)
+        #expect(abs(overlap - 5) < 0.01 && rest.previousChunkId == forced.clientChunkId)
+        let json = try JSONValue.parse(Data(contentsOf: queued[2]))
+        #expect(json["mode"]?.stringValue == "conversation" && json["previous_chunk_id"]?.stringValue == forced.clientChunkId)
+        #expect(json["overlap_s"] != nil && json["speaker"]?.stringValue == "Tú")
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.withLock { value += 1; return value } }
 }
 
 private final class Statuses: @unchecked Sendable {

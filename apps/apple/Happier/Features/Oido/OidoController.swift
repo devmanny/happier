@@ -24,13 +24,16 @@ final class OidoController {
         case failed(String)
     }
 
-    private static let log = Logger(subsystem: "dev.happier.apple", category: "oido")
+    nonisolated private static let log = Logger(subsystem: "dev.happier.apple", category: "oido")
     private enum Key {
         static let listening = "oido.listening"
         static let machineId = "oido.machineId"
         static let remoteDirectory = "oido.remoteDirectory"
         static let deviceId = "oido.deviceId"
         static let showInMenuBar = "oido.showInMenuBar"
+        static let conversation = "oido.conversation"
+        static let conversationTiming = "oido.conversationTiming"
+        static let callAudio = "oido.callAudio"
     }
 
     /// Where the daemon writes the chunks: relative to the Mac mini's home folder. `oido serve`
@@ -67,7 +70,46 @@ final class OidoController {
         didSet { UserDefaults.standard.set(showInMenuBar, forKey: Key.showInMenuBar) }
     }
 
+    /// Conversation mode: what's said goes at each pause instead of every few minutes, so a call's
+    /// or a meeting's transcript shows up while it happens. Listening starts over to apply it.
+    var conversationMode: Bool {
+        didSet {
+            guard conversationMode != oldValue else { return }
+            UserDefaults.standard.set(conversationMode, forKey: Key.conversation)
+            listenAgain()
+        }
+    }
+
+    #if os(macOS)
+    /// In conversation mode on the Mac, also what it plays (a call's other side), labeled "Ellos";
+    /// the microphone's speech is then "Tú". Headphones keep the other side out of the microphone.
+    var callAudio: Bool {
+        didSet {
+            guard callAudio != oldValue else { return }
+            UserDefaults.standard.set(callAudio, forKey: Key.callAudio)
+            if conversationMode { listenAgain() }
+        }
+    }
+    /// Why the call's audio isn't coming (the microphone goes on regardless).
+    private(set) var callAudioError: String?
+    private var callCapture: OidoCapture?
+
+    /// Whether this listening labels and adds the call's side.
+    private var hearsCall: Bool { conversationMode && callAudio }
+    #endif
+
+    /// When conversation chunks go (adjustable in Settings › Oído).
+    var conversationTiming: OidoConversationTiming {
+        didSet {
+            guard conversationTiming != oldValue else { return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(conversationTiming), forKey: Key.conversationTiming)
+            if conversationMode { listenAgain() }
+        }
+    }
+
     private let store: HappierStore
+    /// What every device's Oído heard lately, and the sessions that listen to one.
+    @ObservationIgnored private(set) var live: OidoLive!
     private let spool: OidoSpool?
     private let uploader: OidoUploader?
     private var capture: OidoCapture?
@@ -86,6 +128,12 @@ final class OidoController {
         remoteDirectory = directory
         deviceId = defaults.string(forKey: Key.deviceId) ?? Self.defaultDeviceId()
         showInMenuBar = defaults.object(forKey: Key.showInMenuBar) as? Bool ?? true
+        conversationMode = defaults.bool(forKey: Key.conversation)
+        #if os(macOS)
+        callAudio = defaults.bool(forKey: Key.callAudio)
+        #endif
+        conversationTiming = defaults.data(forKey: Key.conversationTiming)
+            .flatMap { try? JSONDecoder().decode(OidoConversationTiming.self, from: $0) } ?? OidoConversationTiming()
         let sink = StatusSink()
         var failure: Error?
         do {
@@ -102,6 +150,8 @@ final class OidoController {
             failure = error
         }
         sink.controller = self
+        live = OidoLive(store: store)
+        live.controller = self
         if let failure {
             Self.log.error("oido spool unavailable: \(String(describing: failure), privacy: .public)")
             state = .failed(failure.localizedDescription)
@@ -164,12 +214,12 @@ final class OidoController {
         #else
         let source = "happier-ios"
         #endif
-        let pipeline = OidoPipeline(settings: .init(deviceId: deviceId, source: source), spool: spool, makeClassifier: {
-            do { return try OidoSoundClassifier() } catch {
-                Self.log.error("sound classifier unavailable, using loudness: \(String(describing: error), privacy: .public)")
-                return OidoLoudnessClassifier()
-            }
-        })
+        var settings = OidoPipeline.Settings(deviceId: deviceId, source: source)
+        if conversationMode { settings.conversation = conversationTiming }
+        #if os(macOS)
+        if hearsCall { settings.speaker = "Tú" }
+        #endif
+        let pipeline = OidoPipeline(settings: settings, spool: spool, makeClassifier: Self.makeClassifier)
         let uploader = uploader
         let sink = CaptureSink()
         sink.controller = self
@@ -199,10 +249,49 @@ final class OidoController {
         }
         guard self.capture === capture else { return }
         #if os(macOS)
+        if hearsCall { await startCallCapture(spool: spool) }
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
                                                          reason: "Oído is listening")
         #endif
     }
+
+    nonisolated private static func makeClassifier() -> any OidoSpeechClassifier {
+        do { return try OidoSoundClassifier() } catch {
+            log.error("sound classifier unavailable, using loudness: \(String(describing: error), privacy: .public)")
+            return OidoLoudnessClassifier()
+        }
+    }
+
+    #if os(macOS)
+    /// The call's side beside the microphone: its own speech gate and chunks, labeled "Ellos".
+    private func startCallCapture(spool: OidoSpool) async {
+        var settings = OidoPipeline.Settings(deviceId: deviceId, source: "happier-macos-call")
+        settings.conversation = conversationTiming
+        settings.speaker = "Ellos"
+        let pipeline = OidoPipeline(settings: settings, spool: spool, makeClassifier: Self.makeClassifier)
+        let uploader = uploader
+        let sink = CallSink()
+        sink.controller = self
+        let capture = OidoCapture(pipeline: pipeline, input: .systemAudio, onChunks: { _ in
+            Task { await uploader?.wake() }
+        }, onSnapshot: { _ in }, onPhase: { _ in }, onFailure: { message in
+            Task { @MainActor in sink.controller?.callAudioError = message }
+        })
+        do {
+            try await capture.start()
+            guard isListening else { return capture.stop() }
+            callCapture = capture
+            callAudioError = nil
+        } catch {
+            Self.log.error("oido call audio: \(String(describing: error), privacy: .public)")
+            callAudioError = error.localizedDescription
+        }
+    }
+
+    private final class CallSink: @unchecked Sendable {
+        @MainActor weak var controller: OidoController?
+    }
+    #endif
 
     /// Hands a capture's reports to the controller while it's still the current capture (a late
     /// report from one already paused changes nothing), without a cycle.
@@ -232,6 +321,14 @@ final class OidoController {
         }
     }
 
+    /// A new pipeline for changed settings: what was heard is queued, and listening goes on.
+    private func listenAgain() {
+        guard isListening else { return }
+        stopCapture()
+        state = .paused
+        Task { await start() }
+    }
+
     func pause() {
         UserDefaults.standard.set(false, forKey: Key.listening)
         stopCapture()
@@ -241,6 +338,10 @@ final class OidoController {
     private func stopCapture() {
         capture?.stop()
         capture = nil
+        #if os(macOS)
+        callCapture?.stop()
+        callCapture = nil
+        #endif
         listeningSince = nil
         levelDBFS = -120
         hearingSpeech = false

@@ -50,6 +50,27 @@ retries after 1, 2, 4… up to 30 s while the microphone is still busy, and trie
 hardware (AirPods) and whenever the app comes back to the front. The relay connection closes with
 the app in the background, so chunks recorded then wait in the spool and go when it reconnects.
 
+**Conversation mode** (Settings › Oído, or the Oído panel) is for calls and meetings: chunks go at
+each pause instead of every few minutes (`OidoConversationTiming`: after 2 s of quiet; past 10 s of
+speech, at the next 0.5 s pause; at 30 s when nobody pauses, the next chunk then repeating the last
+5 s; an answer under 1.5 s waits to join what follows, or goes alone after 5 s). Its manifests add
+`mode: "conversation"`, `overlap_s` and `previous_chunk_id` (after a forced cut) and `speaker`; the
+server transcribes them first, with the device's previous words as context, and drops what an
+overlap repeats. On the Mac, **Call Audio** also captures what the Mac plays (`SystemAudioTap`, a
+Core Audio process tap leaving Happier out; macOS asks once for system audio recording) as a second
+pipeline labeled "Ellos", the microphone's being "Tú".
+
+The right panel (iPad and Mac) switches between Tasks and **Oído**: every device that sent speech in
+the last day, the chosen one's transcript from the last 20 minutes, and this device's conversation
+mode. It reads `<data_dir>/live/feed.json` (`OidoLiveFeed`), which the `oido` server rewrites after
+each chunk, through the daemon's `readFile` RPC: every 2 s while the panel or the picker shows,
+every 30 s while a conversation is open. **Listen with Oído** (the panel, or a conversation's ⓘ menu)
+writes `<data_dir>/bindings/<sessionId>.json` (`OidoSessionBinding`) on that Mac; the server then
+sends the session what the device heard every 90 s with `happier session send`, for its agent to
+give feedback on, and a bar above the composer shows it listens. Each panel keeps its controls inside
+it (Tasks: search, filter, "…" with Select, new task), apart from the conversation's in the window's
+bar, where the panel's own button sits alone.
+
 ## Dictation keyboard (iPhone, iPad)
 
 `HappierKeyboard` is a keyboard extension with a microphone button: the words appear in any app's
