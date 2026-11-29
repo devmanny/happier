@@ -94,7 +94,8 @@ final class BrowserModel: NSObject {
 
     /// Every tab, user's and sessions', in opening order; each has its own web view.
     private(set) var tabs: [BrowserTab] = []
-    /// The tab the browser UI shows. Only the user changes it; agents never do.
+    /// The tab the browser UI shows. Only the user changes it (also by tapping a link that opens a
+    /// new tab); agents never do.
     var selectedTabId: String?
     /// Open browser windows or sheets on this device.
     private(set) var openViews = 0
@@ -449,15 +450,22 @@ extension BrowserModel: WKNavigationDelegate, WKUIDelegate {
                              for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         MainActor.assumeIsolated {
             guard let url = navigationAction.request.url else { return nil }
-            switch tabs.first(where: { $0.webView === webView })?.owner {
-            case .session(let sessionId):
-                // A session's popup stays that session's, and does not take over the user's view.
-                addTab(id: registry.open(for: .session(sessionId)), owner: .session(sessionId), url: url)
-            default:
-                newTab(url: url)
-            }
+            openNewTabLink(url, from: webView)
             return nil
         }
+    }
+
+    /// A user tab's link opens a tab of the user's own, shown. A session's stays that session's (its
+    /// agent keeps working with it) and is shown only when it came from the page on screen with no
+    /// agent using it, that is the user tapped it; an agent's, or one from a tab behind, opens behind.
+    @discardableResult
+    func openNewTabLink(_ url: URL, from opener: WKWebView) -> BrowserTab? {
+        let source = tabs.first { $0.webView === opener }
+        guard case .session(let sessionId) = source?.owner, let source else { return newTab(url: url) }
+        let tab = addTab(id: registry.open(for: .session(sessionId)), owner: .session(sessionId), url: url)
+        let agentUsing = (source.agentActiveUntil ?? .distantPast) > Date()
+        if displayedTabIds.contains(source.id), !agentUsing { selectedTabId = tab.id }
+        return tab
     }
 }
 

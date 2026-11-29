@@ -422,8 +422,9 @@ private struct BrowserForwardButton: View {
 #if os(iOS)
 // MARK: - iPhone bar
 
-/// The iPhone's bottom bar, pieces of glass that meld: back, the address pill, the tabs and a
-/// menu. While typing an address only the pill and Cancel remain, as in Safari.
+/// The iPhone's bottom bar, pieces of glass that meld: back (and forward, when there is a page
+/// to go forward to), the address pill, the tabs and a menu. While typing an address only the pill
+/// and Cancel remain, as in Safari.
 private struct BrowserPhoneBar: View {
     @Environment(BrowserModel.self) private var browser
     @Environment(\.dismiss) private var dismiss
@@ -475,6 +476,23 @@ private struct BrowserPhoneBar: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
 
+                // Only while there is somewhere to go: the address keeps its room the rest of the time.
+                if !addressFocused, browser.selectedTab?.canGoForward == true {
+                    Button {
+                        AppHaptics.light()
+                        browser.selectedTab?.webView.goForward()
+                    } label: {
+                        Image(systemName: "chevron.forward")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 46, height: 46)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(Text("Forward"))
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                }
+
                 BrowserAddressField(compact: true, focused: $addressFocused, typed: $typed)
                     .glassEffect(.regular.interactive(), in: .capsule)
 
@@ -504,6 +522,7 @@ private struct BrowserPhoneBar: View {
                 }
             }
             .animation(.smooth(duration: 0.25), value: addressFocused)
+            .animation(.smooth(duration: 0.25), value: browser.selectedTab?.canGoForward)
         }
     }
 
@@ -513,9 +532,12 @@ private struct BrowserPhoneBar: View {
             AppHaptics.light()
             showingTabs = true
         } label: {
+            // The count rolls when a tab opens, so a link that opened one doesn't go unnoticed.
             Text(browser.tabs.count > 99 ? "∞" : "\(browser.tabs.count)")
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
+                .contentTransition(.numericText(value: Double(browser.tabs.count)))
+                .animation(.smooth(duration: 0.3), value: browser.tabs.count)
                 .minimumScaleFactor(0.7)
                 .frame(width: 21, height: 21)
                 .overlay { RoundedRectangle(cornerRadius: 5.5).strokeBorder(lineWidth: 1.75) }
@@ -543,8 +565,6 @@ private struct BrowserPhoneBar: View {
     @ViewBuilder private var menu: some View {
         let tab = browser.selectedTab
         Section {
-            Button { tab?.webView.goForward() } label: { Label("Forward", systemImage: "chevron.forward") }
-                .disabled(tab?.canGoForward != true)
             if let tab, let url = tab.url {
                 ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
                 Button { UIPasteboard.general.url = url } label: { Label("Copy Link", systemImage: "link") }
