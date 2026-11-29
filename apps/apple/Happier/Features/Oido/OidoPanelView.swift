@@ -14,49 +14,55 @@ struct OidoPanelView: View {
     var body: some View {
         let live = oido.live!
         VStack(spacing: 0) {
-            if oido.machineId == nil {
-                ContentUnavailableView {
-                    Label("Oído Isn't Set Up", systemImage: "ear")
-                } description: {
-                    Text("Choose the Mac that transcribes, and what every device hears shows up here.")
-                } actions: {
-                    Button("Oído Settings…") { showSettings = true }
-                }
-            } else if let feed = live.feed {
-                let source = Self.selected(chosenSource, in: feed.sources, thisDevice: oido.deviceId)
-                PanelSearchField(prompt: "Filter What Was Heard", text: $filter)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                if feed.sources.isEmpty {
-                    ContentUnavailableView("Nothing Heard Lately", systemImage: "ear",
-                                           description: Text("Devices that listen show up here with what they hear."))
-                } else {
-                    OidoSourcesList(sources: feed.sources, selected: source?.id, thisDevice: oido.deviceId) { chosenSource = $0 }
-                    Divider()
-                    if let source {
-                        OidoTranscript(source: source, lines: lines(feed, source: source))
+            Group {
+                if oido.machineId == nil {
+                    ContentUnavailableView {
+                        Label("Oído Isn't Set Up", systemImage: "ear")
+                    } description: {
+                        Text("Choose the Mac that transcribes, and what every device hears shows up here.")
+                    } actions: {
+                        Button("Oído Settings…") { showSettings = true }
                     }
+                } else if let feed = live.feed {
+                    let source = Self.selected(chosenSource, in: feed.sources, thisDevice: oido.deviceId)
+                    VStack(spacing: 0) {
+                        PanelSearchField(prompt: "Filter What Was Heard", text: $filter)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                        if feed.sources.isEmpty {
+                            ContentUnavailableView("Nothing Heard Lately", systemImage: "ear",
+                                                   description: Text("Devices that listen show up here with what they hear."))
+                                .frame(maxHeight: .infinity)
+                        } else {
+                            OidoSourcesList(sources: feed.sources, selected: source?.id, thisDevice: oido.deviceId) { chosenSource = $0 }
+                            Divider()
+                            if let source {
+                                OidoTranscript(source: source, lines: lines(feed, source: source))
+                            }
+                        }
+                        if let error = live.error {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        }
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                } else if let error = live.error {
+                    ContentUnavailableView {
+                        Label("No Live Transcript", systemImage: "ear.trianglebadge.exclamationmark")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Try Again") { Task { await live.refresh() } }
+                    }
+                } else {
+                    HappierSpinner(size: HappierSpinner.hero)
                 }
-                if let error = live.error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                }
-            } else if let error = live.error {
-                ContentUnavailableView {
-                    Label("No Live Transcript", systemImage: "ear.trianglebadge.exclamationmark")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("Try Again") { Task { await live.refresh() } }
-                }
-            } else {
-                Spacer()
-                HappierSpinner(size: HappierSpinner.hero)
-                Spacer()
             }
+            // The panel's whole height, so the switcher above stays at the top and this footer at the bottom.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             OidoPanelFooter(openSessionId: openSessionId,
                             source: live.feed.flatMap { Self.selected(chosenSource, in: $0.sources, thisDevice: oido.deviceId) })
         }

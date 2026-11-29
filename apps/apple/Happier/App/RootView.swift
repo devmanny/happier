@@ -240,19 +240,23 @@ struct MainView: View {
                 }
                 .toolbar {
                     if tasksPanelAvailable {
-                        // Its own capsule, apart from the conversation's buttons: it opens the
-                        // panel (Tasks and Oído), it isn't one of the chat's.
-                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                        // Its own glass circle, apart from the conversation's buttons: it opens the
+                        // panel (Tasks and Oído), it isn't one of the chat's. A spacer doesn't part
+                        // items of two different toolbars, so it leaves the shared capsule instead.
                         ToolbarItem(placement: .primaryAction) {
                             Button {
                                 AppHaptics.light()
                                 tasksPanelOpen.toggle()
                             } label: {
                                 Label(tasksPanelOpen ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right")
+                                    .labelStyle(.iconOnly)
                             }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.circle)
                             .help(Text(tasksPanelOpen ? "Hide Tasks and Oído" : "Show Tasks and Oído"))
                             .keyboardShortcut("t", modifiers: [.command, .option])
                         }
+                        .sharedBackgroundVisibility(.hidden)
                     }
                 }
         } else {
