@@ -262,31 +262,29 @@ struct ReplyOptions: View {
 
 private struct ThinkingRow: View {
     let message: AgentText
-    @State private var expanded = false
+    /// A thought with text shows it from the start, without a tap; its caption still folds it away.
+    /// A thought without text (the model kept it to itself) has nothing to open, so it has no chevron.
+    @State private var folded = false
+
+    private var hasText: Bool { !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var expanded: Bool { hasText && !folded }
 
     var body: some View {
         HStack {
             // A thought bubble: the agent's gray, trailing off in small circles instead of a tail.
             VStack(alignment: .leading, spacing: 5) {
-                // The same line as a tool call or a work summary: icon, caption, chevron.
-                Button {
-                    AppHaptics.light()
-                    withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "brain")
-                            .font(.caption2)
-                            .frame(width: 14)
-                        Text("Thought process")
-                            .font(.caption.weight(.medium))
-                        DisclosureChevron(expanded: expanded)
+                if hasText {
+                    Button {
+                        AppHaptics.light()
+                        withAnimation(.smooth(duration: 0.25)) { folded.toggle() }
+                    } label: {
+                        caption
                     }
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.pressable)
+                    .accessibilityHint(expanded ? "Hides the thought process" : "Shows the thought process")
+                } else {
+                    caption
                 }
-                .buttonStyle(.pressable)
-                .accessibilityHint(expanded ? "Hides the thought process" : "Shows the thought process")
                 if expanded {
                     Text(message.text)
                         .font(.subheadline)
@@ -302,6 +300,23 @@ private struct ThinkingRow: View {
             .thoughtTrail()
             Spacer(minLength: 40)
         }
+    }
+
+    /// The same line as a tool call or a work summary: icon, caption, chevron.
+    private var caption: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "brain")
+                .font(.caption2)
+                .frame(width: 14)
+            Text("Thought process")
+                .font(.caption.weight(.medium))
+            if hasText {
+                DisclosureChevron(expanded: expanded)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
 
