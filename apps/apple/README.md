@@ -377,7 +377,9 @@ each piece through its own speech gate (`OidoPipeline.ingest`) under `device_id`
 `happier-watchos`, whether or not Oído listens on the phone, and the uploader sends those chunks with
 its own (so they also wait for the relay connection, as the phone's do in the background). A piece
 it can't read goes to `rejected/`. A call or Siri pauses the recording, with a tap on the wrist; it
-starts again when the app is back in front.
+starts again when the app is back in front. "Oído" (`ToggleOidoIntent`) is also an App Shortcut on
+the watch for the Ultra's Action button (Settings › Action Button › Shortcut), Siri and Shortcuts: it
+opens the app (a recording can't start from the background), listens or stops, and taps the wrist.
 
 ## Current scope
 
