@@ -29,14 +29,13 @@ final class OidoCapture: @unchecked Sendable {
     private let onSnapshot: @Sendable (Snapshot) -> Void
     private let onPhase: @Sendable (MicrophoneRecovery.Phase) -> Void
     private let onFailure: @Sendable (String) -> Void
-    private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Oido.sampleRate), channels: 1, interleaved: false)!
 
     private var microphone: Microphone.Tap?
     #if os(macOS)
     private var systemAudio: SystemAudioTap?
     #endif
     private var stopped = false
-    private var converter: AVAudioConverter?
+    private var resampler = OidoResampler()
     private var samplesInStream = 0
     private var streamStart = Date()
     private var lastSnapshot = Date.distantPast
@@ -97,7 +96,7 @@ final class OidoCapture: @unchecked Sendable {
         systemAudio?.stop()
         #endif
         queue.sync {
-            converter = nil
+            resampler = OidoResampler()
             endStream()
         }
     }
@@ -117,9 +116,7 @@ final class OidoCapture: @unchecked Sendable {
 
     private func process(_ buffer: AVAudioPCMBuffer, arrived: Date) {
         guard !stopped else { return }
-        // The input's format changes with the hardware (AirPods, another microphone).
-        if converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: target) }
-        guard let converter, let samples = convert(buffer, with: converter), !samples.isEmpty else { return }
+        guard let samples = resampler.samples(from: buffer), !samples.isEmpty else { return }
         let duration = Double(samples.count) / Double(Oido.sampleRate)
         // Back after an interruption: a new stream from now.
         if !pipeline.isRunning { beginStream(at: arrived.addingTimeInterval(-duration)) }
@@ -159,28 +156,6 @@ final class OidoCapture: @unchecked Sendable {
             onFailure(error.localizedDescription)
         }
         onSnapshot(Snapshot(levelDBFS: -120, hearingSpeech: false))
-    }
-
-    private func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter) -> [Float]? {
-        let ratio = target.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
-        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
-        var fed = false
-        var error: NSError?
-        let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            if fed {
-                inputStatus.pointee = .noDataNow
-                return nil
-            }
-            fed = true
-            inputStatus.pointee = .haveData
-            return buffer
-        }
-        guard status != .error, let channel = output.floatChannelData?[0] else {
-            Self.log.error("oido conversion failed: \(String(describing: error), privacy: .public)")
-            return nil
-        }
-        return Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
     }
 }
 

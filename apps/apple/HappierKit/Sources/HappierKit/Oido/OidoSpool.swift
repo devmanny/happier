@@ -114,11 +114,27 @@ public struct OidoSpool: Sendable {
 public enum OidoAudioEncoder {
     /// AAC in an `.m4a`, mono 16 kHz at 32 kbit/s: about 14 MB per hour of speech.
     public static func writeM4A(_ samples: [Float], to url: URL) throws {
+        let writer = try OidoM4AWriter(url: url)
+        try writer.append(samples)
+        writer.close()
+    }
+}
+
+/// The same AAC written as the audio comes, for a recording too long to keep in memory (the Apple
+/// Watch's pieces). The file is readable only after `close()`.
+public final class OidoM4AWriter {
+    private let file: AVAudioFile
+    public private(set) var sampleCount = 0
+
+    public init(url: URL) throws {
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Double(Oido.sampleRate),
             AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000,
         ]
-        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+    }
+
+    public func append(_ samples: [Float]) throws {
         let piece = 16_384
         var offset = 0
         while offset < samples.count {
@@ -131,6 +147,10 @@ public enum OidoAudioEncoder {
             try file.write(from: buffer)
             offset += count
         }
+        sampleCount += samples.count
+    }
+
+    public func close() {
         file.close()
     }
 }

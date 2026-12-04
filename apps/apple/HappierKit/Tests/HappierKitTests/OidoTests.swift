@@ -463,6 +463,45 @@ import Testing
         #expect(json["mode"]?.stringValue == "conversation" && json["previous_chunk_id"]?.stringValue == forced.clientChunkId)
         #expect(json["overlap_s"] != nil && json["speaker"]?.stringValue == "Tú")
     }
+
+    // MARK: Apple Watch recordings
+
+    @Test func aWatchRecordingIsNamedByItsStartAndRefusesAnyOtherName() throws {
+        let start = Date(timeIntervalSince1970: 1_794_672_000.123)
+        let middle = OidoWatchRecording(startedAt: start, final: false)
+        let last = OidoWatchRecording(startedAt: start, final: true)
+        #expect(OidoWatchRecording(fileName: middle.fileName) == middle)
+        #expect(OidoWatchRecording(metadata: last.metadata) == last)
+        #expect(OidoWatchRecording(fileName: last.fileName)?.final == true)
+        #expect(abs(try #require(OidoWatchRecording(fileName: middle.fileName)).startedAt.timeIntervalSince(start)) < 0.001)
+        // The iPhone writes the file under this name: nothing that leaves its folder or isn't one.
+        for name in ["../\(middle.fileName)", "a/\(middle.fileName)", "1794672000123_x.m4a", "\(middle.fileName).json", ""] {
+            #expect(OidoWatchRecording(fileName: name) == nil)
+        }
+        #expect(OidoWatchRecording(metadata: ["oidoRecording": 7]) == nil)
+    }
+
+    @Test func pipelineChunksARecordedFileFromTheMomentItStarted() throws {
+        let dir = try tempDir()
+        let spool = try OidoSpool(directory: dir.appending(path: "spool"))
+        var noise = SystemRandomNumberGenerator()
+        func room(_ seconds: Double) -> [Float] { (0..<Int(seconds * Double(Self.sr))).map { _ in Float.random(in: -0.001...0.001, using: &noise) } }
+        func voice(_ seconds: Double) -> [Float] {
+            (0..<Int(seconds * Double(Self.sr))).map { Float(sin(2 * Double.pi * 180 * Double($0) / Double(Self.sr)) * 0.3) }
+        }
+        let recording = dir.appending(path: "watch.m4a")
+        try OidoAudioEncoder.writeM4A(room(4) + voice(3) + room(2), to: recording)
+        let start = Date(timeIntervalSince1970: 1_794_672_000)
+        let pipeline = OidoPipeline(settings: .init(deviceId: OidoWatchRecording.deviceId, source: OidoWatchRecording.source),
+                                    spool: spool, makeClassifier: { OidoLoudnessClassifier() })
+        let queued = try pipeline.ingest(recording, startedAt: start, final: true)
+        let manifest = try spool.manifest(at: try #require(queued.last))
+        #expect(queued.count == 1 && manifest.final && manifest.deviceId == "reloj" && manifest.source == "happier-watchos")
+        let chunkStart = try #require(ISO8601DateFormatter.withFractions.date(from: manifest.startedAt))
+        // Speech began 4 s into the recording; the gate keeps ≤ 0.3 s of padding (and AAC its priming).
+        #expect(abs(chunkStart.timeIntervalSince(start) - 4) < 0.4)
+        #expect(abs(manifest.durationS - 3) < 0.8)
+    }
 }
 
 private final class Counter: @unchecked Sendable {

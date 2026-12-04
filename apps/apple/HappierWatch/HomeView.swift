@@ -8,6 +8,7 @@ struct HomeView: View {
 
     var body: some View {
         List {
+            Section { EarRow() }
             if phone.attention.isEmpty, phone.working.isEmpty {
                 ContentUnavailableView {
                     Label(phone.context == nil ? "Open Happier on your iPhone" : "All caught up", systemImage: phone.context == nil ? "iphone" : "checkmark.circle.fill")
@@ -44,6 +45,61 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $newSession) { NewSessionSheet() }
+    }
+}
+
+/// Oído: a tap starts or stops listening; while it listens, for how long.
+private struct EarRow: View {
+    @Environment(WatchEar.self) private var ear
+
+    var body: some View {
+        Button { ear.toggle() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: ear.isOn ? "ear.fill" : "ear")
+                    .font(.title3)
+                    .foregroundStyle(ear.state == .listening ? Color.red : ear.isOn ? Color.orange : Color.secondary)
+                    .symbolEffect(.pulse, isActive: ear.state == .listening)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.footnote.weight(.semibold))
+                    detail
+                        .font(.caption2)
+                        .foregroundStyle(isFailure ? Color.red : Color.secondary)
+                        .lineLimit(3)
+                }
+            }
+        }
+        .accessibilityHint(ear.isOn ? "Stops listening" : "Listens and sends what it hears to Oído through your iPhone")
+    }
+
+    private var title: LocalizedStringKey {
+        switch ear.state {
+        case .off, .failed: "Oído"
+        case .starting: "Starting…"
+        case .listening: "Listening"
+        case .interrupted: "Paused"
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch ear.state {
+        case .listening:
+            if let since = ear.since { Text(since, style: .timer).monospacedDigit() }
+        case .interrupted:
+            Text("Something else took the microphone. Tap to listen again.")
+        case .failed(let message):
+            Text(message)
+        case .off, .starting:
+            if ear.waiting > 0 {
+                Text("^[\(ear.waiting) recording](inflect: true) waiting for your iPhone")
+            } else {
+                Text("Tap to listen")
+            }
+        }
+    }
+
+    private var isFailure: Bool {
+        if case .failed = ear.state { true } else { false }
     }
 }
 

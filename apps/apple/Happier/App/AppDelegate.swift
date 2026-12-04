@@ -170,6 +170,7 @@ extension AppDelegate: UIApplicationDelegate {
         backgroundUploads = BackgroundUploads(store: store)
         metricKitReports = MetricKitReports(store: store)
         WatchBridge.shared.store = store
+        WatchBridge.shared.oido = oido
         WatchBridge.shared.activate()
         oido.resume()
         _ = keyboard

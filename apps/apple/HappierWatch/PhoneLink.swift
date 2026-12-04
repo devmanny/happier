@@ -74,6 +74,22 @@ extension PhoneLink: WCSessionDelegate {
         Task { @MainActor in
             if let error { log.error("activation failed: \(String(describing: error), privacy: .public)") }
             if let latest, !latest.looksLike(context) { receive(latest) }
+            // Oído's pieces that couldn't go before the session was up.
+            WatchEar.shared.sendWaiting()
+        }
+    }
+
+    /// One of Oído's pieces reached the iPhone (it leaves the watch) or failed (it stays, and goes
+    /// again the next time the app is in front).
+    nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        guard let piece = OidoWatchRecording(metadata: fileTransfer.file.metadata) else { return }
+        let failure = error.map { String(describing: $0) }
+        Task { @MainActor in
+            if let failure {
+                log.error("oido piece not sent: \(failure, privacy: .public)")
+            } else {
+                WatchEar.shared.delivered(piece)
+            }
         }
     }
 

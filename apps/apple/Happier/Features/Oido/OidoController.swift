@@ -171,6 +171,9 @@ final class OidoController {
         Task { await uploader.start() }
         watchConnection(uploader)
         if wantsToListen { Task { await start() } }
+        #if os(iOS)
+        takeWatchRecordings()
+        #endif
     }
 
     /// Whether the user turned Oído on (kept across launches; a call or a failure doesn't change it).
@@ -383,6 +386,80 @@ final class OidoController {
         #endif
         return Oido.deviceId(from: raw) ?? "mac"
     }
+
+    // MARK: Apple Watch
+
+    #if os(iOS)
+    /// What Oído on the Apple Watch recorded, as it arrived (`WatchBridge`), until it's chunked into
+    /// the spool; a piece that can't be read goes to `rejected/`, as the server's inbox does.
+    nonisolated static var watchFolder: URL { URL.applicationSupportDirectory.appending(path: "Oido/watch") }
+    @ObservationIgnored private var takingWatchRecordings = false
+
+    /// Keeps a piece the watch sent before its `WCSessionFile` goes away (when the delegate returns),
+    /// under the name that says what it is. False for any other file.
+    nonisolated static func keepWatchRecording(_ file: URL, metadata: [String: Any]?) -> Bool {
+        guard let piece = OidoWatchRecording(metadata: metadata) else {
+            log.error("a file from the watch that isn't an Oído recording")
+            return false
+        }
+        do {
+            try FileManager.default.createDirectory(at: watchFolder, withIntermediateDirectories: true)
+            let destination = watchFolder.appending(path: piece.fileName)
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: file, to: destination)
+            return true
+        } catch {
+            log.error("watch recording not kept: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    /// Chunks every piece waiting from the watch, oldest first, with this phone's speech gate and under
+    /// the watch's `device_id`, whether or not Oído listens here; the uploader then sends them.
+    func takeWatchRecordings() {
+        guard !takingWatchRecordings, let spool else { return }
+        takingWatchRecordings = true
+        let uploader = uploader
+        // Woken in the background for a piece: a few seconds more to chunk it.
+        let task = UIApplication.shared.beginBackgroundTask(withName: "oido-watch")
+        Task.detached(priority: .utility) { [weak self] in
+            Self.chunkWatchRecordings(into: spool)
+            await uploader?.wake()
+            await MainActor.run {
+                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+                guard let self else { return }
+                self.takingWatchRecordings = false
+                // A piece that arrived while the last one was being chunked.
+                if !Self.waitingWatchRecordings().isEmpty { self.takeWatchRecordings() }
+            }
+        }
+    }
+
+    nonisolated private static func waitingWatchRecordings() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: watchFolder.path)) ?? []
+        return names.filter { OidoWatchRecording(fileName: $0) != nil }.sorted()
+    }
+
+    nonisolated private static func chunkWatchRecordings(into spool: OidoSpool) {
+        var tried: Set<String> = []
+        while let name = waitingWatchRecordings().first(where: { !tried.contains($0) }), let piece = OidoWatchRecording(fileName: name) {
+            tried.insert(name)
+            let url = watchFolder.appending(path: name)
+            let pipeline = OidoPipeline(settings: .init(deviceId: OidoWatchRecording.deviceId, source: OidoWatchRecording.source),
+                                        spool: spool, makeClassifier: makeClassifier)
+            do {
+                let queued = try pipeline.ingest(url, startedAt: piece.startedAt, final: piece.final)
+                log.notice("watch recording \(name, privacy: .public): \(queued.count, privacy: .public) chunks")
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                log.error("watch recording \(name, privacy: .public) unreadable: \(String(describing: error), privacy: .public)")
+                let rejected = watchFolder.appending(path: "rejected")
+                try? FileManager.default.createDirectory(at: rejected, withIntermediateDirectories: true)
+                try? FileManager.default.moveItem(at: url, to: rejected.appending(path: name))
+            }
+        }
+    }
+    #endif
 
     // MARK: Open at login (macOS)
 

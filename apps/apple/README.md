@@ -365,6 +365,20 @@ background) and `QuickSessionStart` → `createSession` with the agent, model, e
 folder the new-session screen last used (`NewSessionDefaults`). "New session in Happier" is also
 an App Shortcut on both the iPhone and the watch (Siri, Shortcuts, the Ultra's Action button).
 
+**Oído on the wrist.** The Oído row at the top of the watch app starts and stops a recording
+(`WatchEar`). watchOS lets a recording start only with the app in front; it then goes on with the
+screen off (`UIBackgroundModes: audio`). The watch has no speech classifier and no relay: it writes
+AAC pieces of three minutes (`PieceRecorder` with `OidoM4AWriter`), named by `OidoWatchRecording`
+(start, and whether it ends the recording), and hands each finished one to the iPhone with
+`WCSession.transferFile`, which queues it until the phone is reachable; a piece leaves the watch when
+its transfer finishes, and one still there goes again when the app is next in front. The iPhone
+(`WatchBridge` → `OidoController.takeWatchRecordings`, from `Application Support/Oido/watch`) runs
+each piece through its own speech gate (`OidoPipeline.ingest`) under `device_id` `reloj` and source
+`happier-watchos`, whether or not Oído listens on the phone, and the uploader sends those chunks with
+its own (so they also wait for the relay connection, as the phone's do in the background). A piece
+it can't read goes to `rejected/`. A call or Siri pauses the recording, with a tap on the wrist; it
+starts again when the app is back in front.
+
 ## Current scope
 
 Sign in by linking from another device (QR) or with the secret key; connect a computer that ran
