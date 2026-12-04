@@ -13,6 +13,12 @@ export type ReplaySeedV1 = {
 const REPLAY_SEED_CONSUMED_SENTINEL_LOCAL_ID = '__replay_seed_consumed__';
 
 /**
+ * The sentence every seed opens with (`buildHappierReplayPromptFromDialog` in `@happier-dev/agents`).
+ * A provider prompt that starts with it carries a seed before the user's own text.
+ */
+export const HAPPIER_REPLAY_SEED_OPENING = 'Recording of past messages in this session, not a live turn.';
+
+/**
  * Was this seed placed for a runtime that has NOT taken custody of it yet?
  *
  * Retirement is what records provider acceptance: the seed's text is blanked

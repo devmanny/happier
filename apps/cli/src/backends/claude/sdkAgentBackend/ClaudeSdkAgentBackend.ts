@@ -15,6 +15,17 @@ import {
   createClaudeProviderActivityLedger,
   normalizeClaudeProviderTaskEvent,
 } from '@/backends/claude/providerActivity/createClaudeProviderActivityLedger';
+import {
+  extractTextDeltaFromStreamEvent,
+  extractTextStartFromStreamEvent,
+} from '@/backends/claude/remote/agentSdk/streamEventToolBlocks';
+
+type PendingTurn = {
+  resolve: () => void;
+  reject: (e: Error) => void;
+  buffer: string[];
+  hasStreamedText: boolean;
+};
 
 export class ClaudeSdkAgentBackend implements AgentBackend {
   private readonly listeners: AgentMessageHandler[] = [];
@@ -43,11 +54,16 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
   private fatalError: Error | null = null;
 
   private sendChain: Promise<void> = Promise.resolve();
-  private pendingTurn: { resolve: () => void; reject: (e: Error) => void; buffer: string[] } | null = null;
+  private pendingTurn: PendingTurn | null = null;
   private pendingTurnCompletion: Promise<void> | null = null;
-  private ignoreNextNonSuccessResult = false;
-  private currentTurnOrdinal = 0;
-  private settledTurnOrdinal = 0;
+  /**
+   * Results still owed by cancelled turns. Claude Code ends every answer cycle it starts with exactly
+   * one `result`, in order, and an interrupted cycle still ends with one (an error, or a success when
+   * it was already finishing). `num_turns` counts the model round-trips of that one cycle, not a
+   * session ordinal (observed on Claude Code 2.1.326), so only this count tells a cancelled turn's
+   * late text and result apart from the answer to the next prompt.
+   */
+  private staleResultCount = 0;
 
   constructor(
     private readonly opts: Readonly<{
@@ -126,6 +142,9 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         cwd: this.opts.cwd,
         model: model ?? undefined,
         executable: runtimeExecutable,
+        // Text arrives as it is written, so voice agents and streaming runs can start with the
+        // first words instead of waiting for each complete assistant message.
+        includePartialMessages: true,
         // Execution runs are noninteractive and their admitted permission mode is enforced by
         // canCallTool. Pin Claude's outer mode so an ambient bypass default cannot open a blocking
         // safety-confirmation dialog before the stdio permission owner becomes usable.
@@ -177,9 +196,8 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
           completionReject = reject;
         });
 
-        this.pendingTurn = { resolve: completionResolve, reject: completionReject, buffer: [] };
+        this.pendingTurn = { resolve: completionResolve, reject: completionReject, buffer: [], hasStreamedText: false };
         this.pendingTurnCompletion = completionPromise;
-        this.currentTurnOrdinal += 1;
         this.turnChangeTracker.beginTurn();
 
         this.promptStream.push({
@@ -223,6 +241,9 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       return;
     }
 
+    // The turn settles on the next result either way: Claude merges a message sent during a tool call
+    // into the running cycle, but ends the cycle and answers in a new one when it was writing text
+    // (observed on Claude Code 2.1.326); that second answer then arrives after this turn settled.
     this.promptStream.push({
       type: 'user',
       message: { role: 'user', content: prompt },
@@ -235,17 +256,13 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
     }
     if (this.disposed) return;
 
-    // Only ignore a non-success result when we're actually cancelling an in-flight turn.
-    // Otherwise we'd swallow legitimate error results from future turns.
-    const hadPendingTurn = Boolean(this.pendingTurn);
-    if (hadPendingTurn) {
-      this.ignoreNextNonSuccessResult = true;
-      const pending = this.pendingTurn;
+    const pending = this.pendingTurn;
+    if (pending) {
+      this.staleResultCount += 1;
       this.pendingTurn = null;
       this.pendingTurnCompletion = null;
-      this.settledTurnOrdinal = this.currentTurnOrdinal;
       this.turnChangeTracker.resetTurn();
-      pending?.reject(new Error('Turn cancelled'));
+      pending.reject(new Error('Turn cancelled'));
     }
 
     // Best-effort: interrupt the current execution in the Claude Code subprocess.
@@ -293,7 +310,6 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       this.pendingTurn = null;
       this.pendingTurnCompletion = null;
       this.suppressedExplicitDiffCallIds.clear();
-      this.settledTurnOrdinal = this.currentTurnOrdinal;
       pending.reject(new Error('Agent disposed'));
     }
     try {
@@ -380,7 +396,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
     this.emit({ type: 'status', status: 'idle' });
   }
 
-  private completeSuccessfulTurn(params: Readonly<{ settledTurnOrdinal: number | null }>): void {
+  private completeSuccessfulTurn(): void {
     const turnChangeSet = this.turnChangeTracker.completeTurn({
       sessionId: this.vendorSessionId ?? this.localSessionId,
       status: 'completed',
@@ -411,9 +427,6 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       this.pendingTurn = null;
       this.pendingTurnCompletion = null;
       pending.resolve();
-    }
-    if (params.settledTurnOrdinal !== null) {
-      this.settledTurnOrdinal = params.settledTurnOrdinal;
     }
     this.emitIdleIfProviderBackgroundWorkComplete();
   }
@@ -482,9 +495,14 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
           previousVendorSessionId !== system.session_id.trim(),
         );
         if (isSessionBoundary && pending) {
-          this.completeSuccessfulTurn({ settledTurnOrdinal: this.currentTurnOrdinal });
+          this.completeSuccessfulTurn();
         }
       }
+      return;
+    }
+
+    if (type === 'stream_event') {
+      this.emitStreamedText(msg);
       return;
     }
 
@@ -548,7 +566,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         }
       }
       const text = this.extractAssistantText(assistant);
-      if (!text) return;
+      if (!text || this.staleResultCount > 0) return;
       const pending = this.pendingTurn;
       if (pending) {
         pending.buffer.push(text);
@@ -563,10 +581,8 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
 
     if (type === 'result') {
       const result = msg as SDKResultMessage;
-      if (result.num_turns <= this.settledTurnOrdinal) {
-        if (this.ignoreNextNonSuccessResult) {
-          this.ignoreNextNonSuccessResult = false;
-        }
+      if (this.staleResultCount > 0) {
+        this.staleResultCount -= 1;
         return;
       }
 
@@ -574,14 +590,10 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       this.emitTokenCountTelemetry(result);
 
       if (result.subtype === 'success') {
-        this.completeSuccessfulTurn({ settledTurnOrdinal: result.num_turns });
+        this.completeSuccessfulTurn();
         return;
       }
 
-      if (this.ignoreNextNonSuccessResult) {
-        // Cancellation raced with a clean completion; clear the ignore flag so we don't swallow future errors.
-        this.ignoreNextNonSuccessResult = false;
-      }
       const pending = this.pendingTurn;
       if (pending) {
         this.pendingTurn = null;
@@ -590,10 +602,22 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         this.suppressedExplicitDiffCallIds.clear();
         pending.reject(new Error(`Claude SDK error: ${result.subtype}`));
       }
-      this.settledTurnOrdinal = result.num_turns;
       this.emit({ type: 'status', status: 'error', detail: String(result.subtype) });
       return;
     }
+  }
+
+  private emitStreamedText(msg: SDKMessage): void {
+    if (this.staleResultCount > 0) return;
+    const pending = this.pendingTurn;
+    const blockStart = extractTextStartFromStreamEvent(msg);
+    let text = blockStart ?? extractTextDeltaFromStreamEvent(msg) ?? '';
+    // A turn's fullText joins its text blocks with '\n'; stream the same separator so the deltas
+    // add up to it (and spoken sentences from separate blocks do not run together).
+    if (blockStart !== null && pending?.hasStreamedText) text = `\n${text}`;
+    if (!text) return;
+    if (pending) pending.hasStreamedText = true;
+    this.emit({ type: 'model-output', textDelta: text });
   }
 
   private emitTokenCountTelemetry(result: SDKResultMessage): void {
