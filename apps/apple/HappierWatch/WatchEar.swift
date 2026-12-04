@@ -60,16 +60,16 @@ final class WatchEar {
         ]
     }
 
+    var isListening: Bool { state == .listening || state == .starting }
+
+    /// The row's tap and the Oído shortcut (the Ultra's Action button): stop, or listen (again).
     func toggle() {
-        switch state {
-        case .listening, .starting: stop()
-        case .interrupted: listenAgain()
-        case .off, .failed: Task { await start() }
-        }
+        if isListening { stop() } else { Task { await start() } }
     }
 
+    /// Listens, also after a call paused it. Only with the app in front (a tap, or the shortcut, which opens it).
     func start() async {
-        guard !isOn else { return }
+        guard !isListening else { return }
         UserDefaults.standard.set(true, forKey: Self.wantsKey)
         state = .starting
         guard await AVAudioApplication.requestRecordPermission() else {

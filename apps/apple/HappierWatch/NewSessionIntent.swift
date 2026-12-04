@@ -19,12 +19,12 @@ struct NewHappierSessionIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         switch await PhoneLink.shared.send(.newSession(text: text)) {
         case .done: return .result(dialog: "Started. The agent is on it.")
-        case .failed(let reason): throw NewSessionError.failed(reason)
+        case .failed(let reason): throw WatchIntentError.failed(reason)
         }
     }
 }
 
-enum NewSessionError: Error, CustomLocalizedStringResourceConvertible {
+enum WatchIntentError: Error, CustomLocalizedStringResourceConvertible {
     case failed(String)
 
     var localizedStringResource: LocalizedStringResource {
@@ -39,5 +39,8 @@ struct HappierWatchShortcuts: AppShortcutsProvider {
         AppShortcut(intent: NewHappierSessionIntent(),
                     phrases: ["New session in \(.applicationName)", "Start a \(.applicationName) session", "Ask \(.applicationName) to work on something"],
                     shortTitle: "New Session", systemImageName: "plus.bubble.fill")
+        AppShortcut(intent: ToggleOidoIntent(),
+                    phrases: ["Listen with \(.applicationName)", "Oído in \(.applicationName)", "Stop listening in \(.applicationName)"],
+                    shortTitle: "Oído", systemImageName: "ear")
     }
 }
