@@ -439,6 +439,32 @@ enum ChatDate {
         if calendar.isDateInYesterday(date) { return String(localized: "Yesterday \(time)") }
         return "\(listLabel(date)) \(time)"
     }
+
+    /// Under each message, when it came: how long ago while it's from today or the last hour ("Just
+    /// now", "5m ago", "3h ago"), "Yesterday at 04:04", and before that the date with the time ("Dec 1
+    /// at 04:04", with the year once it's from another year). Manny's ask (Dec 2026): every message
+    /// says when.
+    static func messageLabel(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let elapsed = now.timeIntervalSince(date)
+        // Also a date a little ahead of this device's clock.
+        if elapsed < 60 { return String(localized: "Just now") }
+        if elapsed < 3600 || calendar.isDate(date, inSameDayAs: now) { return ago.localizedString(for: date, relativeTo: now) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
+            return String(localized: "Yesterday at \(time)")
+        }
+        var style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day().hour().minute()
+        if !calendar.isDate(date, equalTo: now, toGranularity: .year) { style = style.year() }
+        return date.formatted(style)
+    }
+
+    /// "5m ago", "3h ago": only formats, so one is shared.
+    nonisolated(unsafe) private static let ago: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.dateTimeStyle = .numeric
+        return formatter
+    }()
 }
 
 /// The way out of a sheet whose choices apply at once (Account, Relay, Notifications, Background,

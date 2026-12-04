@@ -536,10 +536,12 @@ private struct ChatConversationContent: View, Equatable {
             if self.selected?.contains(item.id) == true { self.selected?.remove(item.id) } else { self.selected?.insert(item.id) }
         }, including: selected == nil ? .subviews : .all)
         .padding(.top, previous.map { Side($0) == Side(row) ? 0 : 8 } ?? 0)
-        if Side(row) != .center, next.map({ Side($0) != Side(row) }) ?? true {
-            Text(row.createdAt.formatted(date: .omitted, time: .shortened))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+        // Under every message (not the steps between them), and under the last row of each side.
+        // Two of the agent's in a row within the same minute (files, then what it says of them) share one.
+        if Side(row) != .center,
+           row.isMessage && !(next.map { $0.isMessage && Side($0) == Side(row) && $0.createdAt.timeIntervalSince(row.createdAt) < 60 } ?? false)
+            || next.map({ Side($0) != Side(row) }) ?? true {
+            MessageTime(date: row.createdAt)
                 .frame(maxWidth: .infinity, alignment: Side(row) == .user ? .trailing : .leading)
                 .padding(.horizontal, 6)
                 .padding(.top, 2)
@@ -992,6 +994,36 @@ private enum Side: Equatable {
         case .item(.agentText), .item(.toolCall), .work, .tools: self = .agent
         case .item(.event): self = .center
         }
+    }
+}
+
+private extension ChatRow {
+    /// What you or the agent said, or files the agent sent you: each says when it came.
+    var isMessage: Bool {
+        switch self {
+        case .item(.userText), .item(.agentText): true
+        case .item(.toolCall(let tool)): tool.sentFiles != nil
+        default: false
+        }
+    }
+}
+
+/// When a message came (`ChatDate.messageLabel`). One from today counts on as the minutes pass.
+private struct MessageTime: View {
+    let date: Date
+
+    var body: some View {
+        if Calendar.current.isDateInToday(date) {
+            TimelineView(.everyMinute) { context in label(now: context.date) }
+        } else {
+            label(now: .now)
+        }
+    }
+
+    private func label(now: Date) -> some View {
+        Text(ChatDate.messageLabel(date, now: now))
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
     }
 }
 
