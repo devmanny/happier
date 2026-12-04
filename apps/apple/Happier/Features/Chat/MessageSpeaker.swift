@@ -15,6 +15,8 @@ import SwiftUI
 @Observable
 final class MessageSpeaker: NSObject {
     static let shared = MessageSpeaker()
+    /// Auto read's hold on the relay connection with the app minimized (`HappierStore`).
+    private static let connectionHold = "read-aloud"
 
     /// The Markdown of the message being read.
     private(set) var speakingText: String?
@@ -132,7 +134,7 @@ final class MessageSpeaker: NSObject {
             idleTask?.cancel()
             idleTask = nil
             idle = AutoReadIdle()
-            store.keepsConnectionInBackground = false
+            store.releaseConnectionInBackground(Self.connectionHold)
             setKeepAlive(false)
             if speakingText == nil { deactivateAudio() }
             refreshActivity()
@@ -143,7 +145,7 @@ final class MessageSpeaker: NSObject {
         readingTitle = store.sessions[sessionId]?.title ?? String(localized: "Reading aloud")
         autoReadCursor = AutoReadCursor(existing: store.transcripts[sessionId]?.items ?? [])
         // New messages must keep arriving with the app minimized.
-        store.keepsConnectionInBackground = true
+        store.holdConnectionInBackground(Self.connectionHold)
         idle = AutoReadIdle()
         refreshActivity()
         followTask = Task { [weak self, weak store] in
@@ -172,7 +174,7 @@ final class MessageSpeaker: NSObject {
         // Back in front (from the Live Activity too): auto read wakes, keeps the connection again
         // and reads what came in while it slept.
         if wasAsleep, !idle.isAsleep, let sessionId = autoReadSessionId, let store = autoReadStore {
-            store.keepsConnectionInBackground = true
+            store.holdConnectionInBackground(Self.connectionHold)
             refreshActivity()
             feed(sessionId, items: store.transcripts[sessionId]?.items ?? [], turnActive: store.sessions[sessionId]?.thinking ?? false)
         }
@@ -202,7 +204,7 @@ final class MessageSpeaker: NSObject {
         guard autoReadSessionId != nil, let store = autoReadStore,
               idle.sleepIfDue(at: Date().timeIntervalSince1970) else { return }
         setKeepAlive(false)
-        store.keepsConnectionInBackground = false
+        store.releaseConnectionInBackground(Self.connectionHold)
         refreshActivity()
     }
 

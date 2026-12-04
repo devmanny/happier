@@ -18,6 +18,20 @@ struct SessionRPCConnectionTests {
         #expect(clock.now - started >= .milliseconds(350))
     }
 
+    /// Reading aloud and Oído (sending what the watch heard) each keep the connection open in the
+    /// background; one letting go mustn't close it under the other.
+    @Test func theConnectionStaysInTheBackgroundUntilEveryHolderLetsGo() {
+        let store = HappierStore(server: URL(string: "http://127.0.0.1:1")!)
+        #expect(!store.keepsConnectionInBackground)
+        store.holdConnectionInBackground("read-aloud")
+        store.holdConnectionInBackground("oido-watch")
+        store.releaseConnectionInBackground("oido-watch")
+        store.releaseConnectionInBackground("oido-watch")
+        #expect(store.keepsConnectionInBackground)
+        store.releaseConnectionInBackground("read-aloud")
+        #expect(!store.keepsConnectionInBackground)
+    }
+
     @Test func signedOutThereIsNothingToWaitFor() async {
         let store = HappierStore(server: URL(string: "http://127.0.0.1:1")!)
         let clock = ContinuousClock()

@@ -1576,12 +1576,21 @@ public final class HappierStore {
 
     /// iOS freezes networking while the app is in the background: close the socket cleanly so
     /// nothing is left half-open, and reconnect + resync as soon as the app is back.
-    /// Set while something in the background still needs new messages (reading them aloud as
-    /// they arrive): the relay connection stays open instead of closing with the app minimized.
-    public var keepsConnectionInBackground = false {
-        didSet {
-            if !keepsConnectionInBackground, inBackground, uploadProgress.isEmpty { suspendForBackground() }
-        }
+    /// What still needs the relay with the app minimized (reading new messages aloud as they arrive,
+    /// Oído sending what the watch heard), by name: while one holds it the connection stays open
+    /// instead of closing with the app, and comes back if it had already closed.
+    @ObservationIgnored private var backgroundHolds: Set<String> = []
+    public var keepsConnectionInBackground: Bool { !backgroundHolds.isEmpty }
+
+    public func holdConnectionInBackground(_ reason: String) {
+        backgroundHolds.insert(reason)
+        if inBackground, phase == .ready, syncTask == nil { syncTask = Task { await runSync() } }
+    }
+
+    /// Only this holder's: the connection closes once nothing else holds it.
+    public func releaseConnectionInBackground(_ reason: String) {
+        guard backgroundHolds.remove(reason) != nil else { return }
+        if backgroundHolds.isEmpty, inBackground, uploadProgress.isEmpty { suspendForBackground() }
     }
 
     public func appDidEnterBackground() {

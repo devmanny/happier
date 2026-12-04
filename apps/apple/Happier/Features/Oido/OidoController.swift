@@ -394,6 +394,12 @@ final class OidoController {
     /// the spool; a piece that can't be read goes to `rejected/`, as the server's inbox does.
     nonisolated static var watchFolder: URL { URL.applicationSupportDirectory.appending(path: "Oido/watch") }
     @ObservationIgnored private var takingWatchRecordings = false
+    /// The phone in a pocket: what the watch sent goes to the Mac now, not when the app is next
+    /// opened. The relay connection (which otherwise closes with the app in the background) and the
+    /// background time iOS grants are held until the spool is empty, or until iOS ends that time.
+    private static let watchHold = "oido-watch"
+    @ObservationIgnored private var watchBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var sendingWatchRecordings: Task<Void, Never>?
 
     /// Keeps a piece the watch sent before its `WCSessionFile` goes away (when the delegate returns),
     /// under the name that says what it is. False for any other file.
@@ -419,19 +425,47 @@ final class OidoController {
     func takeWatchRecordings() {
         guard !takingWatchRecordings, let spool else { return }
         takingWatchRecordings = true
+        holdForWatchRecordings()
         let uploader = uploader
-        // Woken in the background for a piece: a few seconds more to chunk it.
-        let task = UIApplication.shared.beginBackgroundTask(withName: "oido-watch")
         Task.detached(priority: .utility) { [weak self] in
             Self.chunkWatchRecordings(into: spool)
             await uploader?.wake()
             await MainActor.run {
-                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
                 guard let self else { return }
                 self.takingWatchRecordings = false
                 // A piece that arrived while the last one was being chunked.
-                if !Self.waitingWatchRecordings().isEmpty { self.takeWatchRecordings() }
+                if !Self.waitingWatchRecordings().isEmpty { self.takeWatchRecordings() } else { self.releaseWhenSent(spool) }
             }
+        }
+    }
+
+    private func holdForWatchRecordings() {
+        sendingWatchRecordings?.cancel()
+        store.holdConnectionInBackground(Self.watchHold)
+        guard watchBackgroundTask == .invalid else { return }
+        watchBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "oido-watch") { [weak self] in
+            Self.log.notice("oido: background time ended before the watch's chunks were all sent")
+            self?.releaseWatchHold()
+        }
+    }
+
+    /// Waits for the spool to empty (checked at each of the uploader's reports), then lets go.
+    private func releaseWhenSent(_ spool: OidoSpool) {
+        sendingWatchRecordings?.cancel()
+        sendingWatchRecordings = Task { [weak self] in
+            for await _ in Observations({ @MainActor [weak self] in self?.upload }) where spool.count == 0 { break }
+            guard !Task.isCancelled else { return }
+            self?.releaseWatchHold()
+        }
+    }
+
+    private func releaseWatchHold() {
+        sendingWatchRecordings?.cancel()
+        sendingWatchRecordings = nil
+        store.releaseConnectionInBackground(Self.watchHold)
+        if watchBackgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(watchBackgroundTask)
+            watchBackgroundTask = .invalid
         }
     }
 

@@ -6,9 +6,9 @@ import WatchConnectivity
 import WatchKit
 
 /// Oído on the wrist: records while you ask it to, also with the screen off, and hands the iPhone
-/// what it heard in finished pieces (`OidoWatchRecording`). The phone chunks them with its own speech
-/// gate and sends them to the Mac with its own Oído's, as the device "reloj". No classifier and no
-/// relay here; a piece waits on the watch until the phone has it.
+/// what it heard in finished pieces of a minute (`OidoWatchRecording`). The phone chunks them with
+/// its own speech gate and sends them to the Mac with its own Oído's, as the device "reloj". No
+/// classifier and no relay here; a piece waits on the watch until the phone has it.
 ///
 /// watchOS lets a recording start only with the app in front; once started it goes on in the
 /// background (`UIBackgroundModes: audio`). A call or Siri stops it: it shows as paused, with a tap
@@ -197,10 +197,10 @@ enum WatchEarError: LocalizedError {
 /// Writes the microphone's audio in pieces on its own queue: AAC as it comes (`OidoM4AWriter`),
 /// each piece renamed, once closed, after when it began (`OidoWatchRecording`).
 final class PieceRecorder: @unchecked Sendable {
-    /// Three minutes, the speech Oído puts in a chunk everywhere (`targetSpeechSeconds`): what the
-    /// watch hears reaches the Mac about as often as the phone's, and a recording the system cuts
-    /// short (an unfinished AAC file can't be read) loses at most that.
-    static let pieceSamples = 180 * Oido.sampleRate
+    /// One minute: what's said on the wrist reaches the Mac within about a minute (Manny's ask, Dec
+    /// 2026), and a recording the system cuts short (an unfinished AAC file can't be read) loses at
+    /// most that. Shorter pieces mean more transfers to the phone, so more of the watch's battery.
+    static let pieceSamples = 60 * Oido.sampleRate
     static var folder: URL { URL.applicationSupportDirectory.appending(path: "Oido/pieces") }
 
     private static let log = Logger(subsystem: "dev.happier.watch", category: "oido")
