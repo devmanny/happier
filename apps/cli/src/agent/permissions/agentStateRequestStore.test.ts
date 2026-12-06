@@ -358,7 +358,7 @@ describe('AgentStateRequestStore', () => {
             const tasks = startAgentTasks(session, credentials, { transport: kv.transport, env: {} })!;
             const store = new AgentStateRequestStore({ session, logPrefix: '[Test]' });
             const request = { requestId: 'q-1', toolName: 'AskUserQuestion', createdAt: 1,
-                toolInput: { questions: [{ question: '¿Folio con año?', options: [{ label: 'Sí' }, { label: 'No' }] }] } };
+                toolInput: { questions: [{ header: 'Folio', question: '¿Folio con año?', options: [{ label: 'Sí' }, { label: 'No' }] }] } };
 
             store.publishRequest(request);
             store.publishRequest(request); // republished after a reconnect

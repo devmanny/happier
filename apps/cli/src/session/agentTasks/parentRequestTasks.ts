@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 
-import { applyAgentTaskUpdate, isAgentTaskOpen, isAskUserQuestionToolName } from '@happier-dev/protocol';
+import {
+  applyAgentTaskUpdate,
+  isAgentTaskOpen,
+  isAskUserQuestionToolName,
+  normalizeStructuredQuestionDescriptors,
+} from '@happier-dev/protocol';
 
 import type { AgentRequestKind } from '@/agent/permissions/requestKind';
 import { getSessionNotificationTitle } from '@/agent/runtime/readyNotificationContext';
@@ -12,6 +17,7 @@ export type ParentRequest = Readonly<{
   requestId: string;
   requestKind: AgentRequestKind;
   toolName: string;
+  toolInput: unknown;
   /** The request as the user sees it (`summarizeToolInputForNotification`). */
   toolDetails: string | null;
 }>;
@@ -25,9 +31,19 @@ function requestTaskId(sessionId: string, requestId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** The questions themselves, not their short headers: what the parent has to relay. */
+function questionsAsked(toolInput: unknown): string | null {
+  const questions = toolInput && typeof toolInput === 'object' ? (toolInput as { questions?: unknown }).questions : undefined;
+  const normalized = normalizeStructuredQuestionDescriptors(questions);
+  if (!normalized.ok) return null;
+  const asked = normalized.questions.map((question) => (question.question ?? question.header)?.trim()).filter(Boolean);
+  return asked.length > 0 ? asked.join(' / ') : null;
+}
+
 function requestTitle(request: ParentRequest): string {
+  const asked = isAskUserQuestionToolName(request.toolName) ? questionsAsked(request.toolInput) : null;
+  if (asked) return `Answer: ${asked}`;
   const summary = request.toolDetails?.split('\n').map((line) => line.trim()).find(Boolean);
-  if (isAskUserQuestionToolName(request.toolName) && summary) return `Answer: ${summary}`;
   const verb = request.requestKind === 'permission' ? 'Approve' : 'Respond to';
   return `${verb} ${request.toolName}${summary ? `: ${summary}` : ''}`;
 }

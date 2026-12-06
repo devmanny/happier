@@ -474,6 +474,7 @@ export class AgentStateRequestStore {
             requestId: params.permissionId,
             requestKind,
             toolName: params.toolName,
+            toolInput: params.toolInput,
             toolDetails,
         });
 

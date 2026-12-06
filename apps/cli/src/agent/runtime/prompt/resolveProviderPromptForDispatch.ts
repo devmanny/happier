@@ -123,7 +123,8 @@ function parentRequestsBlock(parentSessionId: string, requests: string | null): 
     `${PARENT_REQUESTS_HEADER} ${parentSessionId}, which answers you and tells the user what you need.]`,
     'Whenever you wait on anything from it or from the user (an answer, a decision, data, an approval), leave it as a task:'
       + ' tarea_crear with assignee "parent" and a title that says exactly what you need. Close it (tarea_actualizar, status done)'
-      + ' once it is resolved, wherever the answer came from. Say it plainly at the end of your turn too.',
+      + ' once it is resolved, wherever the answer came from. Say it plainly at the end of your turn too.'
+      + ' A permission prompt or a question you ask the user with a tool goes on its board by itself; leave no task for those.',
     ...(requests ? ['Your open requests:', requests] : []),
   ].join('\n');
 }
