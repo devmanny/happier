@@ -74,9 +74,10 @@ public struct AttentionSnapshot: Codable, Equatable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    /// `excerpts`: each session's last agent text, where known (`Transcript.lastAgentText`).
+    /// `excerpts`: each session's last agent text, where known (`Transcript.lastAgentText`). The
+    /// sessions waiting on you are the inbox's (`Inbox.waitingOnYou`): not a sub-session.
     public init(sessions: [Session], server: URL, limit: Int, excerpts: [String: String] = [:], now: Date = .now) {
-        let waiting: [Item] = sessions.compactMap { session in
+        let waiting: [Item] = Inbox.waitingOnYou(sessions).compactMap { session in
             let reason: Reason
             let date: Date
             var request: Request?
