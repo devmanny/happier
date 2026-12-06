@@ -74,11 +74,27 @@ public struct Inbox: Codable, Equatable, Sendable {
     public var pending: [Card] { cards.filter(\.isPending) }
     public var handled: [Card] { cards.filter { !$0.isPending } }
 
+    /// The sessions waiting on you, for the cards and the bell's dot. A sub-session waits on the
+    /// session it's listed under, which answers it, so it's left out (Manny's ask, Dec 2026); once
+    /// that session is archived, it waits on you.
+    public static func waitingOnYou(_ sessions: some Collection<Session>) -> [Session] {
+        let listed = Set(sessions.lazy.filter(\.isUserFacing).map(\.id))
+        return sessions.filter { $0.isUserFacing && $0.waiting != nil && !Self.isSubSession($0, listed: listed) }
+    }
+
+    private static func isSubSession(_ session: Session, listed: Set<String>) -> Bool {
+        session.parentSessionId.map { $0 != session.id && listed.contains($0) } ?? false
+    }
+
     /// Brings the cards up to what the sessions wait on now: a new wait is a new card, and a
-    /// card whose wait ended without an answer from it is kept as handled elsewhere.
+    /// card whose wait ended without an answer from it is kept as handled elsewhere. A
+    /// sub-session's cards, from before they were left out, go.
     public mutating func update(sessions: [Session], now: Date = .now) {
+        let listed = Set(sessions.lazy.filter(\.isUserFacing).map(\.id))
+        let subSessions = Set(sessions.lazy.filter { Self.isSubSession($0, listed: listed) }.map(\.id))
+        cards.removeAll { subSessions.contains($0.sessionId) }
         var current: Set<String> = []
-        for session in sessions where session.isUserFacing {
+        for session in Self.waitingOnYou(sessions) {
             guard let waiting = session.waiting else { continue }
             let card = Self.card(for: session, waiting: waiting)
             current.insert(card.id)

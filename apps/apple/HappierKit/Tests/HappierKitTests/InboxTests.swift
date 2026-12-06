@@ -7,10 +7,11 @@ import Testing
 @MainActor
 struct InboxTests {
     private func session(_ id: String, updated: Double = 1_000, unreadAt: Double? = nil,
-                         request: (id: String, tool: String, kind: String)? = nil) throws -> Session {
+                         request: (id: String, tool: String, kind: String)? = nil, parent: String? = nil) throws -> Session {
+        let spawnedBy = parent.map { ",\"spawnedBySessionV1\":{\"v\":1,\"parentSessionId\":\"\($0)\"}" } ?? ""
         var session = try Session(row: ["id": .string(id), "seq": 0, "createdAt": 1, "updatedAt": .number(updated), "active": true,
                                         "activeAt": .number(updated), "encryptionMode": "plain",
-                                        "metadata": .string("{\"flavor\":\"claude\",\"summary\":{\"text\":\"Title \(id)\",\"updatedAt\":1}}"),
+                                        "metadata": .string("{\"flavor\":\"claude\",\"summary\":{\"text\":\"Title \(id)\",\"updatedAt\":1}\(spawnedBy)}"),
                                         "metadataVersion": 1, "agentStateVersion": 1], keys: nil)
         if let unreadAt { session.unreadSince = Date(timeIntervalSince1970: unreadAt / 1000) }
         if let request {
@@ -46,6 +47,26 @@ struct InboxTests {
         #expect(inbox.cards.count == 1)
         #expect(inbox.handled.first?.answer == .elsewhere)
         #expect(inbox.handled.first?.answeredAt == Date(timeIntervalSince1970: 5))
+    }
+
+    /// A sub-session waits on the session that started it, which answers it, not on you; with
+    /// that session archived, it waits on you.
+    @Test func aSubSessionWaitsOnItsParentNotOnYou() throws {
+        var inbox = Inbox()
+        inbox.update(sessions: [try session("child", unreadAt: 1_000)])
+        #expect(inbox.pending.map(\.sessionId) == ["child"])
+
+        let family = [try session("parent"), try session("child", unreadAt: 1_000, parent: "parent"),
+                      try session("ask", request: ("r1", "Bash", "permission"), parent: "parent")]
+        inbox.update(sessions: family)
+        #expect(inbox.cards.isEmpty)
+        #expect(Inbox.waitingOnYou(family).isEmpty)
+
+        // Its parent archived (gone from the list): it's yours.
+        let orphans = Array(family.dropFirst())
+        inbox.update(sessions: orphans)
+        #expect(Set(inbox.pending.map(\.sessionId)) == ["child", "ask"])
+        #expect(Set(Inbox.waitingOnYou(orphans).map(\.id)) == ["child", "ask"])
     }
 
     @Test func eachTimeItWaitsIsItsOwnCard() throws {

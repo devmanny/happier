@@ -34,10 +34,10 @@ struct SessionListView: View {
     @State private var showTasks = false
     @Environment(\.tasksPanelAvailable) private var tasksPanelAvailable
     @Environment(NotificationInbox.self) private var inbox
-    /// The bell carries a dot while a session waits on you (`Session.waiting`, the inbox's cards) or
-    /// an agent chat has a notification.
+    /// The bell carries a dot while a session waits on you (`Inbox.waitingOnYou`, the inbox's cards)
+    /// or an agent chat has a notification.
     private var somethingWaiting: Bool {
-        store.sessions.values.contains { $0.isUserFacing && $0.waiting != nil }
+        !Inbox.waitingOnYou(store.sessions.values).isEmpty
             || inbox.notifications.contains { $0.sessionId == nil && $0.roomId != nil }
     }
     @State private var showRelay = false
