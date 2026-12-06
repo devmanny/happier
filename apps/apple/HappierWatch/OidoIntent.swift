@@ -6,7 +6,9 @@ import WatchKit
 /// recording only with the app in front; a tap on the wrist says which way it went.
 struct ToggleOidoIntent: AppIntent {
     static let title: LocalizedStringResource = "Oído"
-    static let description = IntentDescription("Starts listening with Oído on this watch, or stops it. Your iPhone sends what's said to your Mac for transcription.")
+    // App Store Connect rejects a build whose intent text names Apple's products (ITMS-90626 for
+    // "iPhone" and "Mac" here, Dec 2026): `upload.sh` refuses such words before archiving.
+    static let description = IntentDescription("Starts listening with Oído on this watch, or stops it. What it hears is transcribed on your computer.")
     static let supportedModes: IntentModes = .foreground
 
     @MainActor
