@@ -19,6 +19,7 @@ import { buildSessionReferenceBlockV1, HAPPIER_SESSION_REFERENCE_OPEN_TAG } from
 import { AGENT_OTHER_THREADS_TURN_CONTEXT_HEADER } from '@/session/agentMemory/agentMemory';
 import { logger } from '@/ui/logger';
 import { getAgentMemory } from '@/session/agentMemory/startAgentMemory';
+import { callerParentSessionId } from '@/session/agentTasks/runAgentTaskTool';
 import { getAgentTasks } from '@/session/agentTasks/startAgentTasks';
 
 /**
@@ -110,6 +111,22 @@ async function readAdvisory(label: string, read: () => Promise<string | null>): 
 }
 
 const AGENT_TASK_BOARD_HEADER = '[Happier · your open tasks (update them with tarea_actualizar and their id).]';
+const PARENT_REQUESTS_HEADER = '[Happier · you are a child session: you report to session';
+
+/**
+ * A child's standing instruction, with its open requests: what it waits on lives as tasks on its
+ * parent's board, so the parent reads every child's needs from the account's tasks at each of its
+ * turns instead of from the notices it was sent (Manny's ask, Dec 2026).
+ */
+function parentRequestsBlock(parentSessionId: string, requests: string | null): string {
+  return [
+    `${PARENT_REQUESTS_HEADER} ${parentSessionId}, which answers you and tells the user what you need.]`,
+    'Whenever you wait on anything from it or from the user (an answer, a decision, data, an approval), leave it as a task:'
+      + ' tarea_crear with assignee "parent" and a title that says exactly what you need. Close it (tarea_actualizar, status done)'
+      + ' once it is resolved, wherever the answer came from. Say it plainly at the end of your turn too.',
+    ...(requests ? ['Your open requests:', requests] : []),
+  ].join('\n');
+}
 
 /**
  * Whether `suffix` is the provider-only context this owner appends after the prompt body, joined
@@ -117,21 +134,24 @@ const AGENT_TASK_BOARD_HEADER = '[Happier · your open tasks (update them with t
  * delivered prompt in a provider transcript without reproducing that context.
  */
 export function isHappierProviderOnlyPromptSuffix(suffix: string): boolean {
-    return [HAPPIER_SESSION_REFERENCE_OPEN_TAG, AGENT_OTHER_THREADS_TURN_CONTEXT_HEADER, AGENT_TASK_BOARD_HEADER]
+    return [HAPPIER_SESSION_REFERENCE_OPEN_TAG, AGENT_OTHER_THREADS_TURN_CONTEXT_HEADER, AGENT_TASK_BOARD_HEADER, PARENT_REQUESTS_HEADER]
         .some((header) => suffix.startsWith(header));
 }
 
-/** What an agent thread hears at each turn start: its other threads, then its open tasks. */
+/** What a thread hears at each turn start: its other threads, its open tasks, then, for a child, its requests to its parent. */
 async function readAgentTurnContext(sessionId: string | undefined): Promise<string | null> {
     const memory = getAgentMemory(sessionId);
     const tasks = getAgentTasks(sessionId);
-    const [threads, board] = await Promise.all([
+    const parent = tasks ? callerParentSessionId(tasks.caller) : null;
+    const [threads, board, requests] = await Promise.all([
         memory ? readAdvisory('thread context', () => memory.turnContextBlock()) : null,
         // Tasks assigned to this thread's agent, or to the session itself (with or without an agent).
         tasks ? readAdvisory('task board', () => tasks.store.boardFor({ agentId: tasks.caller.agent?.id, sessionId: tasks.caller.sessionId })) : null,
+        tasks && parent ? readAdvisory('parent requests', () => tasks.store.requestsFrom(tasks.caller.sessionId)) : null,
     ]);
     const boardBlock = board ? `${AGENT_TASK_BOARD_HEADER}\n${board}` : null;
-    return [threads, boardBlock].filter(Boolean).join('\n\n') || null;
+    const parentBlock = parent ? parentRequestsBlock(parent, requests) : null;
+    return [threads, boardBlock, parentBlock].filter(Boolean).join('\n\n') || null;
 }
 
 export async function resolveProviderPromptForDispatch(params: Readonly<{

@@ -11,6 +11,7 @@ import {
 import { buildHappierReplayPromptFromDialog } from '@happier-dev/agents';
 
 import {
+    isHappierProviderOnlyPromptSuffix,
     ResolvedMentionContextTooLargeError,
     resolveProviderPromptForDispatch,
 } from './resolveProviderPromptForDispatch';
@@ -464,6 +465,32 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
                 session: plainSession, userText: 'hola', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
             });
             expect(resolution.providerPrompt).toMatch(/your open tasks[^\n]*\n- [\w-]+ · Probar en Mac · To do/);
+        } finally {
+            resetAgentTasksForTests();
+        }
+    });
+
+    it('tells a child session to keep what it waits on as requests to its parent, and lists them', async () => {
+        const kv = createInMemoryAccountKv();
+        const session = {
+            getMetadataSnapshot: () => ({ summary: { text: 'hoja-partidas' }, spawnedBySessionV1: { v: 1, parentSessionId: 'sess-parent' } }),
+            updateMetadata: vi.fn(),
+        };
+        const child = Object.assign(new EventEmitter(), session, { sessionId: 'sess-child' });
+        const credentials = { token: 't', encryption: { type: 'dataKey' as const, publicKey: new Uint8Array(32), machineKey: new Uint8Array(32).fill(8) } };
+        const tasks = startAgentTasks(child, credentials, { transport: kv.transport, env: {} })!;
+        await tasks.store.create({
+            title: 'Elegir el formato del folio', assignee: { kind: 'session', sessionId: 'sess-parent' }, status: 'todo', threads: [],
+            source: { kind: 'session', sessionId: 'sess-child' },
+        });
+        try {
+            const resolution = await resolveProviderPromptForDispatch({
+                session: child, userText: 'sigue', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(resolution.providerPrompt).toContain('sess-parent');
+            expect(resolution.providerPrompt).toContain('assignee "parent"');
+            expect(resolution.providerPrompt).toMatch(/- [\w-]+ · Elegir el formato del folio · To do · for sess-parent/);
+            expect(isHappierProviderOnlyPromptSuffix(resolution.providerPrompt.slice('sigue\n\n'.length))).toBe(true);
         } finally {
             resetAgentTasksForTests();
         }

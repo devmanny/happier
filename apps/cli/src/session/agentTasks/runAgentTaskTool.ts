@@ -10,12 +10,23 @@ import {
   type AgentTaskUpdate,
 } from '@happier-dev/protocol';
 
+import { getSessionNotificationTitle } from '@/agent/runtime/readyNotificationContext';
+import { readEffectiveParentSessionId } from '@/session/lineage/childSessionNotice';
+
 import type { AgentTaskStore } from './agentTaskStore';
 
 export type AgentTaskCaller = Readonly<{
   agent: Pick<AgentIdentityV1, 'id' | 'name' | 'emoji'> | null;
   sessionId: string;
+  /** The session's metadata now: who it reports to (assignee "parent") and its title. */
+  readMetadata?: () => unknown;
 }>;
+
+/** The session this one reports to right now (see `readEffectiveParentSessionId`), if any. */
+export function callerParentSessionId(caller: AgentTaskCaller): string | null {
+  const parent = readEffectiveParentSessionId(caller.readMetadata?.());
+  return parent && parent !== caller.sessionId ? parent : null;
+}
 
 class TaskInputError extends Error {}
 
@@ -48,6 +59,12 @@ function readAssignee(input: Record<string, unknown>, caller: AgentTaskCaller): 
   if (raw === undefined) return undefined;
   const lowered = raw.toLowerCase();
   if (lowered === 'user' || lowered === 'manny') return { kind: 'user' };
+  if (lowered === 'parent') {
+    // A child's request for the session it reports to: on that session's board until it's closed.
+    const parent = callerParentSessionId(caller);
+    if (!parent) throw new TaskInputError('This session has no parent session to leave a task for.');
+    return { kind: 'session', sessionId: parent };
+  }
   if (lowered === 'me') {
     // A session without an agent works the task itself.
     if (!caller.agent) return { kind: 'session', sessionId: caller.sessionId };
@@ -95,8 +112,14 @@ export async function runAgentTaskTool(params: Readonly<{
       const description = readString(input, 'description');
       const directory = readString(input, 'directory');
       const machineId = readString(input, 'machineId');
-      // It came from this session, whatever else it came from (a chat, an email).
-      const source: AgentTaskSource = { ...(readSource(input) ?? { kind: 'session' }), sessionId: caller.sessionId };
+      // It came from this session, whatever else it came from (a chat, an email). Named after the
+      // session when nothing else names it, so the board it lands on says who asks.
+      const given = readSource(input);
+      const sessionTitle = caller.readMetadata ? getSessionNotificationTitle(caller.readMetadata) : null;
+      const source: AgentTaskSource = {
+        ...(given ?? { kind: 'session', ...(sessionTitle ? { label: sessionTitle } : {}) }),
+        sessionId: caller.sessionId,
+      };
       const task = await store.create({
         title,
         assignee,

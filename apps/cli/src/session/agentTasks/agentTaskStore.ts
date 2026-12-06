@@ -5,6 +5,7 @@ import {
   agentTaskKvKey,
   applyAgentTaskUpdate,
   buildAgentTaskBoard,
+  buildAgentTaskRequests,
   openAccountScopedBlobCiphertext,
   parseAgentTaskV1,
   sealAccountScopedBlobCiphertext,
@@ -96,6 +97,13 @@ export class AgentTaskStore {
     const { tasks, complete } = await this.list();
     const board = buildAgentTaskBoard({ ...owner, tasks, now: this.now() });
     return board && !complete ? `${board}\n- (more tasks than one listing holds; some may be missing)` : board;
+  }
+
+  /** The open requests `sessionId` left for another session (a child's for its parent); empty when none. */
+  async requestsFrom(sessionId: string): Promise<string> {
+    const { tasks, complete } = await this.list();
+    const requests = buildAgentTaskRequests({ sessionId, tasks, now: this.now() });
+    return requests && !complete ? `${requests}\n- (more tasks than one listing holds; some may be missing)` : requests;
   }
 
   private open(ciphertext: string): AgentTaskV1 | null {

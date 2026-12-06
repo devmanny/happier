@@ -3849,6 +3849,7 @@ export {
   agentTaskStatusLabel,
   applyAgentTaskUpdate,
   buildAgentTaskBoard,
+  buildAgentTaskRequests,
   describeTaskDue,
   isAgentTaskOpen,
   isAgentTaskWorkedBy,

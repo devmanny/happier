@@ -16,6 +16,7 @@ export type AgentTasksContext = Readonly<{
 
 type TaskWatchedSession = Readonly<{
   sessionId: string;
+  getMetadataSnapshot?: (() => unknown) | null;
   on?: (event: 'local-presence', listener: (presence: Readonly<{ thinking: boolean }>) => void) => unknown;
 }>;
 
@@ -43,6 +44,7 @@ export function startAgentTasks(
     caller: {
       sessionId,
       agent: identity ? { id: identity.id, name: identity.name, ...(identity.emoji ? { emoji: identity.emoji } : {}) } : null,
+      ...(session.getMetadataSnapshot ? { readMetadata: () => session.getMetadataSnapshot?.() } : {}),
     },
     settled: () => pending,
   };

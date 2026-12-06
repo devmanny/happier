@@ -36,6 +36,12 @@ export type ChildSessionNoticeEvent =
 
 export const CHILD_SESSION_NOTICE_HEADER = '[Happier automatic notice — child session event, not a user message]';
 export const PARENT_LINK_NOTICE_HEADER = '[Happier automatic notice — session nesting changed, not a user message]';
+/**
+ * What a child waits on lives as tasks it leaves on its parent's board (assignee "parent"), listed
+ * at the start of each of the parent's turns: the parent reports from there, not from the notices.
+ */
+export const CHILD_REQUESTS_GUIDANCE =
+  'What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from. Tell the user what they need from that board, not from these notices alone, and close each request (tarea_actualizar, status done) once it is answered.';
 /** Every notice ends with this so agents keep the conversation to direct kin only. */
 export const DIRECT_KIN_GUIDANCE =
   'Communicate only with your direct parent and your direct children; never relay to, or contact, grandparents or grandchildren.';
@@ -139,6 +145,7 @@ export function buildChildSessionNoticeMessage(params: Readonly<{
     `Event: ${describeEvent(params.event)}`,
     ...describeExcerpt(params.event),
     describeHowToReply(params.childSessionId, params.event),
+    CHILD_REQUESTS_GUIDANCE,
     DIRECT_KIN_GUIDANCE,
   ].join('\n');
 }

@@ -2675,7 +2675,7 @@ export const ACTION_SPECS: readonly ActionSpec[] = Object.freeze([
   {
     id: 'task.create',
     title: 'Create a task',
-    description: 'Create a task for the user (assignee "user") or for an agent ("me" for yourself, or an agent id). Dates are ISO 8601 (startAt, dueAt). Give the source (sourceKind chat/email/session/other, sourceLabel, sourceUrl link to the message) when the task came from somewhere. The user is told when their tasks are due soon or overdue.',
+    description: 'Create a task for the user (assignee "user"), for an agent ("me" for yourself, or an agent id), or for the session you report to ("parent", a child session\'s request: it stays on that session\'s board until closed). Dates are ISO 8601 (startAt, dueAt). Give the source (sourceKind chat/email/session/other, sourceLabel, sourceUrl link to the message) when the task came from somewhere. The user is told when their tasks are due soon or overdue.',
     safety: 'safe',
     approval: APPROVAL_RESULT_REQUIRED,
     contextualDefaults: { sessionId: 'current_session' },
@@ -2699,7 +2699,7 @@ export const ACTION_SPECS: readonly ActionSpec[] = Object.freeze([
       fields: [
         { path: 'sessionId', title: 'Session id', widget: 'text', required: true },
         { path: 'title', title: 'Title', widget: 'text', required: true },
-        { path: 'assignee', title: 'Assignee (user, me or agent id)', widget: 'text' },
+        { path: 'assignee', title: 'Assignee (user, me, parent or agent id)', widget: 'text' },
         { path: 'dueAt', title: 'Due (ISO 8601)', widget: 'text' },
       ],
     },

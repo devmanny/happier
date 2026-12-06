@@ -125,7 +125,14 @@ prefixes:
   session itself). A session that creates a task for the user or another agent stays in
   `createdBy` and `source.sessionId`, one that updates it in the log, because the native app counts every session in
   `threads` as a task session and leaves it out of the usual list. An agent thread's
-  provider prompt ends with its open tasks (its board). Each daemon checks every 5 minutes for the
+  provider prompt ends with its open tasks (its board); a task another session left on it says
+  which (`from “<source.label>” (<source.sessionId>)`). A child session (`spawnedBySessionV1`, or
+  `listParentV1` when moved by hand) leaves what it waits on as tasks for its parent (assignee
+  `"parent"`, stored as `{kind: 'session', sessionId: <parent>}`, labelled with the child's title),
+  and its own prompt ends with that instruction and its open requests
+  (`buildAgentTaskRequests`). The parent reports its children's needs from its board, so a burst
+  of child notices can't bury one; the native app leaves sub-sessions out of its inbox, widgets
+  and watch for that reason. Each daemon checks every 5 minutes for the
   user's open tasks due within a day or overdue; it records `notifiedV1` with a versioned write
   before pushing, so only one machine notifies.
   A task may repeat (`recurrence`, `packages/protocol/src/tasks/agentTaskRecurrence.ts`): rules in

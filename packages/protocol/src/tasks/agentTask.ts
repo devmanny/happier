@@ -190,15 +190,35 @@ export function isAgentTaskWorkedBy(assignee: AgentTaskAssignee, worker: AgentTa
     || (assignee.kind === 'session' && !!worker.sessionId && assignee.sessionId === worker.sessionId);
 }
 
-/** A thread's open tasks in a few lines, overdue and soonest first: its board at each turn start. */
-export function buildAgentTaskBoard(params: AgentTaskWorker & Readonly<{ tasks: readonly AgentTaskV1[]; now: number }>): string {
-  return params.tasks
-    .filter((task) => isAgentTaskWorkedBy(task.assignee, params) && isAgentTaskOpen(task))
+/** Open tasks in a few lines, overdue and soonest first, each followed by `extra` when it has one. */
+function listOpenTasks(tasks: readonly AgentTaskV1[], now: number, extra: (task: AgentTaskV1) => string | null): string {
+  return tasks
+    .filter(isAgentTaskOpen)
     .sort((a, b) => (a.dueAt ?? Number.POSITIVE_INFINITY) - (b.dueAt ?? Number.POSITIVE_INFINITY) || a.createdAt - b.createdAt)
-    .map((task) => [task.id, task.title, STATUS_LABELS[task.status], describeTaskDue(task, params.now), task.directory]
+    .map((task) => [task.id, task.title, STATUS_LABELS[task.status], describeTaskDue(task, now), task.directory, extra(task)]
       .filter(Boolean).join(' · '))
     .map((line) => `- ${line}`)
     .join('\n');
+}
+
+/**
+ * A thread's open tasks, its board at each turn start. One left by another session says which, so
+ * a parent reading its children's requests knows who asks and where to answer.
+ */
+export function buildAgentTaskBoard(params: AgentTaskWorker & Readonly<{ tasks: readonly AgentTaskV1[]; now: number }>): string {
+  const mine = params.tasks.filter((task) => isAgentTaskWorkedBy(task.assignee, params));
+  return listOpenTasks(mine, params.now, (task) => {
+    const from = task.source?.kind === 'session' ? task.source.sessionId : undefined;
+    if (!from || from === params.sessionId) return null;
+    return task.source?.label ? `from “${task.source.label}” (${from})` : `from session ${from}`;
+  });
+}
+
+/** The open requests a session left for another session (a child's for its parent), with whom each is for. */
+export function buildAgentTaskRequests(params: Readonly<{ sessionId: string; tasks: readonly AgentTaskV1[]; now: number }>): string {
+  const asked = params.tasks.filter((task) => task.source?.sessionId === params.sessionId
+    && task.assignee.kind === 'session' && task.assignee.sessionId !== params.sessionId);
+  return listOpenTasks(asked, params.now, (task) => (task.assignee.kind === 'session' ? `for ${task.assignee.sessionId}` : null));
 }
 
 /** "Due soon" is the day before the due date. */

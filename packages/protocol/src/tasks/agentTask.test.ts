@@ -5,6 +5,7 @@ import {
   agentTaskKvKey,
   applyAgentTaskUpdate,
   buildAgentTaskBoard,
+  buildAgentTaskRequests,
   isAgentTaskOpen,
   parseAgentTaskV1,
   taskDueNotices,
@@ -117,6 +118,32 @@ describe('agent tasks', () => {
     expect(parseAgentTaskV1(forSession)).toEqual(forSession);
     expect(buildAgentTaskBoard({ sessionId: 's1', tasks: [forSession, task()], now: 0 })).toBe('- t-s · Probar en Mac · To do');
     expect(buildAgentTaskBoard({ agentId: 'a-mateo', sessionId: 's9', tasks: [forSession, task()], now: 0 })).toBe('- t1 · Revisar TestFlight · To do');
+  });
+
+  it('says which session a task on a board came from, so a parent knows which child asks', () => {
+    const fromChild = task({
+      id: 't-c', title: 'Elegir el formato del folio', assignee: { kind: 'session', sessionId: 'parent' },
+      source: { kind: 'session', sessionId: 'child', label: 'hoja-partidas' },
+    });
+    const own = task({ id: 't-o', title: 'Revisar', assignee: { kind: 'session', sessionId: 'parent' }, source: { kind: 'session', sessionId: 'parent' } });
+    expect(buildAgentTaskBoard({ sessionId: 'parent', tasks: [fromChild, own], now: 0 }).split('\n')).toEqual([
+      '- t-c · Elegir el formato del folio · To do · from “hoja-partidas” (child)',
+      '- t-o · Revisar · To do',
+    ]);
+  });
+
+  it('lists the open requests a session left for another session', () => {
+    const asked = task({ id: 't-a', title: 'Elegir el formato', assignee: { kind: 'session', sessionId: 'parent' }, source: { kind: 'session', sessionId: 'child' } });
+    expect(buildAgentTaskRequests({
+      sessionId: 'child',
+      now: 0,
+      tasks: [
+        asked,
+        { ...asked, id: 't-done', status: 'done' },
+        { ...asked, id: 't-user', assignee: { kind: 'user' } },
+        { ...asked, id: 't-other', source: { kind: 'session', sessionId: 'sibling' } },
+      ],
+    })).toBe('- t-a · Elegir el formato · To do · for parent');
   });
 
   it('notices the user\'s tasks once when due soon and once when overdue', () => {

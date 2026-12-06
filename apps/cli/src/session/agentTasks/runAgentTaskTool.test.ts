@@ -38,6 +38,21 @@ describe('runAgentTaskTool', () => {
     });
   });
 
+  it('lets a child session leave its parent a request, named after the child', async () => {
+    const { store, read } = setup();
+    const child = {
+      agent: null, sessionId: 'child',
+      readMetadata: () => ({ summary: { text: 'hoja-partidas' }, spawnedBySessionV1: { v: 1, parentSessionId: 'parent' } }),
+    };
+    const result = await runAgentTaskTool({ store, caller: child, operation: 'create', input: { title: 'Elegir el formato del folio', assignee: 'parent' } });
+    expect(result).toMatchObject({ ok: true, assignee: { kind: 'session', sessionId: 'parent' } });
+    expect(read('t1')).toMatchObject({ source: { kind: 'session', sessionId: 'child', label: 'hoja-partidas' }, threads: [] });
+
+    const orphan = { agent: null, sessionId: 'top', readMetadata: () => ({}) };
+    expect(await runAgentTaskTool({ store, caller: orphan, operation: 'create', input: { title: 'X', assignee: 'parent' } }))
+      .toMatchObject({ ok: false });
+  });
+
   it('links the creating session as a thread only when it works the task itself', async () => {
     const { store, read } = setup();
     const agenda = { agent: null, sessionId: 's9' };
