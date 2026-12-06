@@ -34,11 +34,11 @@ struct SessionListView: View {
     @State private var showTasks = false
     @Environment(\.tasksPanelAvailable) private var tasksPanelAvailable
     @Environment(NotificationInbox.self) private var inbox
-    /// The bell carries a dot while notifications of sessions still listed are waiting.
-    private var unseenNotifications: Bool {
-        inbox.notifications.contains { notification in
-            notification.sessionId.map { store.sessions[$0]?.archivedAt == nil } ?? true
-        }
+    /// The bell carries a dot while a session waits on you (`Session.waiting`, the inbox's cards) or
+    /// an agent chat has a notification.
+    private var somethingWaiting: Bool {
+        store.sessions.values.contains { $0.isUserFacing && $0.waiting != nil }
+            || inbox.notifications.contains { $0.sessionId == nil && $0.roomId != nil }
     }
     @State private var showRelay = false
     /// Resting, stopped and archived sessions open in their own window, at this section.
@@ -1099,9 +1099,9 @@ extension SessionListView {
                     AppHaptics.light()
                     showNotifications = true
                 } label: {
-                    Label("Notifications", systemImage: unseenNotifications ? "bell.badge" : "bell")
+                    Label("Inbox", systemImage: somethingWaiting ? "bell.badge" : "bell")
                 }
-                .help(Text("Notifications"))
+                .help(Text("Inbox"))
             }
             // Where the window has its Tasks panel, its own button (beside the conversation) opens it.
             if !tasksPanelAvailable {
@@ -1222,7 +1222,7 @@ extension SessionListView {
             showNotifications = true
         }
         .sheet(isPresented: $showNotifications) {
-            NotificationCenterView()
+            InboxView()
                 #if os(macOS)
                 .frame(minWidth: 420, minHeight: 480)
                 #endif

@@ -4373,6 +4373,22 @@ public final class HappierStore {
         return thread
     }
 
+    /// The agent's last words in a conversation, for an inbox card: from the conversation when it's
+    /// open here, else read from its latest messages (without loading the conversation).
+    public func lastAgentWords(_ sessionId: String) async -> String? {
+        if let text = transcripts[sessionId]?.lastAgentText { return text }
+        guard let api, let session = sessions[sessionId] else { return nil }
+        do {
+            let page = try await api.messages(sessionId: sessionId, limit: 10, role: "agent")
+            var transcript = Transcript()
+            transcript.apply(page.rows.compactMap { try? TranscriptMessage(row: $0, session: session) })
+            return transcript.lastAgentText
+        } catch {
+            log.error("inbox: last words failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
     /// Reads the latest message of each background subagent whose thread hasn't been seen (it may
     /// have run while the app was closed), so the list knows which ones have finished.
     public func refreshSubagentStatus(_ sessionId: String) async {

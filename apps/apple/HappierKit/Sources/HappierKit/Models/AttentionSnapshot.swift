@@ -77,18 +77,18 @@ public struct AttentionSnapshot: Codable, Equatable, Sendable {
     /// `excerpts`: each session's last agent text, where known (`Transcript.lastAgentText`).
     public init(sessions: [Session], server: URL, limit: Int, excerpts: [String: String] = [:], now: Date = .now) {
         let waiting: [Item] = sessions.compactMap { session in
-            let requests = Transcript.pendingRequests(from: session.agentState)
             let reason: Reason
             let date: Date
             var request: Request?
-            if let first = requests.first {
+            switch session.waiting {
+            case .request(let first):
                 reason = .waitingForYou
                 date = first.createdAt ?? session.updatedAt
                 request = Request(id: first.id, tool: first.tool, summary: first.summary)
-            } else if let unread = session.unreadSince {
+            case .unread(let unread):
                 reason = .unread
                 date = max(unread, session.updatedAt)
-            } else {
+            case nil:
                 return nil
             }
             return Item(sessionId: session.id, title: session.title, agentId: session.agentId, reason: reason, date: date,
