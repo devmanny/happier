@@ -10,7 +10,9 @@ import type { AgentTaskCaller } from './runAgentTaskTool';
 export type AgentTasksContext = Readonly<{
   store: AgentTaskStore;
   caller: AgentTaskCaller;
-  /** Resolves once the turn-end bookkeeping started so far has finished. */
+  /** Queues task bookkeeping after what is already queued; a failure is logged, never thrown. */
+  run: (action: string, work: () => Promise<unknown>) => void;
+  /** Resolves once the bookkeeping queued so far has finished. */
   settled: () => Promise<void>;
 }>;
 
@@ -46,6 +48,9 @@ export function startAgentTasks(
       agent: identity ? { id: identity.id, name: identity.name, ...(identity.emoji ? { emoji: identity.emoji } : {}) } : null,
       ...(session.getMetadataSnapshot ? { readMetadata: () => session.getMetadataSnapshot?.() } : {}),
     },
+    run: (action, work) => {
+      pending = pending.then(work).then(() => undefined, reportPresenceFailure(action));
+    },
     settled: () => pending,
   };
   // A thread working a recurring task's occurrence (an agent's, or a session it was assigned to)
@@ -57,9 +62,7 @@ export function startAgentTasks(
       if (next === working) return;
       working = next;
       if (next) return;
-      pending = pending
-        .then(() => store.completeOccurrencesInThread(sessionId))
-        .catch(reportPresenceFailure('complete task occurrence'));
+      context.run('complete task occurrence', () => store.completeOccurrencesInThread(sessionId));
     });
   }
   contextBySessionId.set(sessionId, context);

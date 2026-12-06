@@ -21,6 +21,7 @@ import {
 import { normalizeAskUserQuestionInputForPublication } from '@/agent/questions/normalizeAskUserQuestionInput';
 import { summarizeToolInputForNotification } from '@happier-dev/protocol';
 import { notifyParentSessionInBackground } from '@/session/lineage/notifyParentSession';
+import { closeParentRequestTask, openParentRequestTask } from '@/session/agentTasks/parentRequestTasks';
 import { logger } from '@/ui/logger';
 import { deepEqual } from '@/utils/deterministicJson';
 
@@ -455,8 +456,10 @@ export class AgentStateRequestStore {
     }>): void {
         // The spawning session learns the child is blocked independently of device push:
         // the notifier below is per-request deduplicated, so republishes after a
-        // reconnect do not repeat the notice.
+        // reconnect do not repeat the notice. The request also waits on the parent's
+        // board until it is settled (one task per request, so republishes find it).
         const requestKind = resolveAgentRequestKind(params.toolName);
+        const toolDetails = summarizeToolInputForNotification(params.toolName, params.toolInput);
         notifyParentSessionInBackground({
             session: this.session,
             event: {
@@ -464,8 +467,14 @@ export class AgentStateRequestStore {
                 requestKind,
                 requestId: params.permissionId,
                 toolName: params.toolName,
-                toolDetails: summarizeToolInputForNotification(params.toolName, params.toolInput),
+                toolDetails,
             },
+        });
+        openParentRequestTask(this.session.sessionId, {
+            requestId: params.permissionId,
+            requestKind,
+            toolName: params.toolName,
+            toolDetails,
         });
 
         const notifier = this.getOrCreatePermissionRequestPushNotifier();
@@ -493,6 +502,7 @@ export class AgentStateRequestStore {
     }
 
     markPermissionRequestCompletedBestEffort(permissionId: string): void {
+        closeParentRequestTask(this.session.sessionId, permissionId);
         try {
             this.permissionRequestPushNotifier?.markCompleted(permissionId);
         } catch {

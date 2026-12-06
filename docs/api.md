@@ -130,7 +130,11 @@ prefixes:
   `listParentV1` when moved by hand) leaves what it waits on as tasks for its parent (assignee
   `"parent"`, stored as `{kind: 'session', sessionId: <parent>}`, labelled with the child's title),
   and its own prompt ends with that instruction and its open requests
-  (`buildAgentTaskRequests`). The parent reports its children's needs from its board, so a burst
+  (`buildAgentTaskRequests`). A permission or question only the user can answer needs no model:
+  when the child publishes it (`AgentStateRequestStore`, next to the `blocked` notice) the runner
+  creates its parent's task itself, under an id derived from the child and request ids so a
+  republish finds it, and marks it done when the request settles (answered, denied or canceled;
+  `session/agentTasks/parentRequestTasks.ts`). The parent reports its children's needs from its board, so a burst
   of child notices can't bury one; the native app leaves sub-sessions out of its inbox, widgets
   and watch for that reason. Each daemon checks every 5 minutes for the
   user's open tasks due within a day or overdue; it records `notifiedV1` with a versioned write

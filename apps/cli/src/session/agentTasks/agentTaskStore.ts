@@ -24,6 +24,7 @@ export type AgentTaskListing = Readonly<{ tasks: AgentTaskV1[]; complete: boolea
  */
 /** A task's declared fields (the schema is passthrough, so its type also admits unknown keys). */
 type KnownTaskFields = { [K in keyof AgentTaskV1 as string extends K ? never : K]: AgentTaskV1[K] };
+type NewTaskFields = Omit<KnownTaskFields, 'v' | 'id' | 'createdAt' | 'updatedAt' | 'log'>;
 
 export class AgentTaskStore {
   constructor(private readonly deps: Readonly<{
@@ -52,12 +53,15 @@ export class AgentTaskStore {
     return row && task ? { task, version: row.version } : null;
   }
 
-  async create(fields: Omit<KnownTaskFields, 'v' | 'id' | 'createdAt' | 'updatedAt' | 'log'>): Promise<AgentTaskV1> {
-    const now = this.now();
-    const task: AgentTaskV1 = { ...fields, v: 1, id: this.deps.newId?.() ?? randomUUID(), log: [], createdAt: now, updatedAt: now };
-    const result = await this.deps.transport.mutate([{ key: agentTaskKvKey(task.id), value: this.seal(task), version: -1 }]);
-    if (!result.ok) throw new Error('task id collided');
+  async create(fields: NewTaskFields): Promise<AgentTaskV1> {
+    const task = this.newTask(this.deps.newId?.() ?? randomUUID(), fields);
+    if (!(await this.insert(task))) throw new Error('task id collided');
     return task;
+  }
+
+  /** Creates the task under an id the caller derived, unless a task already has it; false when one did. */
+  async createWithId(id: string, fields: NewTaskFields): Promise<boolean> {
+    return await this.insert(this.newTask(id, fields));
   }
 
   /** Applies `change` to the current task; null when the task doesn't exist. */
@@ -104,6 +108,15 @@ export class AgentTaskStore {
     const { tasks, complete } = await this.list();
     const requests = buildAgentTaskRequests({ sessionId, tasks, now: this.now() });
     return requests && !complete ? `${requests}\n- (more tasks than one listing holds; some may be missing)` : requests;
+  }
+
+  private newTask(id: string, fields: NewTaskFields): AgentTaskV1 {
+    const now = this.now();
+    return { ...fields, v: 1, id, log: [], createdAt: now, updatedAt: now };
+  }
+
+  private async insert(task: AgentTaskV1): Promise<boolean> {
+    return (await this.deps.transport.mutate([{ key: agentTaskKvKey(task.id), value: this.seal(task), version: -1 }])).ok;
   }
 
   private open(ciphertext: string): AgentTaskV1 | null {

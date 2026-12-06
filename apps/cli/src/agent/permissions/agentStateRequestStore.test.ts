@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { accountSettingsParse } from '@happier-dev/protocol';
 
 import {
@@ -14,6 +14,9 @@ const { notifyParentSessionInBackground } = vi.hoisted(() => ({
 vi.mock('@/session/lineage/notifyParentSession', () => ({
     notifyParentSessionInBackground,
 }));
+
+import { createInMemoryAccountKv } from '@/api/kv/inMemoryAccountKv.testkit';
+import { resetAgentTasksForTests, startAgentTasks } from '@/session/agentTasks/startAgentTasks';
 
 import { AgentStateRequestStore } from './agentStateRequestStore';
 
@@ -338,6 +341,50 @@ describe('AgentStateRequestStore', () => {
                 toolName: 'Write',
                 toolDetails: 'File: /tmp/out.txt',
             },
+        });
+    });
+
+    describe('in a child session', () => {
+        const credentials = { token: 't', encryption: { type: 'dataKey' as const, publicKey: new Uint8Array(32), machineKey: new Uint8Array(32).fill(2) } };
+        afterEach(() => resetAgentTasksForTests());
+
+        function childSession(metadata: unknown) {
+            return Object.assign(new FakeSession(), { sessionId: 'child', getMetadataSnapshot: () => metadata });
+        }
+
+        it("keeps what only the user can answer on its parent's board until it is answered", async () => {
+            const kv = createInMemoryAccountKv();
+            const session = childSession({ summary: { text: 'hoja-partidas' }, spawnedBySessionV1: { v: 1, parentSessionId: 'parent' } });
+            const tasks = startAgentTasks(session, credentials, { transport: kv.transport, env: {} })!;
+            const store = new AgentStateRequestStore({ session, logPrefix: '[Test]' });
+            const request = { requestId: 'q-1', toolName: 'AskUserQuestion', createdAt: 1,
+                toolInput: { questions: [{ question: '¿Folio con año?', options: [{ label: 'Sí' }, { label: 'No' }] }] } };
+
+            store.publishRequest(request);
+            store.publishRequest(request); // republished after a reconnect
+            await tasks.settled();
+            const { tasks: waiting } = await tasks.store.list();
+            expect(waiting).toHaveLength(1);
+            expect(waiting[0]).toMatchObject({
+                status: 'todo',
+                assignee: { kind: 'session', sessionId: 'parent' },
+                source: { kind: 'session', sessionId: 'child', label: 'hoja-partidas' },
+            });
+            expect(waiting[0]!.title).toContain('¿Folio con año?');
+
+            await store.completeRequest({ requestId: 'q-1', status: 'approved', observedCompletion: true });
+            await tasks.settled();
+            expect((await tasks.store.get(waiting[0]!.id))!.task.status).toBe('done');
+        });
+
+        it('leaves no task when the session reports to no one', async () => {
+            const kv = createInMemoryAccountKv();
+            const session = childSession({ summary: { text: 'suelta' } });
+            const tasks = startAgentTasks(session, credentials, { transport: kv.transport, env: {} })!;
+            new AgentStateRequestStore({ session, logPrefix: '[Test]' })
+                .publishRequest({ requestId: 'r-1', toolName: 'Write', toolInput: { file_path: '/tmp/x' }, createdAt: 1 });
+            await tasks.settled();
+            expect((await tasks.store.list()).tasks).toEqual([]);
         });
     });
 

@@ -41,7 +41,7 @@ export const PARENT_LINK_NOTICE_HEADER = '[Happier automatic notice — session 
  * at the start of each of the parent's turns: the parent reports from there, not from the notices.
  */
 export const CHILD_REQUESTS_GUIDANCE =
-  'What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from. Tell the user what they need from that board, not from these notices alone, and close each request (tarea_actualizar, status done) once it is answered.';
+  'What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from; a permission or question only the user can answer is put there by itself and closes by itself once answered. Tell the user what they need from that board, not from these notices alone, and close each other request (tarea_actualizar, status done) once it is answered.';
 /** Every notice ends with this so agents keep the conversation to direct kin only. */
 export const DIRECT_KIN_GUIDANCE =
   'Communicate only with your direct parent and your direct children; never relay to, or contact, grandparents or grandchildren.';
