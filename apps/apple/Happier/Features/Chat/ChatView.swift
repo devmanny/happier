@@ -73,8 +73,15 @@ private struct ConversationFacts: Equatable {
     var working: Bool
     var title: String
     var displayPath: String
+    /// The session it's listed under, while that one is in the list.
+    var parent: Parent?
     var folderColor: AccountSettings.FolderColor?
     var agentId: String?
+
+    struct Parent: Equatable {
+        var id: String
+        var title: String
+    }
 }
 
 /// Reads the session (cheap to redraw) and hands the conversation only what it shows of it.
@@ -96,6 +103,11 @@ private struct ChatConversationView: View {
             working: session?.status(at: store.presenceDate()) == .working,
             title: session?.title ?? "",
             displayPath: session?.displayPath ?? "",
+            parent: session?.parentSessionId.flatMap { id in
+                // As the inbox counts it (`Inbox.waitingOnYou`): a parent archived or gone isn't one.
+                guard id != sessionId, let parent = store.sessions[id], parent.isUserFacing else { return nil }
+                return ConversationFacts.Parent(id: id, title: parent.title)
+            },
             folderColor: store.folderColor(of: session),
             agentId: session?.agentId)
         ChatConversationContent(sessionId: sessionId, facts: facts, showActivity: $showActivity, scrollPosition: $scrollPosition,
@@ -415,7 +427,19 @@ private struct ChatConversationContent: View, Equatable {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle(facts.title)
-        .navigationSubtitle(facts.displayPath)
+        // A sub-session says whose it is, and its title opens that session (Manny's ask, Dec 2026).
+        .navigationSubtitle(facts.parent.map { "Sub-session of \($0.title)" } ?? facts.displayPath)
+        .background {
+            // Only there: an empty title menu still shows its chevron. Held by a view of its own so
+            // the conversation keeps its state when the session gains or loses its parent.
+            if let parent = facts.parent {
+                Color.clear.toolbarTitleMenu {
+                    Button("Open \u{201C}\(parent.title)\u{201D}", systemImage: "arrow.up.backward") {
+                        Task { await store.handle(PushTap(sessionId: parent.id, permission: nil)) }
+                    }
+                }
+            }
+        }
         .overlay {
             if items.isEmpty {
                 if let error = store.transcriptErrors[sessionId] {
