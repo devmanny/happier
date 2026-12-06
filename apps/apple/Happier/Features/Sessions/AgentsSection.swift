@@ -162,7 +162,7 @@ private struct AgentBubble: View {
                     ZStack {
                         // The disc is 82 % of the avatar; the ring sits just outside it.
                         AgentProfileAvatar(profile: profile, size: Self.size)
-                        AgentUsageRing(meter: summary.weekly, diameter: Self.size - 3, lineWidth: 3, tint: .userBubble)
+                        AgentUsageRing(meter: summary.weekly, size: .photo, tint: .userBubble)
                     }
                     .frame(width: Self.size, height: Self.size)
                     .overlay(alignment: .topTrailing) {
@@ -177,7 +177,8 @@ private struct AgentBubble: View {
                                 .offset(x: 4, y: -2)
                         }
                     }
-                    .padding(.bottom, 2)
+                    // Room for the ring's day dots, about 6 pt outside the circle, above and below.
+                    .padding(.vertical, 6)
                     Text(profile.name)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(selected ? Color.userBubble : Color.primary)
@@ -438,32 +439,104 @@ private struct AgentEmoji: View {
     }
 }
 
-/// The account's weekly usage on a gray track: primary (or the tint), red from 80 % used (`isNearLimit`, the
-/// rule every usage ring and bar draws); an empty track without a reading.
+/// The account's weekly usage and how far into its week it is (the ring Manny chose, Dec 2026, to see
+/// whether the usage runs ahead of the week). From the reset, a gray shade fills the track as the week
+/// goes by; the usage is a line of color along it, primary (or the tint), red from 80 % used
+/// (`isNearLimit`, the rule every usage ring and bar draws); seven dots outside mark where each day
+/// starts, solid once it has. Without a reset there's no week to draw, only the usage ring; an empty
+/// track without a reading.
 private struct AgentUsageRing: View {
+    enum Size {
+        /// Around the agent's photo atop the list: its dots stand about 6 pt outside the 52 pt circle.
+        case photo
+        /// In the agent's row.
+        case row
+
+        var track: CGFloat { self == .photo ? 49 : 16.5 }
+        /// The track's and the week's shade's width.
+        var band: CGFloat { self == .photo ? 5 : 3.8 }
+        var line: CGFloat { self == .photo ? 2.2 : 1.6 }
+        var dotsRadius: CGFloat { self == .photo ? 30.2 : 11.3 }
+        var dot: CGFloat { self == .photo ? 3.2 : 2 }
+        var frame: CGFloat { self == .photo ? 52 : 24 }
+        /// The usage ring alone, as it was before the week: diameter and width.
+        var plain: (diameter: CGFloat, width: CGFloat) { self == .photo ? (49, 3) : (20, 2.6) }
+    }
+
     let meter: ProviderUsage.Meter?
-    var diameter: CGFloat = 20
-    var lineWidth: CGFloat = 2.6
+    var size: Size = .row
     /// The used part's color while it isn't near the limit.
     var tint: Color = .primary
+    @Environment(\.colorScheme) private var colorScheme
 
     private var fraction: Double? { meter.map { $0.usedPercent / 100 } }
+    private var usage: Color { meter?.isNearLimit == true ? .red : tint }
+    /// The week's gray: darker than its track, so the time gone by stands out from the time left.
+    private var weekGray: Color {
+        colorScheme == .dark ? Color(red: 0.64, green: 0.64, blue: 0.67) : Color(red: 0.5, green: 0.5, blue: 0.53)
+    }
 
     var body: some View {
+        // The week moves under a point an hour on the photo's ring: a minute's tick is plenty.
+        TimelineView(.everyMinute) { context in
+            let week = meter?.elapsed(at: context.date)
+            Group {
+                if let week, let fraction {
+                    weekRing(fraction: fraction, week: week)
+                } else {
+                    plainRing
+                }
+            }
+            .frame(width: size.frame, height: size.frame)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Weekly usage"))
+            .accessibilityValue(accessibilityValue(week: week))
+        }
+    }
+
+    private func weekRing(fraction: Double, week: Double) -> some View {
         ZStack {
-            Circle().stroke(Color.secondary.opacity(0.3), lineWidth: lineWidth)
+            Circle().stroke(colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07), lineWidth: size.band)
+            Circle()
+                .trim(from: 0, to: week)
+                .stroke(weekGray.opacity(colorScheme == .dark ? 0.7 : 0.6), style: StrokeStyle(lineWidth: size.band, lineCap: .butt))
+                .rotationEffect(.degrees(-90))
+            Circle()
+                .trim(from: 0, to: max(0.02, min(fraction, 1)))
+                .stroke(usage, style: StrokeStyle(lineWidth: size.line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size.track, height: size.track)
+        .overlay {
+            ForEach(0..<7, id: \.self) { day in
+                let start = Double(day) / 7
+                let angle = start * 2 * .pi - .pi / 2
+                Circle()
+                    .fill(day == 0 || start <= week ? weekGray : weekGray.opacity(0.3))
+                    .frame(width: size.dot, height: size.dot)
+                    .offset(x: size.dotsRadius * cos(angle), y: size.dotsRadius * sin(angle))
+            }
+        }
+    }
+
+    private var plainRing: some View {
+        ZStack {
+            Circle().stroke(Color.secondary.opacity(0.3), lineWidth: size.plain.width)
             if let fraction {
                 Circle()
                     .trim(from: 0, to: max(0.02, min(fraction, 1)))
-                    .stroke(meter?.isNearLimit == true ? Color.red : tint,
-                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .stroke(usage, style: StrokeStyle(lineWidth: size.plain.width, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
         }
-        .frame(width: diameter, height: diameter)
-        .accessibilityElement()
-        .accessibilityLabel(Text("Weekly usage"))
-        .accessibilityValue(fraction.map { Text($0, format: .percent.precision(.fractionLength(0))) } ?? Text("Not available"))
+        .frame(width: size.plain.diameter, height: size.plain.diameter)
+    }
+
+    private func accessibilityValue(week: Double?) -> Text {
+        guard let fraction else { return Text("Not available") }
+        let used = fraction.formatted(.percent.precision(.fractionLength(0)))
+        guard let week else { return Text(verbatim: used) }
+        return Text("\(used) used, day \(min(Int(week * 7) + 1, 7)) of 7")
     }
 }
 

@@ -17,6 +17,22 @@ public struct ProviderUsage: Equatable, Sendable {
         public let isLimit: Bool
         /// The one rule every usage ring and bar draws: red from 80 % used, otherwise primary.
         public var isNearLimit: Bool { usedPercent >= 80 }
+
+        static let week: TimeInterval = 7 * 24 * 60 * 60
+
+        /// A seven-day window: by its duration, else (runtime usage-limit windows carry none) by the
+        /// provider's limit id.
+        public var isWeekly: Bool {
+            if let windowDuration { return windowDuration == Self.week }
+            return id == "weekly" || id == "seven_day" || id.hasPrefix("seven_day_")
+        }
+
+        /// How much of the window has gone by at `now`, 0…1, counted back from its reset: a provider
+        /// that resets early moves `resetsAt`, and this with it. Nil without a reset or a known window.
+        public func elapsed(at now: Date) -> Double? {
+            guard let resetsAt, let window = windowDuration ?? (isWeekly ? Self.week : nil), window > 0 else { return nil }
+            return min(max(1 - resetsAt.timeIntervalSince(now) / window, 0), 1)
+        }
     }
 
     public let providerId: String?
@@ -78,13 +94,9 @@ public struct ProviderUsage: Equatable, Sendable {
 
     /// The weekly account or model limit shown by the inner toolbar ring.
     public func weeklyLimit(modelId: String?) -> Meter? {
-        meters.filter { meter in
-            guard meter.isLimit, meter.modelId == nil || meter.modelId == modelId else { return false }
-            if let duration = meter.windowDuration { return duration == 7 * 24 * 60 * 60 }
-            // Runtime usage-limit windows identify the period by provider limit id.
-            return meter.id == "weekly" || meter.id == "seven_day" || meter.id.hasPrefix("seven_day_")
-        }
-        .min { $0.remainingPercent < $1.remainingPercent }
+        meters
+            .filter { $0.isLimit && $0.isWeekly && ($0.modelId == nil || $0.modelId == modelId) }
+            .min { $0.remainingPercent < $1.remainingPercent }
     }
 
     public static func recordIds(in metadata: JSONValue) -> [String] {

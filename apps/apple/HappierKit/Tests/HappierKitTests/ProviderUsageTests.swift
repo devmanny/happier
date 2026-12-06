@@ -72,6 +72,29 @@ import Testing
         #expect(onlyShortWindow.weeklyLimit(modelId: nil) == nil)
     }
 
+    @Test func theWeekGoneByCountsBackFromItsReset() throws {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let nowMs = now.timeIntervalSince1970 * 1000
+        let day = 86_400_000.0
+        func weekly(_ fields: [String: JSONValue]) throws -> ProviderUsage.Meter {
+            try #require(ProviderUsage(snapshot: ["meters": [meter("weekly", fields)]])?.weeklyLimit(modelId: nil))
+        }
+        // Two days left of seven: five have gone by. A provider that resets early moves the reset, and the week with it.
+        let fiveDaysIn = try weekly(["utilizationPct": 30, "windowDurationMs": 604_800_000, "resetsAt": .number(nowMs + 2 * day)])
+        #expect(abs(try #require(fiveDaysIn.elapsed(at: now)) - 5.0 / 7) < 1e-9)
+        // Without a reset there's no week to show; a reset already past is a whole week.
+        #expect(try weekly(["utilizationPct": 30, "windowDurationMs": 604_800_000]).elapsed(at: now) == nil)
+        #expect(try weekly(["utilizationPct": 30, "windowDurationMs": 604_800_000, "resetsAt": .number(nowMs - day)]).elapsed(at: now) == 1)
+
+        // Runtime limit windows carry no duration: a seven-day one is a week, a five-hour one isn't.
+        let runtime = try #require(ProviderUsage(runtimeIssue: ["usageLimit": ["allWindows": [
+            ["meterId": "five_hour", "remainingPct": 0, "resetAtMs": .number(nowMs + 3_600_000)],
+            ["meterId": "seven_day", "remainingPct": 40, "resetAtMs": .number(nowMs + 6 * day)],
+        ]]]))
+        #expect(abs(try #require(runtime.weeklyLimit(modelId: nil)?.elapsed(at: now)) - 1.0 / 7) < 1e-9)
+        #expect(runtime.meters.first { $0.id == "five_hour" }?.elapsed(at: now) == nil)
+    }
+
     @Test func weeklyRingRecognizesRuntimeLimitWindows() throws {
         let usage = try #require(ProviderUsage(runtimeIssue: ["usageLimit": ["allWindows": [
             ["meterId": "five_hour", "remainingPct": 0],
