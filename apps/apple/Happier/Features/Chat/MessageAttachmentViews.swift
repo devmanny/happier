@@ -36,7 +36,7 @@ struct SentFilesView: View {
     @Environment(\.openSessionFilePreview) private var openFilePreview
 
     var body: some View {
-        let media = sent.attachOnly ? [] : sent.files.filter { $0.isImage || $0.isVideo }
+        let media = sent.media
         let cards = sent.files.filter { file in !media.contains { $0.id == file.id } }
         HStack {
             VStack(alignment: .leading, spacing: 6) {

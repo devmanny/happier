@@ -187,6 +187,17 @@ public struct Transcript: Sendable {
 
     static let userActionTools: Set<String> = ["AskUserQuestion", "ask_user_question", "ExitPlanMode", "exit_plan_mode", "AcpHistoryImport"]
 
+    /// The conversation's images and videos in order: the user's and those the agent sent inline.
+    public var media: [MessageAttachment] {
+        items.flatMap { item -> [MessageAttachment] in
+            switch item {
+            case .userText(let text): text.files.filter { $0.isImage || $0.isVideo }
+            case .toolCall(let tool): tool.sentFiles?.media ?? []
+            default: []
+            }
+        }
+    }
+
     /// The agent's latest spoken text (not its thinking), nil before it has said anything.
     public var lastAgentText: String? {
         for item in items.reversed() {

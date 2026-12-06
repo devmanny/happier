@@ -128,7 +128,9 @@ struct SessionFilePreview: ViewModifier {
                     if let prepared {
                         document = prepared
                     } else {
-                        previewFiles = [url]
+                        // An image or video of the conversation: the others already here are a swipe away.
+                        let media = store.downloadedMedia(in: sessionId)
+                        previewFiles = media.contains(url) ? media : [url]
                         lookingAt = url
                     }
                     AppHaptics.success()

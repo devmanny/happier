@@ -106,3 +106,25 @@ import Testing
         #expect(urls.allSatisfy { $0.lastPathComponent == "chart.png" })
     }
 }
+
+/// What the preview swipes through: the conversation's images and videos, in order.
+@Suite struct ConversationMediaTests {
+    private func sendRecord(_ id: String, files: [String], display: String? = nil) -> JSONValue {
+        var input: [String: JSONValue] = ["files": .array(files.map(JSONValue.string)), "status": "normal"]
+        if let display { input["display"] = .string(display) }
+        return ["role": "agent", "content": ["type": "output", "data": [
+            "type": "assistant", "isSidechain": false,
+            "message": ["role": "assistant", "content": [["type": "tool_use", "id": .string(id), "name": "SendUserFile", "input": .object(input)]]],
+        ]]]
+    }
+
+    @Test func theAgentsImagesAndVideosInOrderWithoutCardsOrOtherFiles() {
+        var transcript = Transcript()
+        transcript.apply([
+            TranscriptMessage(id: "a", seq: 1, localId: nil, createdAt: .now, record: sendRecord("t1", files: ["/s/uno.png", "/s/notas.pdf", "/s/dos.jpg"])),
+            TranscriptMessage(id: "b", seq: 2, localId: nil, createdAt: .now, record: sendRecord("t2", files: ["/s/tarjeta.png"], display: "attach")),
+            TranscriptMessage(id: "c", seq: 3, localId: nil, createdAt: .now, record: sendRecord("t3", files: ["/s/video.mov", "/s/tres.png"])),
+        ])
+        #expect(transcript.media.map(\.name) == ["uno.png", "dos.jpg", "video.mov", "tres.png"])
+    }
+}

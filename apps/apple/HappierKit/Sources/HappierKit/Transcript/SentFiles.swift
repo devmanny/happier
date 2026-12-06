@@ -10,6 +10,9 @@ public struct SentFiles: Equatable, Sendable {
     /// `display: "attach"`: the agent asked for a download card, not an inline preview.
     public let attachOnly: Bool
 
+    /// The images and videos shown inline (unless it asked for cards); the rest are cards.
+    public var media: [MessageAttachment] { attachOnly ? [] : files.filter { $0.isImage || $0.isVideo } }
+
     /// Nil for other tools, for a send waiting for approval (its approval card asks first) and for
     /// one that failed or was refused (nothing reached the user; it stays an ordinary failed step).
     /// `status` changes nothing here: `proactive` only says the agent sent it unasked.

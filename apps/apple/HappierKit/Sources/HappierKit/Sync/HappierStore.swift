@@ -3325,6 +3325,18 @@ public final class HappierStore {
 
     @ObservationIgnored private var attachmentDownloads: [URL: Task<URL, Error>] = [:]
 
+    /// The conversation's images and videos already on this device, in its order: what the preview
+    /// swipes through from the one opened (Manny's ask, Dec 2026). Those shown in the conversation
+    /// were downloaded for their thumbnails; nothing is downloaded for this.
+    public func downloadedMedia(in sessionId: String) -> [URL] {
+        var seen: Set<URL> = []
+        return (transcripts[sessionId]?.media ?? []).compactMap { file in
+            let url = Self.attachmentCacheURL(for: file, sessionId: sessionId)
+            guard FileManager.default.fileExists(atPath: url.path), seen.insert(url).inserted else { return nil }
+            return url
+        }
+    }
+
     /// The attachment's preview: the one the sender included, else (images up to 16 MB, as the
     /// official client) made from the downloaded file and kept on disk. Nil for files to open first.
     public func attachmentThumbnail(_ file: MessageAttachment, in sessionId: String) async -> AttachmentThumbnail? {
