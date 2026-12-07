@@ -31,8 +31,18 @@ public final class OidoSoundClassifier: OidoSpeechClassifier {
         return observer.take()
     }
 
+    public var failure: String? { observer.failure }
+
     private final class Observer: NSObject, SNResultsObserving, @unchecked Sendable {
         private let windows = OSAllocatedUnfairLock(initialState: [OidoSpeechWindow]())
+        private let failed = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+        var failure: String? { failed.withLock { $0 } }
+
+        /// iOS 18 and later, with the app in the background: `operationFailed` while the microphone goes on.
+        func request(_ request: SNRequest, didFailWithError error: Error) {
+            failed.withLock { $0 = $0 ?? String(describing: error) }
+        }
 
         func take() -> [OidoSpeechWindow] {
             windows.withLock { taken in defer { taken.removeAll() }; return taken }

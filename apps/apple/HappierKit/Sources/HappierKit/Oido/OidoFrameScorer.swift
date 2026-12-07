@@ -19,6 +19,12 @@ public protocol OidoSpeechClassifier: AnyObject {
     func analyze(_ samples: [Float], at position: Int) -> [OidoSpeechWindow]
     /// Whatever is still pending at the end of a stream.
     func finish() -> [OidoSpeechWindow]
+    /// Why it stopped answering (Apple's fails once the app is in the background), nil while it works.
+    var failure: String? { get }
+}
+
+public extension OidoSpeechClassifier {
+    var failure: String? { nil }
 }
 
 /// Gives each 32 ms frame a speech probability once every classifier window over it is known:

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Audio in (16 kHz mono, any slice size), queued chunks out: classifier → frame scorer → speech
 /// gate → chunk builder → spool. One stream runs from `begin` to `end` (a microphone session, or
@@ -38,7 +39,17 @@ public final class OidoPipeline {
     private let makeClassifier: () -> any OidoSpeechClassifier
     private let encode: ([Float], URL) throws -> Void
 
+    private static let log = Logger(subsystem: "dev.happier.apple", category: "oido")
+    /// Apple's classifier answers a 3 s window every 1.5 s; this much audio past its last answer
+    /// means it stopped (it can stop without reporting a failure).
+    static let classifierSilenceLimitSeconds = 10.0
+
     private var classifier: (any OidoSpeechClassifier)?
+    /// Where the classifier's latest answer ends, and the audio since then (for the loudness
+    /// fallback to answer if it stops); nothing kept once the fallback is the classifier.
+    private var answeredUpTo = 0
+    private var unanswered: [Float] = []
+    private var fellBack = false
     private var scorer: OidoFrameScorer
     private var segmenter: OidoSegmenter
     private var builder: OidoChunkBuilder
@@ -76,6 +87,9 @@ public final class OidoPipeline {
         position = 0
         frameBuffer = []
         scoredFrames = 0
+        answeredUpTo = 0
+        unanswered = []
+        fellBack = false
         classifier = makeClassifier()
         scorer = OidoFrameScorer(silenceFloorDBFS: settings.silenceFloorDBFS)
         segmenter = OidoSegmenter(settings.gate)
@@ -85,8 +99,9 @@ public final class OidoPipeline {
     @discardableResult
     public func append(_ samples: [Float]) throws -> [URL] {
         guard let classifier, !samples.isEmpty else { return [] }
-        let windows = classifier.analyze(samples, at: position)
+        var windows = classifier.analyze(samples, at: position)
         position += samples.count
+        if !fellBack { windows += keepUnanswered(samples, answered: windows, by: classifier) }
         frameBuffer += samples
         while frameBuffer.count >= Oido.frameSamples {
             let frame = Array(frameBuffer.prefix(Oido.frameSamples))
@@ -117,6 +132,29 @@ public final class OidoPipeline {
         self.classifier = nil
         streamStart = nil
         return urls
+    }
+
+    /// Keeps the audio the classifier hasn't answered for yet. If it stopped answering (Apple's
+    /// fails once the iPhone locks, and the microphone goes on), loudness decides from where its
+    /// last answer ended for the rest of the stream, so nothing said is dropped as silence; the
+    /// Mac mini re-runs Silero on what's sent. Returns the fallback's windows over that audio.
+    private func keepUnanswered(_ samples: [Float], answered: [OidoSpeechWindow],
+                                by classifier: any OidoSpeechClassifier) -> [OidoSpeechWindow] {
+        unanswered += samples
+        answeredUpTo = answered.reduce(answeredUpTo) { max($0, $1.end) }
+        let settled = answeredUpTo - (position - unanswered.count)
+        if settled > 0 { unanswered.removeFirst(min(settled, unanswered.count)) }
+        let silentSeconds = Double(position - answeredUpTo) / Double(Oido.sampleRate)
+        let reason = classifier.failure ?? (silentSeconds > Self.classifierSilenceLimitSeconds
+            ? "no answer for \(Int(silentSeconds)) s" : nil)
+        guard let reason else { return [] }
+        Self.log.error("oido speech classifier stopped (\(reason, privacy: .public)); deciding by loudness for the rest of this stream")
+        let fallback = OidoLoudnessClassifier()
+        self.classifier = fallback
+        fellBack = true
+        let windows = fallback.analyze(unanswered, at: position - unanswered.count)
+        unanswered = []
+        return windows
     }
 
     private func consume(_ scored: [OidoFrameScorer.Scored]) throws -> [URL] {

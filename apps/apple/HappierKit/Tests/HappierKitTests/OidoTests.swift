@@ -466,6 +466,37 @@ import Testing
 
     // MARK: Apple Watch recordings
 
+    /// Apple's sound classifier stops answering once the iPhone locks (the app goes to the
+    /// background): it fails with `operationFailed`, or just goes quiet, while the microphone goes
+    /// on. A meeting was lost that way on 7 Dec 2026. What's said after that is still kept.
+    @Test(arguments: [true, false])
+    func speechIsKeptAfterTheClassifierStopsAnswering(reportsFailure: Bool) throws {
+        let dir = try tempDir()
+        let spool = try OidoSpool(directory: dir)
+        var settings = OidoPipeline.Settings(deviceId: "iphone", source: "test")
+        settings.flushAfterSilenceSeconds = 5
+        let stopsAt = 4 * Self.sr
+        let pipeline = OidoPipeline(settings: settings, spool: spool,
+                                    makeClassifier: { ClassifierThatStops(after: stopsAt, reportsFailure: reportsFailure) },
+                                    encode: { samples, url in try Data(count: samples.count * 2).write(to: url) })
+        pipeline.begin(at: Date(timeIntervalSince1970: 1_794_672_000))
+        var noise = SystemRandomNumberGenerator()
+        func room(_ seconds: Double) -> [Float] { (0..<Int(seconds * Double(Self.sr))).map { _ in Float.random(in: -0.001...0.001, using: &noise) } }
+        func voice(_ seconds: Double) -> [Float] {
+            (0..<Int(seconds * Double(Self.sr))).map { Float(sin(2 * Double.pi * 180 * Double($0) / Double(Self.sr)) * 0.3) }
+        }
+        var queued: [URL] = []
+        var rest = (room(1) + voice(2) + room(3) + voice(20) + room(8))[...]
+        while !rest.isEmpty {
+            queued += try pipeline.append(Array(rest.prefix(4_410)))
+            rest = rest.dropFirst(4_410)
+        }
+        queued += try pipeline.end(final: true)
+        let speech = try queued.map { try spool.manifest(at: $0) }.flatMap(\.speechMap).map { $0[2] }.reduce(0, +)
+        // The 2 s before it stopped and the 20 s after.
+        #expect(speech > 21)
+    }
+
     @Test func aWatchRecordingIsNamedByItsStartAndRefusesAnyOtherName() throws {
         let start = Date(timeIntervalSince1970: 1_794_672_000.123)
         let middle = OidoWatchRecording(startedAt: start, final: false)
@@ -502,6 +533,30 @@ import Testing
         #expect(abs(chunkStart.timeIntervalSince(start) - 4) < 0.4)
         #expect(abs(manifest.durationS - 3) < 0.8)
     }
+}
+
+/// Apple's classifier as it behaves once the app is in the background: it answers (here, by
+/// loudness) until `after` samples, then nothing more, saying why or not.
+private final class ClassifierThatStops: OidoSpeechClassifier {
+    private let answering = OidoLoudnessClassifier()
+    private let after: Int
+    private let reportsFailure: Bool
+    private(set) var failure: String?
+
+    init(after: Int, reportsFailure: Bool) {
+        self.after = after
+        self.reportsFailure = reportsFailure
+    }
+
+    func analyze(_ samples: [Float], at position: Int) -> [OidoSpeechWindow] {
+        guard position + samples.count <= after else {
+            if reportsFailure { failure = "SNErrorDomain error 2 (operationFailed)" }
+            return []
+        }
+        return answering.analyze(samples, at: position)
+    }
+
+    func finish() -> [OidoSpeechWindow] { [] }
 }
 
 private final class Counter: @unchecked Sendable {
