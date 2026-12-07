@@ -199,6 +199,8 @@ const SELECTION_CONFIRM_HINT = /enter to confirm[^\n]*esc to cancel/i;
 // Claude Code 2.1.280 live capture: the automatic wait is a footer, not a numbered chooser.
 const USAGE_LIMIT_WAIT_FOOTER = /(?:^|\n)[^\S\n]*continuing automatically[^\n]*\besc to cancel\b/i;
 const ESCAPE_AGAIN_TO_CLEAR_HINT = /\besc again to clear\b/i;
+// Claude 2.1.326 paints the same hint alone, right-aligned, on the row above the composer box.
+const ESCAPE_AGAIN_TO_CLEAR_HINT_ROW = /^\s*esc again to clear\s*$/i;
 // Rewind is a sparse message selector: `(current)` can be the only visible focused row.
 const REWIND_SELECTION = /(?:^|\n)[^\S\n]*rewind[^\S\n]*\n[\s\S]*\brestore the code and\/or conversation to the point before[\s\S]*(?:^|\n)[^\S\n]*[>›❯][^\S\n]+[^\n]+[\s\S]*\benter to continue[^\n]*\besc to cancel[^\n]*\s*$/iu;
 const EFFORT_CHANGE_DIALOG_TARGET = /switching to\s+([a-z]+)\s+means the full history/i;
@@ -972,7 +974,11 @@ export function parseClaudeScreenState(rawText: string, context?: ClaudeScreenPa
     ? text.slice(lastComposerMatch.index + lastComposerMatch[0].length)
     : visibleTail;
   const usageLimitWaitVisible = USAGE_LIMIT_WAIT_FOOTER.test(currentFooter);
-  const escapeAgainToClearHintVisible = lastComposerMatch !== null && ESCAPE_AGAIN_TO_CLEAR_HINT.test(currentFooter);
+  const escapeAgainToClearHintVisible = lastComposerMatch !== null && (
+    ESCAPE_AGAIN_TO_CLEAR_HINT.test(currentFooter)
+    || (provenComposer !== null
+      && ESCAPE_AGAIN_TO_CLEAR_HINT_ROW.test(text.split('\n')[provenComposer.topRuleRow - 1] ?? ''))
+  );
 
   const switchModelDialogVisible = SWITCH_MODEL_DIALOG.test(text);
   const usageLimitDialogVisible = usageLimitSemanticMatch && visibleDialogSelection !== null;

@@ -1887,6 +1887,17 @@ describe('Claude "Esc again to clear" hint (2.1.322)', () => {
     expect(state.composerContent).toBe('leftover prompt text');
   });
 
+  it('reports the hint Claude 2.1.326 paints on the row above the composer box', () => {
+    // tmux capture, 6 Dec 2026: right-aligned above the top rule, where the effort badge sits.
+    const state = parseClaudeScreenState(readFileSync(
+      new URL('./__fixtures__/claude-2.1.326-escape-again-to-clear.ansi', import.meta.url),
+      'utf8',
+    ));
+
+    expect(state.escapeAgainToClearHintVisible).toBe(true);
+    expect(state.composerContent).toBe('[Pasted text #2 +3 lines]');
+  });
+
   it('ignores the phrase in transcript history above the composer', () => {
     const state = parseClaudeScreenState([
       '⏺ Press Esc again to clear the prompt if you change your mind.',
