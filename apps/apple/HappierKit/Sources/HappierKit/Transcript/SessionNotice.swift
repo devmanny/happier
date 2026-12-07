@@ -17,12 +17,21 @@ public struct SessionNotice: Equatable, Sendable {
     private static let childHeader = "[Happier automatic notice — child session event, not a user message]"
     private static let parentHeader = "[Happier automatic notice — session nesting changed, not a user message]"
     private static let guidance = "Communicate only with your direct parent and your direct children; never relay to, or contact, grandparents or grandchildren."
+    /// CLI builds 3f5391a207 through edbefc601f put one of these lines before the kin guidance of every
+    /// child notice; later builds give it to the parent with its task board instead.
+    private static let childRequestsGuidance = [
+        "What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from. Tell the user what they need from that board, not from these notices alone, and close each request (tarea_actualizar, status done) once it is answered.",
+        "What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from; a permission or question only the user can answer is put there by itself and closes by itself once answered. Tell the user what they need from that board, not from these notices alone, and close each other request (tarea_actualizar, status done) once it is answered.",
+    ]
 
     public static func parse(_ text: String) -> SessionNotice? {
         let child = text.hasPrefix(childHeader + "\n")
         guard child || text.hasPrefix(parentHeader + "\n"), text.hasSuffix("\n" + guidance) else { return nil }
         let header = child ? childHeader : parentHeader
-        let body = String(text.dropFirst(header.count + 1).dropLast(guidance.count + 1))
+        var body = String(text.dropFirst(header.count + 1).dropLast(guidance.count + 1))
+        if child, let line = childRequestsGuidance.first(where: { body.hasSuffix("\n" + $0) }) {
+            body = String(body.dropLast(line.count + 1))
+        }
         return child ? parseChild(body, original: text) : parseLink(body, original: text)
     }
 

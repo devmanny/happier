@@ -98,6 +98,28 @@ import Testing
         #expect(SessionNotice.parse(Self.vectors[10]["text"]!.stringValue!)?.detail == "Folder: /tmp/project\nMachine: Fixture Mac\nCurrent state: working on a turn")
     }
 
+    /// CLI builds 3f5391a207 through edbefc601f put one of these lines before the kin guidance of
+    /// every child notice; those notices stay in transcripts and pending queues.
+    @Test func recognizesChildNoticesThatCarriedTheRequestsGuidance() throws {
+        let guidance = [
+            "What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from. Tell the user what they need from that board, not from these notices alone, and close each request (tarea_actualizar, status done) once it is answered.",
+            "What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from; a permission or question only the user can answer is put there by itself and closes by itself once answered. Tell the user what they need from that board, not from these notices alone, and close each other request (tarea_actualizar, status done) once it is answered.",
+        ]
+        let kin = "\nCommunicate only with your direct parent and your direct children; never relay to, or contact, grandparents or grandchildren."
+        for index in [0, 4] {
+            let current = try #require(Self.vectors[index]["text"]?.stringValue)
+            let expected = try #require(SessionNotice.parse(current))
+            for line in guidance {
+                let text = String(current.dropLast(kin.count)) + "\n" + line + kin
+                let notice = try #require(SessionNotice.parse(text))
+                #expect(notice.kind == expected.kind && notice.detail == expected.detail)
+                #expect(notice.relatedSessionId == expected.relatedSessionId && notice.originalText == text)
+            }
+        }
+        let unknown = try #require(Self.vectors[0]["text"]?.stringValue)
+        #expect(SessionNotice.parse(String(unknown.dropLast(kin.count)) + "\nSomething else." + kin) == nil)
+    }
+
     @Test func humanQuotesUnknownGrammarAndMalformedNoticesStayNormal() {
         let text = Self.vectors[0]["text"]!.stringValue!
         let examples = [
