@@ -23,6 +23,7 @@ import { sealAccountScopedBlobCiphertext } from '@happier-dev/protocol';
 import { createInMemoryAccountKv } from '@/api/kv/inMemoryAccountKv.testkit';
 import { resetAgentMemoryForTests, startAgentMemory } from '@/session/agentMemory/startAgentMemory';
 import { resetAgentTasksForTests, startAgentTasks } from '@/session/agentTasks/startAgentTasks';
+import { CHILD_REQUESTS_GUIDANCE } from '@/session/lineage/childSessionNotice';
 
 /**
  * D-27's total bound, at the one prompt-finalization owner.
@@ -465,6 +466,30 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
                 session: plainSession, userText: 'hola', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
             });
             expect(resolution.providerPrompt).toMatch(/your open tasks[^\n]*\n- [\w-]+ · Probar en Mac · To do/);
+            expect(resolution.providerPrompt).not.toContain(CHILD_REQUESTS_GUIDANCE);
+        } finally {
+            resetAgentTasksForTests();
+        }
+    });
+
+    it('tells a parent, with its board, how to handle what its children wait on', async () => {
+        // The guidance rides the board, not each child notice: a notice keeps the grammar the native
+        // app shows as one compact row.
+        const kv = createInMemoryAccountKv();
+        const { session } = createSession();
+        const parent = Object.assign(new EventEmitter(), session, { sessionId: 'sess-parent' });
+        const credentials = { token: 't', encryption: { type: 'dataKey' as const, publicKey: new Uint8Array(32), machineKey: new Uint8Array(32).fill(8) } };
+        const tasks = startAgentTasks(parent, credentials, { transport: kv.transport, env: {} })!;
+        await tasks.store.create({
+            title: 'Elegir el formato del folio', assignee: { kind: 'session', sessionId: 'sess-parent' }, status: 'todo', threads: [],
+            source: { kind: 'session', sessionId: 'sess-child', label: 'hoja-partidas' },
+        });
+        try {
+            const resolution = await resolveProviderPromptForDispatch({
+                session: parent, userText: 'hola', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(resolution.providerPrompt).toMatch(/- [\w-]+ · Elegir el formato del folio · To do · from “hoja-partidas” \(sess-child\)\n/);
+            expect(resolution.providerPrompt).toContain(CHILD_REQUESTS_GUIDANCE);
         } finally {
             resetAgentTasksForTests();
         }

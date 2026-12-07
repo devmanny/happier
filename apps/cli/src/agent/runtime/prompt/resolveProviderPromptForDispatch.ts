@@ -21,6 +21,7 @@ import { logger } from '@/ui/logger';
 import { getAgentMemory } from '@/session/agentMemory/startAgentMemory';
 import { callerParentSessionId } from '@/session/agentTasks/runAgentTaskTool';
 import { getAgentTasks } from '@/session/agentTasks/startAgentTasks';
+import { CHILD_REQUESTS_GUIDANCE } from '@/session/lineage/childSessionNotice';
 
 /**
  * Prompt finalization: the one place a queued user message becomes the exact prompt and
@@ -99,7 +100,7 @@ export type ResolvedProviderPromptForDispatch = Readonly<{
 }>;
 
 /** Advisory context: a read failure never blocks the send, but it is logged. */
-async function readAdvisory(label: string, read: () => Promise<string | null>): Promise<string | null> {
+async function readAdvisory<T>(label: string, read: () => Promise<T | null>): Promise<T | null> {
     try {
         return await read();
     } catch (error) {
@@ -150,7 +151,10 @@ async function readAgentTurnContext(sessionId: string | undefined): Promise<stri
         tasks ? readAdvisory('task board', () => tasks.store.boardFor({ agentId: tasks.caller.agent?.id, sessionId: tasks.caller.sessionId })) : null,
         tasks && parent ? readAdvisory('parent requests', () => tasks.store.requestsFrom(tasks.caller.sessionId)) : null,
     ]);
-    const boardBlock = board ? `${AGENT_TASK_BOARD_HEADER}\n${board}` : null;
+    // A parent's board also says how to handle what its children wait on: it rides here, not each notice.
+    const boardBlock = board?.text
+        ? [AGENT_TASK_BOARD_HEADER, board.text, ...(board.fromOtherSessions ? [CHILD_REQUESTS_GUIDANCE] : [])].join('\n')
+        : null;
     const parentBlock = parent ? parentRequestsBlock(parent, requests) : null;
     return [threads, boardBlock, parentBlock].filter(Boolean).join('\n\n') || null;
 }

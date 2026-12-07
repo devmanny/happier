@@ -39,9 +39,11 @@ export const PARENT_LINK_NOTICE_HEADER = '[Happier automatic notice — session 
 /**
  * What a child waits on lives as tasks it leaves on its parent's board (assignee "parent"), listed
  * at the start of each of the parent's turns: the parent reports from there, not from the notices.
+ * It rides that board (resolveProviderPromptForDispatch), never a notice: a notice keeps the grammar
+ * the native app shows as one compact row (HappierKit `SessionNotice`).
  */
 export const CHILD_REQUESTS_GUIDANCE =
-  'What your children wait on from you or from the user is kept as tasks on your board, listed at the start of each of your turns with the child they come from; a permission or question only the user can answer is put there by itself and closes by itself once answered. Tell the user what they need from that board, not from these notices alone, and close each other request (tarea_actualizar, status done) once it is answered.';
+  'Tasks “from” a session are what that child waits on from you or from the user. Tell the user what they need from these, not from the child\'s notices alone. A permission or question only the user can answer closes by itself once answered; close each other one (tarea_actualizar, status done) once it is answered.';
 /** Every notice ends with this so agents keep the conversation to direct kin only. */
 export const DIRECT_KIN_GUIDANCE =
   'Communicate only with your direct parent and your direct children; never relay to, or contact, grandparents or grandchildren.';
@@ -145,7 +147,6 @@ export function buildChildSessionNoticeMessage(params: Readonly<{
     `Event: ${describeEvent(params.event)}`,
     ...describeExcerpt(params.event),
     describeHowToReply(params.childSessionId, params.event),
-    CHILD_REQUESTS_GUIDANCE,
     DIRECT_KIN_GUIDANCE,
   ].join('\n');
 }

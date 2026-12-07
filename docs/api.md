@@ -135,7 +135,9 @@ prefixes:
   creates its parent's task itself, under an id derived from the child and request ids so a
   republish finds it, and marks it done when the request settles (answered, denied or canceled;
   `session/agentTasks/parentRequestTasks.ts`). The parent reports its children's needs from its board, so a burst
-  of child notices can't bury one; the native app leaves sub-sessions out of its inbox, widgets
+  of child notices can't bury one; the instruction to do so (`CHILD_REQUESTS_GUIDANCE`) follows the board
+  whenever a task on it came from another session, never a child notice, so every notice keeps the grammar
+  the native app shows as one compact row (HappierKit `SessionNotice`); the native app leaves sub-sessions out of its inbox, widgets
   and watch for that reason. Each daemon checks every 5 minutes for the
   user's open tasks due within a day or overdue; it records `notifiedV1` with a versioned write
   before pushing, so only one machine notifies.

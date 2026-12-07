@@ -126,7 +126,7 @@ describe('runAgentTaskTool', () => {
     const { store } = setup();
     await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: { title: 'Login', assignee: 'me' } });
     await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: { title: 'Cable', assignee: 'user' } });
-    const board = await store.boardFor({ agentId: 'a-mateo', sessionId: 's1' });
+    const { text: board } = await store.boardFor({ agentId: 'a-mateo', sessionId: 's1' });
     expect(board).toContain('t1 · Login · To do');
     expect(board).not.toContain('Cable');
   });

@@ -6,6 +6,8 @@ import {
   applyAgentTaskUpdate,
   buildAgentTaskBoard,
   buildAgentTaskRequests,
+  isAgentTaskOpen,
+  isAgentTaskWorkedBy,
   openAccountScopedBlobCiphertext,
   parseAgentTaskV1,
   sealAccountScopedBlobCiphertext,
@@ -17,6 +19,8 @@ import {
 import { ACCOUNT_KV_LIST_MAX_ROWS, type AccountKvTransport } from '@/api/kv/accountKvHttpTransport';
 
 export type AgentTaskListing = Readonly<{ tasks: AgentTaskV1[]; complete: boolean }>;
+/** A thread's board text (empty when it has no open task), and whether another session (a child) left any of them. */
+export type AgentTaskBoard = Readonly<{ text: string; fromOtherSessions: boolean }>;
 
 /**
  * The account's tasks in the UserKVStore (`task/<uuid>`, kind `agent_task`). Any thread or the app
@@ -96,11 +100,15 @@ export class AgentTaskStore {
     }
   }
 
-  /** A thread's open tasks in a few lines (its board): its agent's and its session's; empty when none. */
-  async boardFor(owner: Readonly<{ agentId?: string | null; sessionId?: string | null }>): Promise<string> {
+  /** A thread's open tasks in a few lines (its board): its agent's and its session's. */
+  async boardFor(owner: Readonly<{ agentId?: string | null; sessionId?: string | null }>): Promise<AgentTaskBoard> {
     const { tasks, complete } = await this.list();
     const board = buildAgentTaskBoard({ ...owner, tasks, now: this.now() });
-    return board && !complete ? `${board}\n- (more tasks than one listing holds; some may be missing)` : board;
+    return {
+      text: board && !complete ? `${board}\n- (more tasks than one listing holds; some may be missing)` : board,
+      fromOtherSessions: tasks.some((task) => isAgentTaskOpen(task) && isAgentTaskWorkedBy(task.assignee, owner)
+        && task.source?.kind === 'session' && task.source.sessionId !== owner.sessionId),
+    };
   }
 
   /** The open requests `sessionId` left for another session (a child's for its parent); empty when none. */

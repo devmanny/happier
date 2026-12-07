@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Credentials } from '@/persistence';
 
+import { DIRECT_KIN_GUIDANCE } from './childSessionNotice';
 import {
   notifyParentLinkChangeBestEffort,
   notifyParentSessionBestEffort,
@@ -77,6 +78,11 @@ describe('notifyParentSessionBestEffort', () => {
     expect(request.message).toContain('finished its turn');
     expect(request.message).toContain('All tests pass now.');
     expect(request.message).toContain('happier session send child-1');
+    // The native app shows a notice as one compact row only in this grammar: how to reply, then the kin rule.
+    expect(request.message.split('\n').slice(-2)).toEqual([
+      'To reply to it, run: happier session send child-1 "<your message>"',
+      DIRECT_KIN_GUIDANCE,
+    ]);
   });
 
   it('never sends the child its own notice when metadata points at itself', async () => {
