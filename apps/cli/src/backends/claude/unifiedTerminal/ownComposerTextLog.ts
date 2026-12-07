@@ -5,6 +5,7 @@ import {
 } from './claudePastedTextMarker';
 
 import {
+  CLAUDE_IMAGE_ATTACHMENT_MARKERS,
   CLAUDE_UNIFIED_LONG_COMPOSER_RESIDUE_MIN_CHARS,
   isClaudeUnifiedComposerTextMatch,
   normalizeClaudeUnifiedComposerRenderingText,
@@ -265,7 +266,10 @@ export function createClaudeOwnComposerTextLog(opts?: Readonly<{
             entry.shortPrefixResidueUntilMs, entry.minShortPrefixResidueChars),
         }] : [];
       });
-      if (attached.length > 0) return attached.some(({ draft: rest, entry }) => matchesEntries(rest, [entry]));
+      // A draft with images is ours only through an entry whose image-path lines match them in count.
+      if (attached.length > 0 || draft.search(CLAUDE_IMAGE_ATTACHMENT_MARKERS) >= 0) {
+        return attached.some(({ draft: rest, entry }) => matchesEntries(rest, [entry]));
+      }
       return matchesEntries(draft, entries);
     },
   };

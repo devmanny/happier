@@ -1,10 +1,9 @@
+import { CLAUDE_IMAGE_ATTACHMENT_MARKERS, CLAUDE_IMAGE_PATH_LINE } from './promptIdentity';
+
 const CLAUDE_PASTED_TEXT_MARKER = /\[\s*Pasted text(?:\s*#\s*\d+)?\s*\+\s*([0-9][0-9,._\s]*)\s+lines?\s*\]/i;
 const CLAUDE_PASTED_TEXT_MARKER_ONLY = /^\s*\[\s*Pasted text(?:\s*#\s*\d+)?\s*\+\s*([0-9][0-9,._\s]*)\s+lines?\s*\]\s*$/i;
 const CLAUDE_PASTED_TEXT_MARKER_WITHOUT_COUNT_ONLY = /^\s*\[\s*Pasted text(?:\s*#\s*\d+)?\s*\]\s*$/i;
 const CLAUDE_PASTE_BLOCKS = /\[[^\]]+\]/g;
-const CLAUDE_IMAGE_ATTACHMENT_BLOCKS = /\[\s*Image\s*#\s*\d+\s*\]/gi;
-/** A pasted line Claude Code takes for an image file's path: an absolute or home path and nothing else. */
-const IMAGE_PATH_LINE = /^\s*(?:\/|~\/)\S(?:.*\S)?\.(?:png|jpe?g|gif|webp)\s*$/i;
 
 export type ClaudeComposerComparison = Readonly<{ promptText: string; composerText: string }>;
 
@@ -16,14 +15,14 @@ export type ClaudeComposerComparison = Readonly<{ promptText: string; composerTe
  * holds another number of images than the prompt has image-path lines, so it is not this prompt.
  */
 export function setAsideClaudeImageAttachments(params: ClaudeComposerComparison): ClaudeComposerComparison | null {
-  const images = params.composerText.match(CLAUDE_IMAGE_ATTACHMENT_BLOCKS)?.length ?? 0;
+  const images = params.composerText.match(CLAUDE_IMAGE_ATTACHMENT_MARKERS)?.length ?? 0;
   if (images === 0) return params;
   const lines = params.promptText.replace(/\r\n?/g, '\n').split('\n');
-  const kept = lines.filter((line) => !IMAGE_PATH_LINE.test(line));
+  const kept = lines.filter((line) => !CLAUDE_IMAGE_PATH_LINE.test(line));
   if (lines.length - kept.length !== images) return null;
   return {
     promptText: kept.join('\n'),
-    composerText: params.composerText.replace(CLAUDE_IMAGE_ATTACHMENT_BLOCKS, ' ').trim(),
+    composerText: params.composerText.replace(CLAUDE_IMAGE_ATTACHMENT_MARKERS, ' ').trim(),
   };
 }
 

@@ -51,6 +51,35 @@ const PASTE_OPEN = '<pasted_content id="9b65">';
 const PASTE_CLOSE = '</pasted_content id="9b65">';
 
 describe('normalizeClaudeUnifiedPromptIdentityText', () => {
+  // Claude Code 2.1.326, Veta session cmwgooqdw70e1qh01cv3p73v5, 6 Dec 2026: a child report whose
+  // screenshot paths sat on their own lines. Claude attached them, recorded `[Image #N]` markers
+  // instead, and dropped those lines and every blank line; the row stayed "not sure it reached".
+  it('reads a prompt whose image-path lines Claude attached as the text Happier injected', () => {
+    const injected = [
+      'Julián 🤖 (hija · hoja-sueltas): listo el arreglo de la dona.',
+      '',
+      'Pares (Safari, antes y después):',
+      '/Volumes/Externo/pares/dona-oscuro-390.png',
+      '~/capturas/dona-claro-390.png',
+      '',
+      'Sigo con el menú.',
+    ].join('\n');
+    const recorded = [
+      '[Image #11] [Image #12]',
+      '',
+      '<pasted_content id="bc8e">',
+      'Julián 🤖 (hija · hoja-sueltas): listo el arreglo de la dona.',
+      'Pares (Safari, antes y después):',
+      'Sigo con el menú.',
+      '</pasted_content id="bc8e">',
+    ].join('\n');
+
+    expect(normalizeClaudeUnifiedPromptIdentityText(recorded)).toBe(normalizeClaudeUnifiedPromptIdentityText(injected));
+    expect(normalizeClaudeUnifiedPromptIdentityText(recorded))
+      .not.toBe(normalizeClaudeUnifiedPromptIdentityText(injected.replace('Sigo', 'Paro')));
+    expect(normalizeClaudeUnifiedPromptIdentityText('uno\n\ndos')).not.toBe(normalizeClaudeUnifiedPromptIdentityText('uno\ndos'));
+  });
+
   it('reads a pasted prompt as the text Happier injected', () => {
     const injected = 'first line\n\nsecond line\nthird line';
     const recordedByProvider = `\n\n${PASTE_OPEN}\n${injected}\n${PASTE_CLOSE}\n`;
