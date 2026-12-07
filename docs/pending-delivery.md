@@ -33,9 +33,12 @@ An interrupt Claude takes before it answers writes no marker: Claude Code 2.1.32
 drops that turn and puts its prompt back in the composer. After every interrupt
 Happier sends (Stop, **Send now**), the lifecycle reads the screen once and aborts
 the turn when Claude shows an idle composer that is empty or holds Happier's own
-text. The pre-injection draft guard then clears that text, so the dropped prompt
-does not reach the agent again. The turn-stall screen probe accepts the same
-screen when that read misses.
+text. The turn-stall screen probe accepts the same screen when that read misses.
+The pre-injection draft guard then clears that text. For **Send now**, when the
+composer held the interrupted turn's prompt, the arbiter queues that prompt again
+right behind the **Send now** prompt, with no Pending row, so the agent still
+receives it; its transcript echo is suppressed like any injected prompt. The Stop
+button resends nothing.
 
 ## Composer busy-steer policy (development)
 

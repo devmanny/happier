@@ -2305,6 +2305,18 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
         injectionRetryBaseDelayMs: configuration.claudeUnifiedTerminalInjectionRetryBaseDelayMs,
         evaluateInFlightSteer: steerWiring.evaluateInFlightSteer,
         interruptActiveTurn: interruptTurn,
+        isPromptBackInComposer: async (message) => {
+          const captureInputState = hostResolution.adapter.captureInputState;
+          if (!captureInputState) return false;
+          const inputState = await captureInputState(activeHandle);
+          const screen = parseClaudeScreenState(inputState.currentInput, { cursor: inputState.cursor });
+          const interruptedPrompt = createClaudeOwnComposerTextLog();
+          interruptedPrompt.record(message);
+          return inputState.stable
+            && !screen.generating
+            && !!screen.composerContent
+            && interruptedPrompt.matches(screen.composerContent);
+        },
         onSteerAcceptanceArmed: steerWiring.onSteerAcceptanceArmed,
         isCanonicalTurnActive: opts.isCanonicalTurnActive,
         resolvePromptDeliveryState: opts.resolvePromptDeliveryState,

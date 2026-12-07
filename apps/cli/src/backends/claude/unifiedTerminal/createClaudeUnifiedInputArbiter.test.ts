@@ -901,4 +901,56 @@ describe('createClaudeUnifiedInputArbiter', () => {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    { composer: 'holds the interrupted prompt', promptBack: true },
+    { composer: 'is empty', promptBack: false },
+  ])('after Send now, sends again the prompt of the interrupted turn when Claude\'s composer $composer', async ({ promptBack }) => {
+    // Claude Code 2.1.326: an Escape before Claude answers drops the turn and puts its prompt back
+    // in the composer; the guard then clears it, so only a resend gets it to the agent.
+    const injected: string[] = [];
+    const isPromptBackInComposer = vi.fn(async (message: string) => promptBack && message === 'original prompt');
+    const arbiter = createClaudeUnifiedInputArbiter<Record<string, never>>({
+      quietPeriodMs: 0,
+      injectPrompt: async (batch) => {
+        injected.push(batch.message);
+        return { status: 'injected', at: Date.now(), bytesWritten: batch.message.length };
+      },
+      interruptActiveTurn: vi.fn(async () => {}),
+      isPromptBackInComposer,
+    });
+    try {
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      arbiter.observeLifecycle({ type: 'output' });
+      await arbiter.enqueueUiMessage({
+        message: 'original prompt', mode: {}, origin: { kind: 'ui_pending' }, userMessageLocalIds: ['original'],
+      });
+      await arbiter.drainWhenSafe();
+      await arbiter.confirmPromptAcceptedByProviderIf((batch) => batch.message === 'original prompt');
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'running' });
+
+      await arbiter.enqueueUiMessage({
+        message: 'send now prompt', mode: {}, origin: { kind: 'ui_pending' },
+        pendingProviderAction: 'interrupt_and_send', userMessageLocalIds: ['send-now'],
+      });
+      await arbiter.drainWhenSafe();
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      await arbiter.drainWhenSafe();
+      expect(injected).toEqual(['original prompt', 'send now prompt']);
+
+      await arbiter.confirmPromptAcceptedByProviderIf((batch) => batch.message === 'send now prompt');
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'running' });
+      await arbiter.drainWhenSafe();
+      expect(injected).toEqual(['original prompt', 'send now prompt']);
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      await arbiter.drainWhenSafe();
+
+      expect(injected).toEqual(promptBack
+        ? ['original prompt', 'send now prompt', 'original prompt']
+        : ['original prompt', 'send now prompt']);
+    } finally {
+      await arbiter.dispose();
+    }
+  });
 });
+

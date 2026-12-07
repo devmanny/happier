@@ -142,6 +142,13 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
    */
   interruptActiveTurn?: (() => Promise<void>) | undefined;
   /**
+   * Reads whether Claude's composer holds `message` again. Claude Code 2.1.326 drops a turn
+   * interrupted before it answered and puts that turn's prompt back in the composer; the draft
+   * guard then clears it, so after `interrupt_and_send` the arbiter sends it again, behind the
+   * interrupting prompt. Absent, nothing is resent.
+   */
+  isPromptBackInComposer?: ((message: string) => Promise<boolean>) | undefined;
+  /**
    * Fired once per steered prompt when turn-end evidence arms its provider-acceptance expectation.
    * This is a wake signal; only the consumed transcript echo proves acceptance for a queued steer.
    */
@@ -195,6 +202,13 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
   // same prompt, but do not retire provider delivery until separately matched provider evidence.
   const terminalCustody = new Array<PendingProviderAcceptance<Mode>>();
   let lastInjectedNotifiedBatch: ClaudeUnifiedPromptBatch<Mode> | null = null;
+  // The prompt that started the latest turn, and the turn an `interrupt_and_send` cut: its prompt
+  // goes again behind the interrupting one when Claude puts it back in the composer.
+  let lastNewTurnBatch: ClaudeUnifiedPromptBatch<Mode> | null = null;
+  let interruptedTurn: Readonly<{
+    batch: ClaudeUnifiedPromptBatch<Mode>;
+    interruptingBatch: ClaudeUnifiedPromptBatch<Mode>;
+  }> | null = null;
   // UserPromptSubmit can arrive when Claude only queues a steer. Acceptance requires its
   // consumed transcript echo. This state waits for independent lifecycle or screen
   // evidence; elapsed time may re-check that evidence but never creates an acceptance outcome.
@@ -569,6 +583,35 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     }
   }
 
+  function observeAcceptedTurnPrompt(
+    batch: ClaudeUnifiedPromptBatch<Mode>,
+    acceptance: ClaudeUnifiedPromptAcceptance,
+  ): void {
+    if (acceptance.acceptedAs === 'new_turn' && batch.origin.kind !== 'goal_control') lastNewTurnBatch = batch;
+  }
+
+  /** Queues the interrupted turn's prompt behind `interruptingBatch` when Claude put it back. */
+  async function resendPromptOfInterruptedTurn(interruptingBatch: ClaudeUnifiedPromptBatch<Mode>): Promise<void> {
+    const interrupted = interruptedTurn?.interruptingBatch === interruptingBatch ? interruptedTurn.batch : null;
+    interruptedTurn = null;
+    if (!interrupted || !opts.isPromptBackInComposer) return;
+    let promptBack = false;
+    try {
+      promptBack = await opts.isPromptBackInComposer(interrupted.message);
+    } catch (error) {
+      logger.warn('[unified]: could not read whether Claude put the interrupted prompt back', error);
+    }
+    if (!promptBack || disposed) return;
+    const at = queue.indexOf(interruptingBatch);
+    queue.splice(at >= 0 ? at + 1 : 0, 0, {
+      message: interrupted.message,
+      ...(interrupted.mode !== undefined ? { mode: interrupted.mode } : {}),
+      origin: interrupted.origin,
+      pendingProviderAction: 'send',
+    });
+    logger.infoFile('[unified]: Claude dropped the turn Happier interrupted before answering; its prompt goes again after the interrupting one');
+  }
+
   async function acceptBatch(
     batch: ClaudeUnifiedPromptBatch<Mode>,
     acceptance: ClaudeUnifiedPromptAcceptance,
@@ -594,6 +637,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     }
     providerAcceptanceByBatch.delete(batch);
     clearInjectionAcceptanceForBatch(batch);
+    observeAcceptedTurnPrompt(batch, acceptance);
     if (notifyPromptAccepted) {
       await opts.onPromptAccepted?.(batch, acceptance);
     }
@@ -607,6 +651,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
   ): Promise<void> {
     providerAcceptanceByBatch.delete(custody.batch);
     clearInjectionAcceptanceForBatch(custody.batch);
+    observeAcceptedTurnPrompt(custody.batch, custody.acceptance);
     await opts.onPromptAccepted?.(custody.batch, custody.acceptance);
     // Acceptance for an older terminal-custody entry must not reset the retry/deferred state of a
     // newer queue head. Only project the terminal result when no other delivery currently owns it.
@@ -906,6 +951,9 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         }
         if (!interruptRequestedBatches.has(next)) {
           interruptRequestedBatches.add(next);
+          interruptedTurn = lastNewTurnBatch && lastNewTurnBatch !== next
+            ? { batch: lastNewTurnBatch, interruptingBatch: next }
+            : null;
           try {
             await opts.interruptActiveTurn();
           } catch {
@@ -922,6 +970,10 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
           return;
         }
         continue;
+      }
+      if (interruptedTurn?.interruptingBatch === next) {
+        await resendPromptOfInterruptedTurn(next);
+        if (disposed || queue[0] !== next) continue;
       }
       const bypassQuietWindowForRunningSteer = next.origin.kind === 'ui_pending'
         && (turnState === 'running' || isSteerDelivery);
