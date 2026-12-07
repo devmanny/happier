@@ -346,6 +346,39 @@ describe('createClaudePromptSubmitVerificationPolicy', () => {
     })).toBe(true);
   });
 
+  it('sees its prompt staged when Claude attached the prompt\'s image-path lines as images', () => {
+    // A child's report of Dec 6 2026 (session cmwgooqdw…): 15 newlines, three of them a screenshot's
+    // path alone. Claude attached those three and collapsed the rest; Happier never pressed Enter.
+    const policy = createClaudePromptSubmitVerificationPolicy();
+    const promptText = [
+      'Julián (hija · hoja-sueltas): listo el «después» del encabezado de las fichas.',
+      '',
+      '- Las 10 fichas quedan en un renglón a 390 y 360 px.',
+      '- Ningún botón se sale ni mide menos de 40 px.',
+      '- No hubo ninguna escritura.',
+      '- Las OC siguen «Por autorizar».',
+      '',
+      'Pares (antes, después y después con el menú abierto):',
+      '/Volumes/Externo/quantix-next/celular/veta-pares/pedido.png',
+      '/Volumes/Externo/quantix-next/celular/veta-pares/cotizacion.png',
+      '/Volumes/Externo/quantix-next/celular/veta-pares/remision.png',
+      'Todas las capturas están en /Volumes/Externo/quantix-next/celular/veta-despues/',
+      '',
+      'Algo que vi y no es de este cambio.',
+      '',
+      'No dejé nada prendido. Quedo en espera.',
+    ].join('\n');
+    const attached = '❯ [Image #1] [Image #2] [Image #3][Pasted text #4 +12 lines]';
+
+    expect(policy.isPromptStagedBeforeSubmit({ promptText, screenText: attached })).toBe(true);
+    expect(policy.isPromptStillPendingAfterSubmit({ promptText, screenText: attached })).toBe(true);
+    // Not its images: more of them than the prompt has image-path lines, or beside a typed draft.
+    expect(policy.isPromptStillPendingAfterSubmit({
+      promptText, screenText: '❯ [Image #1] [Image #2] [Image #3] [Image #4][Pasted text #5 +12 lines]',
+    })).toBe(false);
+    expect(policy.isPromptStillPendingAfterSubmit({ promptText, screenText: '❯ [Image #1] my own draft' })).toBe(false);
+  });
+
   it('recognizes Claude\'s count-free collapsed paste marker only in the current composer', () => {
     const policy = createClaudePromptSubmitVerificationPolicy();
     const prompt = `QA only: ${'single-line-pasted-content '.repeat(70)}`;

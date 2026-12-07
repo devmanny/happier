@@ -1,5 +1,5 @@
 import type { TerminalPromptSubmitVerificationPolicy } from '@/integrations/terminalHost/promptSubmitVerification';
-import { isExactClaudePastedTextMarker } from './claudePastedTextMarker';
+import { isExactClaudePastedTextMarker, setAsideClaudeImageAttachments } from './claudePastedTextMarker';
 import { isClaudeUnifiedComposerTextMatch } from './promptIdentity';
 import {
   classifyClaudeOwnComposerDraft,
@@ -72,15 +72,21 @@ function isPromptInComposer(params: Readonly<{
   observeStaging?: ((kind: ClaudePromptStagingObservationKind) => void) | undefined;
 }>): boolean {
   const state = parseClaudeScreenState(params.screenText);
-  const matches = (composerText: string) => isCollapsedPastedTextComposer(composerText)
-    || isClaudeUnifiedComposerTextMatch({
-      promptText: params.promptText,
-      composerText,
-      // During this authorized paste, Claude may expose fewer than 256 characters
-      // in a small viewport (observed with 2.1.280). Historical draft ownership
-      // keeps its stronger threshold; submission must not depend on window size.
-      allowShortVisibleWindow: true,
-    });
+  const matches = (composer: string) => {
+    const compared = setAsideClaudeImageAttachments({ promptText: params.promptText, composerText: composer });
+    if (!compared) return false;
+    // Only images: the prompt was nothing but image paths.
+    if (!compared.composerText) return compared.promptText.trim().length === 0;
+    return isCollapsedPastedTextComposer(compared.composerText)
+      || isClaudeUnifiedComposerTextMatch({
+        promptText: compared.promptText,
+        composerText: compared.composerText,
+        // During this authorized paste, Claude may expose fewer than 256 characters
+        // in a small viewport (observed with 2.1.280). Historical draft ownership
+        // keeps its stronger threshold; submission must not depend on window size.
+        allowShortVisibleWindow: true,
+      });
+  };
   // A prompt that starts with `!` flips Claude into bash mode on paste and shows up on the bash-mode
   // prompt line, which is not a message composer and so never appears in `composerContent`.
   if ((state.composerContent !== null && matches(state.composerContent))

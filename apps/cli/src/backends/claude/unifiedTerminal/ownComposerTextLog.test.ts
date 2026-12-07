@@ -118,6 +118,23 @@ describe('createClaudeOwnComposerTextLog (lane X, incident cmq8y3nlx user_draft 
     expect(log.matches('[Pasted text #1 +40 lines]')).toBe(false);
   });
 
+  it('owns its collapsed paste after Claude attached the prompt\'s image-path lines as images', () => {
+    const log = createClaudeOwnComposerTextLog();
+    const prompt = [
+      ...Array.from({ length: 10 }, (_, index) => `line ${index}`),
+      '/Volumes/Externo/capturas/pedido.png',
+      '~/capturas/cotizacion.JPG',
+      'Todas las capturas están en /Volumes/Externo/capturas/',
+      ...Array.from({ length: 3 }, (_, index) => `tail ${index}`),
+    ].join('\n');
+    log.record(prompt);
+
+    // 15 newlines less the two attached lines.
+    expect(log.matches('[Image #1] [Image #2][Pasted text #3 +13 lines]')).toBe(true);
+    expect(log.matches('[Image #1][Pasted text #2 +13 lines]')).toBe(false);
+    expect(log.matches('[Image #1] [Image #2] please look at these')).toBe(false);
+  });
+
   it('keeps large collapsed paste markers matchable through the scaled provider-acceptance wait', () => {
     let nowMs = 10_000;
     const log = createClaudeOwnComposerTextLog({ nowMs: () => nowMs });

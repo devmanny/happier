@@ -1,6 +1,7 @@
 import {
   pastedTextLineCountMatchesPrompt,
   parseExactClaudePastedTextMarkerLineCount,
+  setAsideClaudeImageAttachments,
 } from './claudePastedTextMarker';
 
 import {
@@ -189,6 +190,38 @@ export function createClaudeOwnComposerTextLog(opts?: Readonly<{
     while (entries.length > limit) entries.shift();
   };
 
+  /** Whether the draft is one of `candidates`, as typed, painted, collapsed or partly visible. */
+  function matchesEntries(draft: string, candidates: readonly OwnComposerTextLogEntry[]): boolean {
+    const normalized = normalize(draft);
+    if (normalized.length === 0) return false;
+    const collapsed = normalizeClaudeUnifiedComposerRenderingText(normalized);
+    const referenceMs = nowMs();
+    const collapsedPasteLineCount = parseExactClaudePastedTextMarkerLineCount(normalized);
+    return candidates.some((entry) => (
+      entry.clearableCandidates.includes(normalized)
+      || entry.clearableCandidates.includes(collapsed)
+      || isCollapsedPasteMarkerMatch({
+        entry,
+        collapsedPasteLineCount,
+        nowMs: referenceMs,
+        prefixResidueWindowMs,
+        largeCollapsedPasteMarkerWindowMs,
+      })
+      || isRecordedComposerWindow({
+        entry,
+        normalizedDraft: normalized,
+        nowMs: referenceMs,
+      })
+      || (collapsed !== normalized && isRecordedComposerWindow({
+        entry,
+        normalizedDraft: collapsed,
+        nowMs: referenceMs,
+      }))
+    ))
+      || isConcatenationOfRecordedTexts(normalized, candidates, 'text')
+      || isConcatenationOfRecordedTexts(collapsed, candidates, 'collapsedText');
+  }
+
   return {
     record(text) {
       const normalized = normalize(text);
@@ -221,34 +254,19 @@ export function createClaudeOwnComposerTextLog(opts?: Readonly<{
       trimToLimit();
     },
     matches(draft) {
-      const normalized = normalize(draft);
-      if (normalized.length === 0) return false;
-      const collapsed = normalizeClaudeUnifiedComposerRenderingText(normalized);
-      const referenceMs = nowMs();
-      const collapsedPasteLineCount = parseExactClaudePastedTextMarkerLineCount(normalized);
-      return entries.some((entry) => (
-        entry.clearableCandidates.includes(normalized)
-        || entry.clearableCandidates.includes(collapsed)
-        || isCollapsedPasteMarkerMatch({
-          entry,
-          collapsedPasteLineCount,
-          nowMs: referenceMs,
-          prefixResidueWindowMs,
-          largeCollapsedPasteMarkerWindowMs,
-        })
-        || isRecordedComposerWindow({
-          entry,
-          normalizedDraft: normalized,
-          nowMs: referenceMs,
-        })
-        || (collapsed !== normalized && isRecordedComposerWindow({
-          entry,
-          normalizedDraft: collapsed,
-          nowMs: referenceMs,
-        }))
-      ))
-        || isConcatenationOfRecordedTexts(normalized, entries, 'text')
-        || isConcatenationOfRecordedTexts(collapsed, entries, 'collapsedText');
+      // Claude attached an entry's image-path lines as `[Image #N]`: compare that entry without them.
+      const attached = entries.flatMap((entry) => {
+        const compared = setAsideClaudeImageAttachments({ promptText: entry.injectedText, composerText: draft });
+        if (!compared || compared.composerText === draft) return [];
+        const normalizedPrompt = normalize(compared.promptText);
+        return normalizedPrompt ? [{
+          draft: compared.composerText,
+          entry: createEntry(normalizedPrompt, compared.promptText, entry.recordedAtMs,
+            entry.shortPrefixResidueUntilMs, entry.minShortPrefixResidueChars),
+        }] : [];
+      });
+      if (attached.length > 0) return attached.some(({ draft: rest, entry }) => matchesEntries(rest, [entry]));
+      return matchesEntries(draft, entries);
     },
   };
 }
