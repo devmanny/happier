@@ -47,6 +47,8 @@ export type ClaudeUnifiedHookLifecycleBridge = ClaudeUnifiedStartableDisposable 
   observeProcessExit(): void;
   settleAttemptLocalCommandCompleted(): Promise<void>;
   settleAttemptLocalCommandAborted(source: string): boolean;
+  /** Happier sent Claude the interrupt key; ends the turn as soon as Claude shows its prompt again. */
+  observeTurnInterruptRequested(): void;
 }>;
 
 export type ClaudeUnifiedPromptTurnTerminalEvent = Readonly<{
@@ -66,8 +68,8 @@ export type ClaudeUnifiedTurnStallScreenProbe = Readonly<{
   maxAttempts?: number | undefined;
   onStalled: () => void | Promise<void>;
   /**
-   * Reads whether Claude's TUI shows its idle interactive prompt (no spinner, dialog, draft or
-   * queued banner). After a full quiet window with no hook or transcript progress, that screen is
+   * Reads whether Claude's TUI shows its idle interactive prompt (no spinner, dialog, queued banner
+   * or draft other than our own text). After a full quiet window with no hook or transcript progress, that screen is
    * turn-end evidence like a Stop hook: the hook was lost or no turn was ever running, and keeping
    * the turn open holds every queued message behind it.
    */
@@ -281,7 +283,8 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
     turnStallTimer.unref?.();
   };
 
-  const settleStalledTurnIfScreenIsIdle = async (probe: ClaudeUnifiedTurnStallScreenProbe): Promise<boolean> => {
+  /** True only when no hook or transcript progress overtook the screen read. */
+  const readTurnEndedOnScreen = async (probe: ClaudeUnifiedTurnStallScreenProbe): Promise<boolean> => {
     if (!probe.isTurnEndedOnScreen) return false;
     const progressEpoch = turnStallProgressEpoch;
     let turnEndedOnScreen = false;
@@ -290,9 +293,11 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
     } catch (error) {
       logger.debug('[unified]: Claude unified terminal turn-stall idle screen read failed', error);
     }
-    if (!turnEndedOnScreen || disposed || !turnStallActive || progressEpoch !== turnStallProgressEpoch) {
-      return false;
-    }
+    return turnEndedOnScreen && !disposed && turnStallActive && progressEpoch === turnStallProgressEpoch;
+  };
+
+  const settleStalledTurnIfScreenIsIdle = async (probe: ClaudeUnifiedTurnStallScreenProbe): Promise<boolean> => {
+    if (!(await readTurnEndedOnScreen(probe))) return false;
     logger.warn('[unified]: settling a stalled turn: Claude shows its idle prompt without a turn-end signal', {
       quietMs: turnStallProbeQuietMs(),
       attempt: turnStallAttempts,
@@ -783,6 +788,29 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
         source,
       });
       return true;
+    },
+    observeTurnInterruptRequested() {
+      const probe = opts.turnStallScreenProbe;
+      if (disposed || !probe?.isTurnEndedOnScreen || !turnStallActive) return;
+      // Claude answers an Escape it took mid-answer with a transcript row; one taken before it
+      // answered leaves only the screen. Read it once Claude has had the input quiet period to
+      // redraw; a turn still running there keeps the stall window and transcript as its evidence.
+      const timer = setTimeout(() => {
+        void readTurnEndedOnScreen(probe).then((turnEnded) => {
+          const activeLifecycle = lifecycle;
+          if (!turnEnded || !activeLifecycle) return;
+          const snapshot = activeLifecycle.snapshot();
+          if (!snapshot.active || snapshot.terminal) return;
+          logger.infoFile('[unified]: Claude stopped the turn Happier interrupted and shows its prompt again');
+          activeLifecycle.observe({
+            type: 'turn_terminal',
+            providerTurnId: snapshot.providerTurnId,
+            reason: 'aborted',
+            source: 'claude_screen_prompt_after_interrupt',
+          });
+        });
+      }, TERMINAL_INPUT_QUIET_PERIOD_MS);
+      timer.unref?.();
     },
     dispose() {
       if (disposed) return;

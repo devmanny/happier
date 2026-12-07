@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { classifyClaudeOwnComposerDraft } from './ownComposerDraftClassification';
+import { classifyClaudeOwnComposerDraft, isClaudeTurnEndedOnScreen } from './ownComposerDraftClassification';
 import { createClaudeOwnComposerTextLog } from './ownComposerTextLog';
 import { parseClaudeScreenState } from './tuiControls/screenState';
 
@@ -127,5 +127,36 @@ describe('classifyClaudeOwnComposerDraft', () => {
     expect(screen.composerContent).toBeNull();
     expect(screen.inputBoxInteractive).toBe(true);
     expect(classifyScreen(rawText)).toBe('non_input_state');
+  });
+});
+
+describe('isClaudeTurnEndedOnScreen', () => {
+  // Claude Code 2.1.326: an Escape before Claude answers drops the turn and puts its prompt back in
+  // the composer, with no Stop hook and no transcript row (test session cmxcov6zy, 6 Dec 2026).
+  const restoredPaste = readFixture('claude-2.1.326-interrupt-restored-paste.ansi');
+  const interruptedPrompt = [
+    'Escribe otro relato de 1500 palabras, ahora sobre un tren en Chihuahua, sin herramientas.',
+    '',
+    '[Happier · you are a child session: you report to session parent-1, which answers you.]',
+    'Whenever you wait on anything from it or from the user, leave it as a task.',
+  ].join('\n');
+
+  function turnEnded(rawText: string, ownComposerTexts = createClaudeOwnComposerTextLog()): boolean {
+    return isClaudeTurnEndedOnScreen({ screen: parseClaudeScreenState(rawText), rawText, ownComposerTexts });
+  }
+
+  it('reads the empty idle prompt as the end of the turn', () => {
+    expect(turnEnded(readFixture('healthy-92862-idle.ansi'))).toBe(true);
+  });
+
+  it('reads our interrupted prompt put back in the composer as the end of the turn', () => {
+    const ownComposerTexts = createClaudeOwnComposerTextLog();
+    ownComposerTexts.record(interruptedPrompt);
+
+    expect(turnEnded(restoredPaste, ownComposerTexts)).toBe(true);
+  });
+
+  it('does not read a draft we did not write as the end of the turn', () => {
+    expect(turnEnded(restoredPaste)).toBe(false);
   });
 });

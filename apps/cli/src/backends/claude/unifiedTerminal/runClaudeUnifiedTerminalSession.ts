@@ -69,6 +69,7 @@ import {
   type ClaudeUnifiedSteerAvailabilitySnapshot,
   type ClaudeUnifiedInFlightSteerWiring,
 } from './createClaudeUnifiedInFlightSteerEvaluator';
+import { isClaudeTurnEndedOnScreen } from './ownComposerDraftClassification';
 import { createClaudeOwnComposerTextLog, type ClaudeOwnComposerTextLog } from './ownComposerTextLog';
 import { createClaudeUnifiedAcceptedPromptTranscriptDiscovery } from './acceptedPromptTranscriptDiscovery';
 import { retireClaudeEndpointArtifactsForTerminalAttachment } from '../endpointRecovery/claudeEndpointArtifacts';
@@ -107,7 +108,7 @@ import {
 } from './dialogChoice/claudeUnifiedDialogChoiceScreenProbe';
 import type { ClaudeUnifiedDialogChoiceBroker } from './dialogChoice/claudeUnifiedDialogChoiceBroker';
 import { hasClaudeUnifiedVisibleDialog } from './tuiControls/dialogRegistry';
-import { isClaudeScreenReadyForInput, parseClaudeScreenState } from './tuiControls/screenState';
+import { parseClaudeScreenState } from './tuiControls/screenState';
 import type {
   ClaudeUnifiedInputConsumer,
   ClaudeUnifiedInputArbiter,
@@ -2141,7 +2142,13 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
         await terminateCurrentTerminalProcess();
       },
     });
-    opts.setTurnInterrupt?.(() => hostResolution.adapter.interruptTurn(activeHandle));
+    // Every interrupt Happier sends a turn (the Stop button, "send now") lets the lifecycle end that
+    // turn from the screen, since Claude records no Stop hook or row for one it had not answered yet.
+    const interruptTurn = async (): Promise<void> => {
+      await hostResolution.adapter.interruptTurn(activeHandle);
+      lifecycleBridge?.observeTurnInterruptRequested();
+    };
+    opts.setTurnInterrupt?.(interruptTurn);
     turnInterruptRegistered = true;
     const baseInputConsumer = createInputConsumer(first, opts.nextMessage);
     // Track the mode of the most recently pulled batch so the injection gate applies the runtime config
@@ -2297,7 +2304,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
         injectionRetryLimit: configuration.claudeUnifiedTerminalInjectionRetryLimit,
         injectionRetryBaseDelayMs: configuration.claudeUnifiedTerminalInjectionRetryBaseDelayMs,
         evaluateInFlightSteer: steerWiring.evaluateInFlightSteer,
-        interruptActiveTurn: () => hostResolution.adapter.interruptTurn(activeHandle),
+        interruptActiveTurn: interruptTurn,
         onSteerAcceptanceArmed: steerWiring.onSteerAcceptanceArmed,
         isCanonicalTurnActive: opts.isCanonicalTurnActive,
         resolvePromptDeliveryState: opts.resolvePromptDeliveryState,
@@ -2647,9 +2654,11 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
                       const captureInputState = hostResolution.adapter.captureInputState;
                       if (!captureInputState) return false;
                       const inputState = await captureInputState(activeHandle);
-                      return inputState.stable && isClaudeScreenReadyForInput(
-                        parseClaudeScreenState(inputState.currentInput, { cursor: inputState.cursor }),
-                      );
+                      return inputState.stable && isClaudeTurnEndedOnScreen({
+                        screen: parseClaudeScreenState(inputState.currentInput, { cursor: inputState.cursor }),
+                        rawText: inputState.currentInput,
+                        ownComposerTexts: ownComposerTextLog,
+                      });
                     },
                     onStarvation: () => {
                       // Mid-turn stall budget exhausted with the turn still active (e.g. an API-retry

@@ -827,6 +827,59 @@ describe('createClaudeUnifiedHookLifecycleBridge', () => {
     }
   });
 
+  it.each([
+    { screen: 'back at its prompt', turnEndedOnScreen: true },
+    { screen: 'still working', turnEndedOnScreen: false },
+  ])('ends a turn Happier interrupted right away when Claude is $screen', async ({ turnEndedOnScreen }) => {
+    // An Escape before Claude answers drops the turn with no Stop hook and no transcript row
+    // (Claude Code 2.1.326); the 45 s stall window held a "send now" message behind it.
+    let subscribedHook: ((data: SessionHookData) => void) | undefined;
+    const onThinkingChange = vi.fn();
+    const onPromptTurnTerminal = vi.fn();
+    const isTurnEndedOnScreen = vi.fn().mockResolvedValue(turnEndedOnScreen);
+    const bridge = createClaudeUnifiedHookLifecycleBridge({
+      subscribeClaudeSessionHooks: (callback) => {
+        subscribedHook = callback;
+        return () => {
+          subscribedHook = undefined;
+        };
+      },
+      arbiter: {
+        observeLifecycle: vi.fn(),
+        confirmPromptAcceptedByProvider: vi.fn().mockResolvedValue(true),
+        drainWhenSafe: vi.fn().mockResolvedValue(undefined),
+      },
+      completionQuiescenceMs: 0,
+      onThinkingChange,
+      onPromptTurnTerminal,
+      turnStallScreenProbe: { quietMs: 60_000, maxAttempts: 3, onStalled: vi.fn(), isTurnEndedOnScreen },
+    });
+
+    try {
+      bridge.start({ abortSignal: new AbortController().signal });
+      const hook = subscribedHook;
+      if (typeof hook !== 'function') throw new Error('Claude session hook subscription was not registered');
+      hook({ hook_event_name: 'UserPromptSubmit', session_id: 'claude-session-id' });
+
+      bridge.observeTurnInterruptRequested();
+
+      await vi.waitFor(() => {
+        expect(isTurnEndedOnScreen).toHaveBeenCalledTimes(1);
+      }, { timeout: 3_000 });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      if (turnEndedOnScreen) {
+        expect(onPromptTurnTerminal).toHaveBeenCalledWith(expect.objectContaining({ reason: 'aborted' }));
+        expect(onThinkingChange).toHaveBeenLastCalledWith(false);
+      } else {
+        expect(onPromptTurnTerminal).not.toHaveBeenCalled();
+        expect(onThinkingChange).toHaveBeenLastCalledWith(true);
+      }
+    } finally {
+      bridge.dispose();
+    }
+  });
+
   it('does not let sidechain compact boundary transcript rows complete the parent compaction lifecycle', () => {
     const observeLifecycle = vi.fn();
     const drainWhenSafe = vi.fn().mockResolvedValue(undefined);
