@@ -655,6 +655,84 @@ describe('createClaudeUnifiedInputArbiter', () => {
     await arbiter.dispose();
   });
 
+  it.each(['during', 'after'] as const)(
+    'stops holding later prompts once the turn a submitted prompt started ends without exact evidence (turn started %s injection)',
+    async (turnStart) => {
+      // Veta session cmwgooqdw70e1qh01cv3p73v5, 7–8 Dec 2026: Claude answered a prompt whose text it
+      // recorded differently, so exact evidence never came; the head held every later row for 16 h.
+      const failures: Array<Readonly<{ localIds: readonly string[]; failureState: string }>> = [];
+      const injected: string[] = [];
+      const acceptedLocalIds: string[] = [];
+      let arbiter: ReturnType<typeof createClaudeUnifiedInputArbiter> | null = null;
+      arbiter = createClaudeUnifiedInputArbiter({
+        nowMs: () => 10_000,
+        quietPeriodMs: 0,
+        injectPrompt: vi.fn(async (batch: Readonly<{ message: string }>) => {
+          injected.push(batch.message);
+          // Claude's UserPromptSubmit opens the turn while the injector still verifies the composer.
+          if (turnStart === 'during' && injected.length === 1) {
+            arbiter?.observeLifecycle({ type: 'turn_state', state: 'running', observedAtMs: 10_000 });
+          }
+          return { status: 'injected' as const, at: 10_000, bytesWritten: batch.message.length };
+        }),
+        onInjectionFailure: vi.fn(async ({ batch, failureState }) => {
+          failures.push({ localIds: batch.userMessageLocalIds ?? [], failureState });
+          return { action: 'surfaced_runtime_issue' as const };
+        }),
+        onPromptAccepted: (batch) => {
+          acceptedLocalIds.push(...(batch.userMessageLocalIds ?? []));
+        },
+      });
+
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle', observedAtMs: 10_000 });
+      arbiter.observeLifecycle({ type: 'output', observedAtMs: 10_000 });
+      await arbiter.enqueueUiMessage({
+        message: 'report Claude records differently',
+        origin: { kind: 'ui_pending' },
+        userMessageLocalIds: ['uncorrelated'],
+      });
+      await arbiter.drainWhenSafe();
+      if (turnStart === 'after') {
+        // A turn end before this prompt opened a turn says nothing about it.
+        arbiter.observeLifecycle({ type: 'turn_state', state: 'idle', observedAtMs: 10_000 });
+        await arbiter.drainWhenSafe();
+        expect(failures).toEqual([]);
+        expect(arbiter.snapshot().providerAcceptancePendingCount).toBe(1);
+        arbiter.observeLifecycle({ type: 'turn_state', state: 'running', observedAtMs: 10_000 });
+      }
+      const backpressuredVersion = arbiter.snapshot().pendingQueuePumpStateVersion;
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'finalizing', observedAtMs: 10_000 });
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle', observedAtMs: 10_000 });
+
+      await vi.waitFor(() => {
+        expect(failures).toEqual([{ localIds: ['uncorrelated'], failureState: 'failed_ambiguous' }]);
+      });
+      expect(arbiter.snapshot()).toMatchObject({
+        queuedCount: 0,
+        providerAcceptancePendingCount: 0,
+        terminalCustodyCount: 1,
+      });
+      // The pending-queue pump parks on this version until the backpressure state changes.
+      expect(arbiter.snapshot().pendingQueuePumpStateVersion).not.toBe(backpressuredVersion);
+
+      await arbiter.enqueueUiMessage({
+        message: 'the next row',
+        origin: { kind: 'ui_pending' },
+        userMessageLocalIds: ['next-row'],
+      });
+      await arbiter.drainWhenSafe();
+      expect(injected).toEqual(['report Claude records differently', 'the next row']);
+
+      // Exact evidence that arrives late still settles the row as delivered.
+      await expect(arbiter.confirmPromptAcceptedByProviderIf(
+        (batch) => batch.userMessageLocalIds?.includes('uncorrelated') === true,
+      )).resolves.toBe(true);
+      expect(acceptedLocalIds).toEqual(['uncorrelated']);
+
+      await arbiter.dispose();
+    },
+  );
+
   it('keeps an ordinary submitted prompt awaiting exact acceptance across compaction completion', async () => {
     const acceptedLocalIds: string[] = [];
     const injectPrompt = vi.fn(async (batch: Readonly<{ message: string }>) => ({

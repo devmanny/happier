@@ -214,6 +214,11 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
   // evidence; elapsed time may re-check that evidence but never creates an acceptance outcome.
   let steerAcceptanceAwaitingTurnEnd = false;
   let steerTurnEndFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  // The new-turn prompt whose provider turn started after its injection began. When that turn ends
+  // and the prompt is still the unaccepted head, Claude has already consumed it: exact evidence that
+  // has not matched by then never will, so the head leaves as an uncertain delivery instead of
+  // holding every later prompt.
+  let providerTurnStartedForBatch: ClaudeUnifiedPromptBatch<Mode> | null = null;
   const providerAcceptanceByBatch = new Map<ClaudeUnifiedPromptBatch<Mode>, ClaudeUnifiedPromptAcceptance>();
   const interruptRequestedBatches = new WeakSet<object>();
   let pendingQueuePumpStateVersion = 0;
@@ -319,7 +324,12 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
   const observeLifecycle = (observation: TerminalLifecycleObservation): void => {
     const observedAtMs = observation.observedAtMs ?? nowMs();
     if (observation.type === 'turn_state') {
+      const turnStarted = observation.state === 'running' && turnState !== 'running';
       turnState = observation.state;
+      if (turnStarted) {
+        const head = injectingProviderAcceptance ?? pendingProviderAcceptance;
+        providerTurnStartedForBatch = head?.acceptance.acceptedAs === 'new_turn' ? head.batch : null;
+      }
       if (observation.state === 'running' || observation.state === 'finalizing') {
         outputObserved = true;
         lastOutputAtMs = observedAtMs;
@@ -331,6 +341,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         // Turn end wakes queued-steer observation; the consumed transcript echo still owns
         // acceptance (Claude may also absorb a steer before the running turn ends).
         armSteerAcceptanceAfterTurnEnd();
+        releaseHeadWhoseTurnEndedWithoutEvidence();
       }
       return;
     }
@@ -844,32 +855,68 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     return true;
   }
 
+  /**
+   * Moves the submitted head into terminal custody as an ambiguous delivery: no automatic replay,
+   * the row surfaces as uncertain, later prompts flow, and late exact evidence still accepts it.
+   */
+  async function releaseSubmittedHeadAsAmbiguous(failedAcceptance: PendingProviderAcceptance<Mode>): Promise<boolean> {
+    const { batch } = failedAcceptance;
+    const result = buildObservedProviderAcceptanceTerminalFailureResult();
+    if (pendingProviderAcceptance?.batch === batch) {
+      pendingProviderAcceptance = null;
+      clearPendingSteerArming();
+    }
+    pendingAcceptanceCompletedCompaction = false;
+    if (queue[0] === batch) {
+      queue.shift();
+      terminalCustody.push(failedAcceptance);
+    }
+    lastFailureReason = result.reason;
+    headInputState = queue.length > 0 ? 'waiting_for_readiness' : 'terminal_custody';
+    const handling = await notifyInjectionFailure({
+      batch,
+      result,
+      failureState: 'failed_ambiguous',
+    });
+    if (isClaimedPendingDeliveryHandling(handling) && dropClaimedPendingDeliveryBatch(batch)) {
+      scheduleRetryDrain(0);
+    }
+    return isHandledInjectionFailure(handling);
+  }
+
+  /**
+   * Exact text identity owns acceptance, but Claude records some prompts differently from what
+   * Happier typed (tabs, attached image paths, invisible characters: Veta session
+   * cmwgooqdw70e1qh01cv3p73v5, 27 Nov–8 Dec 2026). Each such prompt was answered yet held every
+   * later row until someone dismissed it, once for 16 h. When the turn the head started has ended,
+   * Claude consumed it and its hook and transcript row are already written; if neither matched,
+   * none will, so the head is released as ambiguous rather than accepted on inference.
+   */
+  function releaseHeadWhoseTurnEndedWithoutEvidence(): void {
+    const head = pendingProviderAcceptance;
+    const startedTurnBatch = providerTurnStartedForBatch;
+    providerTurnStartedForBatch = null;
+    if (disposed || !head || head.batch !== startedTurnBatch || queue[0] !== head.batch) return;
+    if (isCompactPrompt(head.batch)) return;
+    logger.infoFile(
+      '[unified]: the turn a submitted prompt started ended without exact acceptance evidence; releasing it as an uncertain delivery',
+      { localIds: head.batch.userMessageLocalIds ?? [] },
+    );
+    void releaseSubmittedHeadAsAmbiguous(head)
+      .catch((error) => {
+        logger.warn('[unified]: failed to surface a submitted prompt released without acceptance evidence', error);
+      })
+      .finally(() => {
+        notifyPendingQueuePumpStateChangedIfNeeded();
+        if (!disposed && queue.length > 0) scheduleRetryDrain(0);
+      });
+  }
+
   async function observePendingProviderAcceptanceTerminalFailure(): Promise<boolean> {
     if (disposed) return false;
     const failedAcceptance = pendingProviderAcceptance;
     if (failedAcceptance && queue[0] === failedAcceptance.batch) {
-      const { batch } = failedAcceptance;
-      const result = buildObservedProviderAcceptanceTerminalFailureResult();
-      if (pendingProviderAcceptance?.batch === batch) {
-        pendingProviderAcceptance = null;
-        clearPendingSteerArming();
-      }
-      pendingAcceptanceCompletedCompaction = false;
-      if (queue[0] === batch) {
-        queue.shift();
-        terminalCustody.push(failedAcceptance);
-      }
-      lastFailureReason = result.reason;
-      headInputState = queue.length > 0 ? 'waiting_for_readiness' : 'terminal_custody';
-      const handling = await notifyInjectionFailure({
-        batch,
-        result,
-        failureState: 'failed_ambiguous',
-      });
-      if (isClaimedPendingDeliveryHandling(handling) && dropClaimedPendingDeliveryBatch(batch)) {
-        scheduleRetryDrain(0);
-      }
-      return isHandledInjectionFailure(handling);
+      return await releaseSubmittedHeadAsAmbiguous(failedAcceptance);
     }
     if (submittedSteerAcceptances.length === 0) return false;
 
@@ -1292,6 +1339,8 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     observeLifecycle(observation) {
       observeLifecycle(observation);
       publishPendingInputInterruptAndRunLocalId();
+      // A turn end can release the head synchronously; the paused pump must hear it at once.
+      notifyPendingQueuePumpStateChangedIfNeeded();
     },
     observeUserTypingState,
     notifyTerminalComposerCleared,
@@ -1346,6 +1395,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
       notifyPendingQueuePumpStateChanged();
       clearRetryDrainTimer();
       clearPendingSteerArming();
+      providerTurnStartedForBatch = null;
       // Anything still queued is undeliverable by this arbiter; hand it back to the owner before
       // clearing. The provider-acceptance-pending batch was already written and submitted to the
       // provider-facing terminal, so returning it would risk duplicate execution. Ambiguous attempts

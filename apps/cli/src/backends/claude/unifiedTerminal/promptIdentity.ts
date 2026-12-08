@@ -45,6 +45,13 @@ const LINE_OR_PARAGRAPH_SEPARATOR = /[\u2028\u2029]/g;
 const FORMAT_CHARACTER = /\p{Cf}/gu;
 const SPACE_SEPARATOR = /\p{Zs}/gu;
 const ZERO_WIDTH_JOINER = '\u200d';
+/**
+ * Claude Code 2.1.326 records each tab of a prompt as four spaces, wherever it sits on the line
+ * (Veta session cmwgooqdw70e1qh01cv3p73v5, 7 Dec 2026: a report quoting a tab-indented diff was
+ * answered but never accepted, and held the queue for 16 h).
+ */
+const TAB = /\t/g;
+const CLAUDE_RECORDED_TAB = '    ';
 
 /**
  * The text Happier types for a prompt: without format characters Claude would paint as U+FFFD,
@@ -61,7 +68,8 @@ function canonicalizeClaudeUnifiedPromptCharacters(value: string): string {
   return value
     .replace(LINE_OR_PARAGRAPH_SEPARATOR, '\n')
     .replace(FORMAT_CHARACTER, '')
-    .replace(SPACE_SEPARATOR, ' ');
+    .replace(SPACE_SEPARATOR, ' ')
+    .replace(TAB, CLAUDE_RECORDED_TAB);
 }
 
 /**

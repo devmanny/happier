@@ -304,7 +304,18 @@ shows, consumes, or records the prompt (incidents `cmwcg4h31` and `cmw9m36zc`,
   `cmvepv5n2`, 11 Nov 2026) was recorded and answered but never accepted, and held the
   queue until its row was dismissed. Confusable spellings of the marker, which Claude
   also escapes, are not undone. A row whose text evidence never correlates is released
-  once its canonical Pending row is dismissed (`delivery/dismiss`).
+  once its canonical Pending row is dismissed (`delivery/dismiss`), or once the turn it
+  started ends: when the arbiter saw a provider turn start after a new-turn prompt's
+  injection began and that turn ends with the prompt still unaccepted, Claude has
+  consumed it and written its hook and transcript row, so the prompt leaves the queue
+  head as an ambiguous delivery (terminal custody, `delivery_outcome_uncertain`, later
+  rows flow, late exact evidence still accepts it). The runner logs `the turn a
+  submitted prompt started ended without exact acceptance evidence`. Before this, each
+  new identity mismatch held every later row until a person dismissed the stuck one
+  (16 h in Veta session `cmwgooqdw70e1qh01cv3p73v5`, 7–8 Dec 2026).
+- Claude Code 2.1.326 records each tab of a prompt as four spaces; identity reads a tab
+  the same way. Before this, a report quoting a tab-indented diff was answered but never
+  accepted (same incident).
 - Identity also reads every Unicode format character (Cf, such as the bidi isolates
   U+2068/U+2069 WhatsApp puts around an @mention, zero-width spaces, BOM) as absent,
   U+2028/U+2029 as line breaks, and NBSP and other space separators as spaces. Happier

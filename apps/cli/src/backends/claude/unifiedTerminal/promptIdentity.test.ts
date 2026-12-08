@@ -100,6 +100,21 @@ describe('normalizeClaudeUnifiedPromptIdentityText', () => {
       .toBe(normalizeClaudeUnifiedPromptIdentityText(injected));
   });
 
+  it('reads a pasted prompt with tab-indented lines as the text Happier injected', () => {
+    // Claude Code 2.1.326, Veta session cmwgooqdw70e1qh01cv3p73v5, 7 Dec 2026: a child report quoting
+    // a Python diff indented with tabs. Claude recorded each tab as four spaces; the row was answered
+    // but never accepted, and held the queue for 16 h.
+    const injected = 'DIFF FINAL:\n@@ -84,6 +84,12 @@\n \t\t\t\tc.append("phone_nos", {"phone": tel})\n+\t\t\tc.insert()';
+    const recordedByProvider = `\n\n${PASTE_OPEN}\n`
+      + 'DIFF FINAL:\n@@ -84,6 +84,12 @@\n                 c.append("phone_nos", {"phone": tel})\n+            c.insert()'
+      + `\n${PASTE_CLOSE}\n`;
+
+    expect(normalizeClaudeUnifiedPromptIdentityText(recordedByProvider))
+      .toBe(normalizeClaudeUnifiedPromptIdentityText(injected));
+    expect(normalizeClaudeUnifiedPromptIdentityText('a\tb'))
+      .not.toBe(normalizeClaudeUnifiedPromptIdentityText('a b'));
+  });
+
   it('keeps marker-looking prose that is not a standalone paste marker', () => {
     const prompt = `explain ${PASTE_OPEN} in the parser`;
 
