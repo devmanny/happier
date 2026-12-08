@@ -1577,7 +1577,7 @@ public final class HappierStore {
     /// iOS freezes networking while the app is in the background: close the socket cleanly so
     /// nothing is left half-open, and reconnect + resync as soon as the app is back.
     /// What still needs the relay with the app minimized (reading new messages aloud as they arrive,
-    /// Oído sending what the watch heard), by name: while one holds it the connection stays open
+    /// Oído sending what it or the watch heard), by name: while one holds it the connection stays open
     /// instead of closing with the app, and comes back if it had already closed.
     @ObservationIgnored private var backgroundHolds: Set<String> = []
     public var keepsConnectionInBackground: Bool { !backgroundHolds.isEmpty }

@@ -40,7 +40,9 @@ final class OidoController {
     /// reads `<data_dir>/inbox` with `[inbox] enabled = true`.
     static let defaultRemoteDirectory = ".local/share/oido/inbox"
 
-    private(set) var state: State = .paused
+    private(set) var state: State = .paused {
+        didSet { holdConnectionWhileListening() }
+    }
     private(set) var upload = OidoUploader.Status()
     private(set) var levelDBFS: Float = -120
     private(set) var hearingSpeech = false
@@ -190,6 +192,19 @@ final class OidoController {
             for await online in Observations({ @MainActor in store.connection == .online }) where online {
                 await uploader.wake()
             }
+        }
+    }
+
+    /// The phone in a pocket sends what it hears as it goes, not when the app is next opened:
+    /// listening keeps the app running in the background (audio), and this keeps the relay
+    /// connection, which otherwise closes with the app, open with it.
+    private static let listeningHold = "oido-listening"
+
+    private func holdConnectionWhileListening() {
+        if isListening {
+            store.holdConnectionInBackground(Self.listeningHold)
+        } else {
+            store.releaseConnectionInBackground(Self.listeningHold)
         }
     }
 

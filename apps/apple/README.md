@@ -47,8 +47,10 @@ at full volume (no ducking for a take). A call, Siri, the keyboard's dictation o
 the microphone ends the current stream (what was heard is queued) and Oído shows it is paused;
 `MicrophoneRecovery` brings it back when the interruption ends (with or without `shouldResume`),
 retries after 1, 2, 4… up to 30 s while the microphone is still busy, and tries again on new
-hardware (AirPods) and whenever the app comes back to the front. The relay connection closes with
-the app in the background, so chunks recorded then wait in the spool and go when it reconnects.
+hardware (AirPods) and whenever the app comes back to the front. The relay connection, which
+otherwise closes with the app in the background, stays open while Oído is on (the `oido-listening`
+hold), so chunks recorded with the phone locked go as they are made; any that couldn't be sent wait
+in the spool and go when the connection is back.
 
 **Conversation mode** (Settings › Oído, or the Oído panel) is for calls and meetings: chunks go at
 each pause instead of every few minutes (`OidoConversationTiming`: after 2 s of quiet; past 10 s of
