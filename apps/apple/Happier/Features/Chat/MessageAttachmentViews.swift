@@ -2,6 +2,15 @@ import HappierKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension [MessageAttachment] {
+    /// A user message's files: images and videos (and files this device previews) as tiles above
+    /// the bubble, the rest as chips inside it. Sent and still-queued messages show them alike.
+    var tilesAndChips: (tiles: [MessageAttachment], chips: [MessageAttachment]) {
+        let tiles = filter { $0.isImage || $0.isVideo || AttachmentPreviews.cached($0.name) != nil }
+        return (tiles, filter { file in !tiles.contains { $0.id == file.id } })
+    }
+}
+
 /// A message's images and videos, up to three a row so many of them wrap instead of widening the
 /// message past the screen, on the sender's side.
 struct MessageAttachmentTiles: View {

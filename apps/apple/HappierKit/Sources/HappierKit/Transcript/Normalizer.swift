@@ -20,10 +20,7 @@ enum Normalizer {
             if meta?["happier"]?["kind"]?.stringValue == "tool-answer-delivery.v1" { return [] }
             guard let text = record["content"]?["text"]?.stringValue else { return [] }
             if let command = LocalCommandLine.blocks(for: text) { return command }
-            let attachments = MessageAttachment.list(in: meta)
-            let preservesOriginal = SessionMessageOrigin.parse(meta) != nil || (attachments.isEmpty && SessionNotice.parse(text) != nil)
-            let shown = preservesOriginal ? text : meta?["displayText"]?.stringValue ?? text
-            return [.userText(shown, attachments: attachments)]
+            return [.userText(shownUserText(text, meta: meta), attachments: MessageAttachment.list(in: meta))]
         case "agent":
             guard let content = record["content"] else { return [] }
             switch content["type"]?.stringValue {
@@ -35,6 +32,14 @@ enum Normalizer {
         default:
             return []
         }
+    }
+
+    /// The words a user message shows, sent or still queued: what the sender typed (`displayText`,
+    /// empty for files sent without words) rather than the file list the agent reads; session
+    /// messages and automatic notices keep their own text.
+    static func shownUserText(_ text: String, meta: JSONValue?) -> String {
+        let preservesOriginal = SessionMessageOrigin.parse(meta) != nil || (MessageAttachment.list(in: meta).isEmpty && SessionNotice.parse(text) != nil)
+        return preservesOriginal ? text : meta?["displayText"]?.stringValue ?? text
     }
 
     // MARK: Claude JSONL output

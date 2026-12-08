@@ -76,6 +76,20 @@ import Testing
         #expect(items[2].state == .discarded)
     }
 
+    /// A photo sent without words waits in the queue as the photo, as it shows once sent: not as
+    /// the file list the agent reads.
+    @Test func aQueuedPhotoWithoutWordsShowsNoText() throws {
+        let photo = UploadedAttachment(name: "photo.jpg", path: ".happier/uploads/messages/m/photo.jpg", mimeType: "image/jpeg",
+                                       sizeBytes: 3, sha256: nil)
+        let sent = AttachmentMessage(text: "", attachments: [photo])
+        let record: JSONValue = ["role": "user", "content": ["type": "text", "text": .string(sent.text)], "meta": .object(sent.meta)]
+        let rows: [JSONValue] = [["localId": "p", "content": ["t": "plain", "v": record], "status": "queued", "position": 1,
+                                  "createdAt": 10, "updatedAt": 10, "deliveryStatus": ["status": "delivering"]]]
+        let item = try #require(PendingMessage.list(rows, session: try session()).first)
+        #expect(item.text == "")
+        #expect(item.files.map(\.name) == ["photo.jpg"])
+    }
+
     /// A delivery the agent may already have (`isPendingDeliveryProviderEffectPossibleV1`): the
     /// relay refuses Retry/Send now/Edit/Remove on it, so it is its own state, read from the
     /// relay's normalized `deliveryStatus` rather than the raw column.

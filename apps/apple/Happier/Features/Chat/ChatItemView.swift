@@ -49,11 +49,10 @@ private struct UserBubble: View {
             // Sent files carry where they live (and maybe a preview); a message still being sent
             // only has this device's names and previews.
             let files = message.files.isEmpty ? message.attachments.map { MessageAttachment(name: $0) } : message.files
-            let media = files.filter { $0.isImage || $0.isVideo || AttachmentPreviews.cached($0.name) != nil }
+            let (media, unpreviewed) = files.tilesAndChips
             if !media.isEmpty {
                 MessageAttachmentTiles(files: media, sessionId: sessionId, fromUser: true) { openFilePreview?($0) }
             }
-            let unpreviewed = files.filter { file in !media.contains { $0.id == file.id } }
             if !message.text.isEmpty || !unpreviewed.isEmpty {
                 HStack {
                     Spacer(minLength: 56)

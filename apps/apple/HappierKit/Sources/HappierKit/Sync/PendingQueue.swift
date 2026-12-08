@@ -97,13 +97,8 @@ public struct PendingMessage: Identifiable, Sendable, Equatable {
             let isDiscarded = row["status"]?.stringValue == "discarded"
             if isDiscarded, row["discardedReason"]?.stringValue == "resent_as_new" { continue }
             let record = try? decodeRecord(row["content"], session: session)
-            let text = record.flatMap { r -> String? in
-                let display = r["meta"]?["displayText"]?.stringValue
-                let original = r["content"]?["text"]?.stringValue
-                let origin = r["role"]?.stringValue == "user" ? SessionMessageOrigin.parse(r["meta"]) : nil
-                if let original, origin != nil || (MessageAttachment.list(in: r["meta"]).isEmpty && SessionNotice.parse(original) != nil) { return original }
-                return (display?.isEmpty == false ? display : nil) ?? original
-            } ?? String(localized: "Couldn’t decrypt this pending message.")
+            let text = record.flatMap { r in r["content"]?["text"]?.stringValue.map { Normalizer.shownUserText($0, meta: r["meta"]) } }
+                ?? String(localized: "Couldn’t decrypt this pending message.")
             let state: State
             if isDiscarded {
                 state = .discarded

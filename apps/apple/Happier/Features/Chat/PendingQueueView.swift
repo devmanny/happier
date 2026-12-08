@@ -12,6 +12,7 @@ struct PendingBubble: View {
     @Environment(HappierStore.self) private var store
     /// The conversation's bubble color (its project folder's), as for sent messages.
     @Environment(\.userBubbleColor) private var bubbleColor
+    @Environment(\.openSessionFilePreview) private var openFilePreview
     @State private var showActions = false
     @State private var confirmSendNow = false
     @State private var editing = false
@@ -102,7 +103,7 @@ struct PendingBubble: View {
     private var actionsTitle: String {
         if message.sessionMessageOrigin != nil { return String(localized: "Session Message") }
         if message.sessionNotice != nil { return String(localized: "Automatic Notice") }
-        return message.text
+        return message.text.isEmpty ? message.files.map(\.name).joined(separator: ", ") : message.text
     }
 
     private func activityActions(prefix: String) -> some View {
@@ -119,12 +120,26 @@ struct PendingBubble: View {
 
     private var userBubble: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            HStack {
-                Spacer(minLength: 56)
-                // Your Markdown, as in sent messages (light on blue).
-                MarkdownText(message.text)
-                    .environment(\.colorScheme, .dark)
-                    .tint(.white)
+            // Its files as in sent messages: images and videos above, the rest in the bubble.
+            let (media, chips) = message.files.tilesAndChips
+            if !media.isEmpty {
+                MessageAttachmentTiles(files: media, sessionId: sessionId, fromUser: true) { openFilePreview?($0) }
+                    .contextMenu { actions }
+            }
+            if !message.text.isEmpty || !chips.isEmpty {
+                HStack {
+                    Spacer(minLength: 56)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !message.text.isEmpty {
+                            // Your Markdown, as in sent messages (light on blue).
+                            MarkdownText(message.text)
+                                .environment(\.colorScheme, .dark)
+                                .tint(.white)
+                        }
+                        ForEach(chips) { file in
+                            MessageAttachmentChip(file: file, sessionId: sessionId) { openFilePreview?($0) }
+                        }
+                    }
                     .foregroundStyle(.white)
                     .bubblePadding(fromUser: true)
                     .background(bubbleColor.opacity(message.state == .discarded ? 0.35 : 0.55),
@@ -133,6 +148,7 @@ struct PendingBubble: View {
                     .contextMenu { actions }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Shows actions for this queued message")
+                }
             }
             Text(statusLabel)
                 .font(.caption2.weight(.medium))
