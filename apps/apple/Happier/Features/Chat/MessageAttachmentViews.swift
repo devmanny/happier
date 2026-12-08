@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 extension [MessageAttachment] {
     /// A user message's files: images and videos (and files this device previews) as tiles above
     /// the bubble, the rest as chips inside it. Sent and still-queued messages show them alike.
-    var tilesAndChips: (tiles: [MessageAttachment], chips: [MessageAttachment]) {
+    @MainActor var tilesAndChips: (tiles: [MessageAttachment], chips: [MessageAttachment]) {
         let tiles = filter { $0.isImage || $0.isVideo || AttachmentPreviews.cached($0.name) != nil }
         return (tiles, filter { file in !tiles.contains { $0.id == file.id } })
     }
