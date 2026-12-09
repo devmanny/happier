@@ -1,0 +1,479 @@
+import Foundation
+import Testing
+@testable import HappierKit
+
+/// Remote screen (plan `pantalla-remota.md`): the protocol, the replay window, the geometry and
+/// gestures of the viewer, the keyboard map, and what the Mac's helper reads from the CLI.
+@Suite struct RemoteScreenTests {
+    private static func close(_ a: CGFloat, _ b: CGFloat, _ tolerance: CGFloat = 0.0001) -> Bool { abs(a - b) <= tolerance }
+    private static func close(_ a: CGPoint, _ b: CGPoint, _ tolerance: CGFloat = 0.0001) -> Bool {
+        close(a.x, b.x, tolerance) && close(a.y, b.y, tolerance)
+    }
+
+    private static let display = RemoteScreenDisplay(id: 1, name: "LG HDR WQHD", width: 3440, height: 1440, scale: 1, main: true)
+
+    // MARK: - RPC
+
+    @Test func namesTheThreeMethodsUnderTheMachine() {
+        #expect(RemoteScreenRPC.name(.connect) == "device.screen.v1.connect")
+        #expect(RemoteScreenRPC.registration(machineId: "m1", .status) == "m1:device.screen.v1.status")
+        #expect(RemoteScreenRPC.registrations(machineId: "m1")
+            == ["m1:device.screen.v1.status", "m1:device.screen.v1.connect", "m1:device.screen.v1.disconnect"])
+        #expect(RemoteScreenRPC.parse(method: "m1:device.screen.v1.disconnect")?.machineId == "m1")
+        #expect(RemoteScreenRPC.parse(method: "m1:device.screen.v1.disconnect")?.method == .disconnect)
+        #expect(RemoteScreenRPC.parse(method: "m1:device.screen.v1.other") == nil)
+        #expect(RemoteScreenRPC.parse(method: "device.screen.v1.status") == nil)
+        #expect(RemoteScreenRPC.parse(method: "m1:device.browser.v1.host") == nil)
+    }
+
+    @Test func connectRoundTripsThroughTheWireShape() throws {
+        let sent = Date(timeIntervalSince1970: 1_765_300_000)
+        let request = RemoteScreenConnectRequest(
+            clientId: "c1", clientName: "iPad", idiom: .pad, viewport: .init(w: 1366, h: 1024, scale: 2),
+            offerSdp: "v=0\r\n", now: sent, nonce: "n1")
+        let json = try JSONValue.from(request)
+        #expect(json["idiom"]?.stringValue == "pad")
+        #expect(json["viewport"]?["w"]?.doubleValue == 1366)
+        #expect(json["ts"]?.doubleValue == 1_765_300_000_000)
+        #expect(try RemoteScreenRPC.decodeParams(RemoteScreenConnectRequest.self, from: json) == request)
+
+        let response = RemoteScreenConnectResponse(sessionId: "s1", answerSdp: "v=0\r\n", display: Self.display,
+                                                   canControl: false, missing: [.accessibility])
+        let result = try RemoteScreenRPC.success(response)
+        #expect(result["ok"]?.boolValue == true)
+        #expect(result["missing"] == ["accessibility"])
+        #expect(try RemoteScreenRPC.decodeResult(RemoteScreenConnectResponse.self, from: result) == response)
+    }
+
+    @Test func aRefusalComesBackAsItsError() {
+        let refused = RemoteScreenRPC.failure(.init(.screenPermissionMissing, "Screen Recording is off"))
+        #expect(refused["ok"]?.boolValue == false)
+        #expect(throws: RemoteScreenError(.screenPermissionMissing, "Screen Recording is off")) {
+            try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: refused)
+        }
+        // An unknown code from a newer host still reads as a refusal.
+        #expect(throws: RemoteScreenError(.unavailable, "nope")) {
+            try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: ["ok": false, "errorCode": "new_code", "error": "nope"])
+        }
+        #expect(throws: RemoteScreenError.self) {
+            try RemoteScreenRPC.decodeParams(RemoteScreenConnectRequest.self, from: ["clientId": "c1"])
+        }
+    }
+
+    @Test func statusReadsWithoutTheOptionalParts() throws {
+        let status = try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: [
+            "ok": true, "hostVersion": "1.0 (1)", "protocolVersion": 1,
+            "displays": [["id": 1, "name": "Built-in", "width": 1512, "height": 982, "scale": 2, "main": true]],
+            "permissions": ["screen": true, "accessibility": false],
+        ])
+        #expect(status.busy == nil)
+        #expect(status.features == [])
+        #expect(status.permissions.missing == [.accessibility])
+        #expect(status.displays.first?.pixelSize == CGSize(width: 3024, height: 1964))
+        #expect(status.mainDisplay?.name == "Built-in")
+    }
+
+    @Test func refusesOldAndRepeatedConnects() throws {
+        var guardWindow = RemoteScreenReplayGuard()
+        let now = Date(timeIntervalSince1970: 1_765_300_000)
+        let ms = now.timeIntervalSince1970 * 1000
+        func refusal(_ nonce: String, _ ts: Double, _ at: Date) -> RemoteScreenError.Code? {
+            do { try guardWindow.admit(nonce: nonce, ts: ts, now: at); return nil } catch { return error.code }
+        }
+        #expect(refusal("a", ms - 30_000, now) == nil)
+        #expect(refusal("a", ms, now.addingTimeInterval(10)) == .replayedRequest)
+        #expect(refusal("b", ms - 61_000, now) == .staleRequest)
+        // A clock ahead of the Mac's by more than a minute is refused too.
+        #expect(refusal("c", ms + 61_000, now) == .staleRequest)
+        #expect(refusal("", ms, now) == .invalidRequest)
+        // Nonces are forgotten after five minutes (by then their ts is stale anyway).
+        try guardWindow.admit(nonce: "d", ts: ms + 301_000, now: now.addingTimeInterval(301))
+        #expect(guardWindow.remembered == 1)
+    }
+
+    // MARK: - Channel messages
+
+    @Test func controlMessagesRoundTrip() throws {
+        let messages: [RemoteScreenControlMessage] = [
+            .hello(clientName: "iPhone", version: 1),
+            .key(code: 0x24, down: true, modifiers: [.command, .shift]),
+            .text("ñandú á"),
+            .button(.right, down: false, at: CGPoint(x: 0.25, y: 0.75), clicks: 2, modifiers: [.option]),
+            .clipboard("copiado"),
+            .resolution(.match, viewport: .init(w: 1366, h: 1024, scale: 2)),
+            .resolution(.keep, viewport: nil),
+            .quality(fps: 30, maxKbps: 5_000),
+            .selectDisplay(2),
+            .ping(12.5),
+            .welcome(display: Self.display, canControl: false, missing: [.accessibility]),
+            .display(Self.display),
+            .pong(12.5),
+            .notice(code: "clipboard_too_big", message: "Too big"),
+            .bye(reason: "displaced"),
+        ]
+        for message in messages {
+            #expect(try RemoteScreenControlMessage(data: message.encoded()) == message)
+        }
+        #expect(try JSONValue.parse(RemoteScreenControlMessage.key(code: 0, down: true, modifiers: [.command]).encoded())["t"] == "key")
+    }
+
+    @Test func controlMessagesFromTheWireAreCheckedAndClamped() throws {
+        #expect(throws: RemoteScreenError.self) { try RemoteScreenControlMessage(data: Data(#"{"t":"nope"}"#.utf8)) }
+        #expect(throws: RemoteScreenError.self) { try RemoteScreenControlMessage(data: Data("not json".utf8)) }
+        #expect(throws: RemoteScreenError.self) { try RemoteScreenControlMessage(data: Data(#"{"t":"key","down":true}"#.utf8)) }
+        let wild = try RemoteScreenControlMessage(data: Data(#"{"t":"button","b":"left","down":true,"x":7,"y":-2,"clicks":9}"#.utf8))
+        #expect(wild == .button(.left, down: true, at: CGPoint(x: 1, y: 0), clicks: 3, modifiers: []))
+        let long = String(repeating: "a", count: RemoteScreenControlMessage.maxText + 10)
+        #expect(throws: RemoteScreenError.self) { try RemoteScreenControlMessage(data: RemoteScreenControlMessage.text(long).encoded()) }
+    }
+
+    @Test func pointerMessagesRoundTripAndClamp() throws {
+        for message: RemoteScreenPointerMessage in [.move(CGPoint(x: 0.1, y: 0.9)), .scroll(dx: -3, dy: 120.5, at: CGPoint(x: 0.5, y: 0.5))] {
+            #expect(try RemoteScreenPointerMessage(data: message.encoded()) == message)
+        }
+        #expect(try RemoteScreenPointerMessage(data: Data(#"{"t":"move","x":-1,"y":2}"#.utf8)) == .move(CGPoint(x: 0, y: 1)))
+        #expect(throws: RemoteScreenError.self) { try RemoteScreenPointerMessage(data: Data(#"{"t":"move"}"#.utf8)) }
+    }
+
+    // MARK: - Geometry
+
+    @Test func fitsTheScreenInsideTheViewKeepingItsShape() {
+        // An ultrawide Mac in a portrait phone: bands above and below.
+        let geometry = RemoteScreenGeometry(screenSize: CGSize(width: 3440, height: 1440), viewSize: CGSize(width: 390, height: 844))
+        let content = geometry.contentRect
+        #expect(Self.close(content.width, 390))
+        #expect(Self.close(content.height, 390 * 1440 / 3440))
+        #expect(Self.close(content.midY, 422))
+        #expect(Self.close(geometry.normalized(CGPoint(x: 0, y: content.minY)), CGPoint(x: 0, y: 0)))
+        #expect(Self.close(geometry.normalized(CGPoint(x: 390, y: content.maxY)), CGPoint(x: 1, y: 1)))
+        // Outside the picture is clamped to its edge.
+        #expect(Self.close(geometry.normalized(CGPoint(x: 100, y: 0)), CGPoint(x: 100.0 / 390, y: 0)))
+        #expect(!geometry.contains(CGPoint(x: 100, y: 0)))
+        #expect(Self.close(geometry.viewPoint(CGPoint(x: 0.5, y: 0.5)), CGPoint(x: 195, y: 422)))
+    }
+
+    @Test func zoomKeepsThePointUnderTheFingers() {
+        var geometry = RemoteScreenGeometry(screenSize: CGSize(width: 1600, height: 1200), viewSize: CGSize(width: 800, height: 600))
+        let anchor = CGPoint(x: 200, y: 150)
+        let before = geometry.normalized(anchor)
+        geometry.zoom(by: 2, around: anchor)
+        #expect(Self.close(geometry.zoom, 2))
+        #expect(Self.close(geometry.normalized(anchor), before))
+        // Pan stops at the picture's edges.
+        geometry.pan(by: CGSize(width: 10_000, height: 10_000))
+        #expect(Self.close(geometry.contentRect.minX, 0))
+        #expect(Self.close(geometry.contentRect.minY, 0))
+        geometry.zoom(by: 0.1, around: anchor)
+        #expect(Self.close(geometry.zoom, 1))
+        #expect(geometry.contentRect == geometry.fitRect)
+        geometry.zoom(by: 1_000, around: anchor)
+        #expect(Self.close(geometry.zoom, RemoteScreenGeometry.maxZoom))
+    }
+
+    @Test func revealBringsAPointBackIntoView() {
+        var geometry = RemoteScreenGeometry(screenSize: CGSize(width: 1600, height: 1200), viewSize: CGSize(width: 800, height: 600))
+        geometry.zoom(by: 4, around: CGPoint(x: 0, y: 0))
+        let target = CGPoint(x: 0.9, y: 0.9)
+        #expect(!CGRect(origin: .zero, size: geometry.viewSize).contains(geometry.viewPoint(target)))
+        geometry.reveal(target)
+        #expect(CGRect(origin: .zero, size: geometry.viewSize).insetBy(dx: 1, dy: 1).contains(geometry.viewPoint(target)))
+    }
+
+    @Test func mapsToTheMacsGlobalCoordinates() {
+        let bounds = CGRect(x: -1512, y: 0, width: 1512, height: 982)
+        #expect(RemoteScreenGeometry.displayPoint(CGPoint(x: 0, y: 0), in: bounds) == CGPoint(x: -1512, y: 0))
+        #expect(RemoteScreenGeometry.displayPoint(CGPoint(x: 0.5, y: 0.5), in: bounds) == CGPoint(x: -756, y: 491))
+        // The far edge stays on the screen (the last pixel, not the next display).
+        #expect(RemoteScreenGeometry.displayPoint(CGPoint(x: 1, y: 1), in: bounds) == CGPoint(x: -1, y: 981))
+    }
+
+    // MARK: - Gestures
+
+    private static func touchGeometry() -> RemoteScreenGeometry {
+        RemoteScreenGeometry(screenSize: CGSize(width: 1600, height: 1200), viewSize: CGSize(width: 800, height: 600))
+    }
+
+    @Test func defaultModeFollowsTheDevice() {
+        #expect(RemoteScreenInputMode.default(for: .pad) == .touch)
+        #expect(RemoteScreenInputMode.default(for: .phone) == .trackpad)
+        #expect(RemoteScreenInputMode.default(for: .mac) == .touch)
+    }
+
+    @Test func touchModeClicksWhereTapped() {
+        var interpreter = RemoteScreenGestureInterpreter(mode: .touch)
+        var geometry = Self.touchGeometry()
+        func run(_ gesture: RemoteScreenGesture) -> [RemoteScreenPointerAction] { interpreter.handle(gesture, geometry: &geometry) }
+        let point = CGPoint(x: 0.25, y: 0.5)
+        #expect(run(.tap(at: CGPoint(x: 200, y: 300), time: 10)) == [
+            .move(point), .button(.left, down: true, at: point, clicks: 1), .button(.left, down: false, at: point, clicks: 1),
+        ])
+        // A second tap right after, close by, is a double click.
+        #expect(run(.tap(at: CGPoint(x: 204, y: 302), time: 10.2)).contains {
+            if case .button(.left, true, _, 2) = $0 { true } else { false }
+        })
+        // Late or far away starts over.
+        #expect(run(.tap(at: CGPoint(x: 600, y: 100), time: 10.3)).contains {
+            if case .button(.left, true, _, 1) = $0 { true } else { false }
+        })
+        #expect(interpreter.cursor == CGPoint(x: 0.75, y: 1.0 / 6))
+    }
+
+    @Test func holdingIsARightClickAndHoldingAndMovingDrags() {
+        var interpreter = RemoteScreenGestureInterpreter(mode: .touch)
+        var geometry = Self.touchGeometry()
+        func run(_ gesture: RemoteScreenGesture) -> [RemoteScreenPointerAction] { interpreter.handle(gesture, geometry: &geometry) }
+        let start = CGPoint(x: 400, y: 300), center = CGPoint(x: 0.5, y: 0.5)
+        #expect(run(.pressBegan(at: start)) == [.move(center)])
+        #expect(run(.pressMoved(to: CGPoint(x: 403, y: 301))) == [])
+        #expect(run(.pressEnded(at: CGPoint(x: 403, y: 301))) == [
+            .button(.right, down: true, at: center, clicks: 1), .button(.right, down: false, at: center, clicks: 1),
+        ])
+
+        #expect(run(.pressBegan(at: start)) == [.move(center)])
+        let moved = CGPoint(x: 0.6, y: 0.5)
+        #expect(run(.pressMoved(to: CGPoint(x: 480, y: 300))) == [
+            .button(.left, down: true, at: center, clicks: 1), .move(moved),
+        ])
+        #expect(run(.pressMoved(to: CGPoint(x: 560, y: 300))) == [.move(CGPoint(x: 0.7, y: 0.5))])
+        #expect(run(.pressEnded(at: CGPoint(x: 560, y: 300))) == [
+            .button(.left, down: false, at: CGPoint(x: 0.7, y: 0.5), clicks: 1),
+        ])
+    }
+
+    @Test func twoFingersScrollInTheMacsPoints() {
+        var interpreter = RemoteScreenGestureInterpreter(mode: .touch)
+        var geometry = Self.touchGeometry()
+        func run(_ gesture: RemoteScreenGesture) -> [RemoteScreenPointerAction] { interpreter.handle(gesture, geometry: &geometry) }
+        // The picture is drawn at half size: 10 points of finger are 20 points on the Mac.
+        #expect(run(.scroll(delta: CGSize(width: 0, height: -10), at: CGPoint(x: 400, y: 300))) == [
+            .scroll(dx: 0, dy: -20, at: CGPoint(x: 0.5, y: 0.5)),
+        ])
+    }
+
+    @Test func pinchZoomsLocallyAndOneFingerThenPans() {
+        var interpreter = RemoteScreenGestureInterpreter(mode: .touch)
+        var geometry = Self.touchGeometry()
+        func run(_ gesture: RemoteScreenGesture) -> [RemoteScreenPointerAction] { interpreter.handle(gesture, geometry: &geometry) }
+        // Not zoomed: one finger only moves the pointer (hover).
+        #expect(run(.pan(delta: CGSize(width: 10, height: 0), at: CGPoint(x: 400, y: 300)))
+            == [.move(CGPoint(x: 0.5, y: 0.5))])
+        #expect(run(.pinch(scale: 2, at: CGPoint(x: 400, y: 300))) == [])
+        #expect(Self.close(geometry.zoom, 2))
+        let before = geometry.contentRect
+        #expect(run(.pan(delta: CGSize(width: 50, height: 0), at: CGPoint(x: 400, y: 300))) == [])
+        #expect(Self.close(geometry.contentRect.minX, before.minX + 50))
+    }
+
+    @Test func trackpadModeMovesThePointerRelatively() {
+        var interpreter = RemoteScreenGestureInterpreter(mode: .trackpad)
+        var geometry = Self.touchGeometry()
+        func run(_ gesture: RemoteScreenGesture) -> [RemoteScreenPointerAction] { interpreter.handle(gesture, geometry: &geometry) }
+        #expect(interpreter.cursor == CGPoint(x: 0.5, y: 0.5))
+        // A finger anywhere moves the pointer by as much as it moves over the picture.
+        #expect(run(.pan(delta: CGSize(width: 200, height: -150), at: CGPoint(x: 10, y: 10)))
+            == [.move(CGPoint(x: 0.75, y: 0.25))])
+        // Taps click where the pointer is, not where the finger is.
+        #expect(run(.tap(at: CGPoint(x: 10, y: 10), time: 1)) == [
+            .button(.left, down: true, at: CGPoint(x: 0.75, y: 0.25), clicks: 1),
+            .button(.left, down: false, at: CGPoint(x: 0.75, y: 0.25), clicks: 1),
+        ])
+        #expect(run(.twoFingerTap(at: CGPoint(x: 10, y: 10))) == [
+            .button(.right, down: true, at: CGPoint(x: 0.75, y: 0.25), clicks: 1),
+            .button(.right, down: false, at: CGPoint(x: 0.75, y: 0.25), clicks: 1),
+        ])
+        // The pointer stays on the screen.
+        _ = run(.pan(delta: CGSize(width: 10_000, height: 10_000), at: .zero))
+        #expect(interpreter.cursor == CGPoint(x: 1, y: 1))
+    }
+
+    @Test func aMouseOrTrackpadOnTheIPadActsWhereItPoints() {
+        var interpreter = RemoteScreenGestureInterpreter(mode: .trackpad)
+        var geometry = Self.touchGeometry()
+        func run(_ gesture: RemoteScreenGesture) -> [RemoteScreenPointerAction] { interpreter.handle(gesture, geometry: &geometry) }
+        #expect(run(.hover(at: CGPoint(x: 200, y: 150))) == [.move(CGPoint(x: 0.25, y: 0.25))])
+        #expect(run(.secondaryClick(at: CGPoint(x: 200, y: 150))) == [
+            .button(.right, down: true, at: CGPoint(x: 0.25, y: 0.25), clicks: 1),
+            .button(.right, down: false, at: CGPoint(x: 0.25, y: 0.25), clicks: 1),
+        ])
+        #expect(run(.dragBegan(at: CGPoint(x: 200, y: 150))) == [
+            .move(CGPoint(x: 0.25, y: 0.25)), .button(.left, down: true, at: CGPoint(x: 0.25, y: 0.25), clicks: 1),
+        ])
+        #expect(run(.dragMoved(to: CGPoint(x: 400, y: 300))) == [.move(CGPoint(x: 0.5, y: 0.5))])
+        #expect(run(.dragEnded(at: CGPoint(x: 400, y: 300))) == [
+            .button(.left, down: false, at: CGPoint(x: 0.5, y: 0.5), clicks: 1),
+        ])
+    }
+
+    // MARK: - Keyboard
+
+    @Test func mapsHardwareKeysToMacKeyCodes() {
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x04) == 0x00)  // a
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x1D) == 0x06)  // z
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x27) == 0x1D)  // 0
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x28) == 0x24)  // return
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x2A) == 0x33)  // delete
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x33) == 0x29)  // ; (ñ on a Spanish layout)
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x4F) == 0x7C)  // →
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x3A) == 0x7A)  // F1
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0xE3) == 0x37)  // left ⌘
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0xE6) == 0x3D)  // right ⌥
+        #expect(RemoteScreenKeymap.macKeyCode(hidUsage: 0x00) == nil)
+        #expect(RemoteScreenKeymap.modifier(forKeyCode: 0x38) == .shift)
+        #expect(RemoteScreenKeymap.modifier(forKeyCode: 0x00) == nil)
+    }
+
+    @Test func splitsTypedTextIntoTextAndKeys() {
+        #expect(RemoteScreenKeymap.typing("hola\nñ\tx") == [
+            .text("hola"), .key(RemoteScreenKeymap.Key.returnKey), .text("ñ"), .key(RemoteScreenKeymap.Key.tab), .text("x"),
+        ])
+        #expect(RemoteScreenKeymap.typing("") == [])
+    }
+
+    @Test func toolbarShortcutsSendTheMacsKeys() {
+        #expect(RemoteScreenKeymap.Shortcut.appSwitcher.key == RemoteScreenKeymap.Key.tab)
+        #expect(RemoteScreenKeymap.Shortcut.appSwitcher.modifiers == .command)
+        #expect(RemoteScreenKeymap.Shortcut.spotlight.key == RemoteScreenKeymap.Key.space)
+        #expect(RemoteScreenKeymap.Shortcut.missionControl.modifiers == .control)
+        #expect(RemoteScreenKeymap.Shortcut.lockScreen.modifiers == [.control, .command])
+        #expect(RemoteScreenKeymap.Shortcut.paste.messages == [
+            .key(code: 0x09, down: true, modifiers: .command), .key(code: 0x09, down: false, modifiers: .command),
+        ])
+    }
+
+    @Test func toolbarModifiersApplyOnceOrStayLocked() {
+        var sticky = RemoteScreenStickyModifiers()
+        sticky.tap(.command)
+        #expect(sticky.state(of: .command) == .once)
+        let first = sticky.consume()
+        #expect(first == .command)
+        #expect(sticky.state(of: .command) == .off)
+        sticky.tap(.shift)
+        sticky.tap(.shift)
+        #expect(sticky.state(of: .shift) == .locked)
+        sticky.tap(.option)
+        let both = sticky.consume()
+        #expect(both == [.shift, .option])
+        let lockedOnly = sticky.consume()
+        #expect(lockedOnly == .shift)
+        sticky.tap(.shift)
+        #expect(sticky.active == [])
+    }
+
+    @Test func remembersWhatIsHeldToReleaseIt() {
+        var pressed = RemoteScreenPressedInputs()
+        let command = pressed.key(0x37, down: true)
+        let a = pressed.key(0x00, down: true)
+        let repeated = pressed.key(0x00, down: true)
+        let left = pressed.button(.left, down: true)
+        #expect(command && a && left)
+        #expect(!repeated)  // the Mac already has it down
+        #expect(pressed.heldButton == .left)
+        let released = pressed.releaseAll()
+        // Ordinary keys first, then modifiers, then buttons.
+        #expect(released.keys == [0x00, 0x37])
+        #expect(released.buttons == [.left])
+        let again = pressed.releaseAll()
+        #expect(again.keys.isEmpty)
+        let stray = pressed.key(0x05, down: false)
+        #expect(!stray)  // never pressed here: nothing to release
+    }
+
+    @Test func pointerMovesAreCoalescedToAHundredAndTwentyASecond() {
+        var throttle = RemoteScreenPointerThrottle()
+        func offer(_ message: RemoteScreenPointerMessage, _ time: TimeInterval) -> [RemoteScreenPointerMessage] { throttle.offer(message, at: time) }
+        func flush(_ time: TimeInterval) -> [RemoteScreenPointerMessage] { throttle.flush(at: time) }
+        #expect(offer(.move(CGPoint(x: 0.1, y: 0.1)), 1.000) == [.move(CGPoint(x: 0.1, y: 0.1))])
+        #expect(offer(.move(CGPoint(x: 0.2, y: 0.2)), 1.002) == [])
+        #expect(offer(.scroll(dx: 1, dy: 2, at: CGPoint(x: 0.2, y: 0.2)), 1.003) == [])
+        #expect(offer(.scroll(dx: 1, dy: 3, at: CGPoint(x: 0.3, y: 0.3)), 1.004) == [])
+        #expect(throttle.hasPending)
+        #expect(flush(1.005) == [])
+        #expect(flush(1.009) == [.move(CGPoint(x: 0.2, y: 0.2)), .scroll(dx: 2, dy: 5, at: CGPoint(x: 0.3, y: 0.3))])
+        #expect(!throttle.hasPending)
+        let rest = throttle.drain()
+        #expect(rest == [])
+    }
+
+    // MARK: - The helper's credentials (read from the CLI's files, never printed)
+
+    private static let machineKey = Data((0..<32).map { UInt8($0) })
+
+    private static func settings(byAccount: Bool) -> Data {
+        var object: [String: Any] = [
+            "schemaVersion": 6,
+            "activeServerId": "env_1",
+            "servers": ["env_1": ["id": "env_1", "serverUrl": "https://happier.example.dev", "name": "Mine"]],
+            "machineIdByServerId": ["env_1": "machine-plain"],
+        ]
+        if byAccount {
+            object["machineIdByServerIdByAccountId"] = ["env_1": ["acct-1": "machine-acct"]]
+            object["lastTokenSubByServerId"] = ["env_1": "acct-1"]
+        }
+        return try! JSONSerialization.data(withJSONObject: object)
+    }
+
+    private static func accessKey(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+    @Test func readsTheActiveServerAndThisMachinesId() throws {
+        let active = try RemoteScreenHostCredentials.activeServer(settings: Self.settings(byAccount: true))
+        #expect(active.serverId == "env_1")
+        #expect(active.serverURL.absoluteString == "https://happier.example.dev")
+        #expect(active.machineId == "machine-acct")
+        #expect(try RemoteScreenHostCredentials.activeServer(settings: Self.settings(byAccount: false)).machineId == "machine-plain")
+        #expect(RemoteScreenHostCredentials.accessKeyPath(home: URL(fileURLWithPath: "/Users/x/.happier"), serverId: "env_1").path
+            == "/Users/x/.happier/servers/env_1/access.key")
+        #expect(throws: RemoteScreenHostCredentials.Failure.self) {
+            try RemoteScreenHostCredentials.activeServer(settings: Data(#"{"activeServerId":"env_1"}"#.utf8))
+        }
+    }
+
+    @Test func opensTheMachineKeyOfEitherVariant() throws {
+        let token = "secret-token-value"
+        let dataKey = try RemoteScreenHostCredentials(settings: Self.settings(byAccount: true), accessKey: Self.accessKey([
+            "token": token, "encryption": ["publicKey": Data(repeating: 9, count: 32).base64EncodedString(),
+                                          "machineKey": Self.machineKey.base64EncodedString()],
+        ]))
+        #expect(dataKey.token == token)
+        #expect(dataKey.machineId == "machine-acct")
+        let sealed = try ContentCipher.aesGCM(key: Self.machineKey).encryptBase64(["hello": "mac"])
+        #expect(try dataKey.cipher.decryptBase64(sealed) == ["hello": "mac"])
+        // Nothing secret in what the log prints.
+        #expect(!String(describing: dataKey).contains(token))
+        #expect(!String(describing: dataKey).contains(Self.machineKey.base64EncodedString()))
+
+        let legacy = try RemoteScreenHostCredentials(settings: Self.settings(byAccount: false), accessKey: Self.accessKey([
+            "token": token, "secret": Self.machineKey.base64EncodedString(),
+        ]))
+        if case .secretbox = legacy.cipher {} else { Issue.record("legacy credentials should use secretbox") }
+    }
+
+    @Test func aChangedKeyFormatFailsWithAClearMessage() {
+        let settings = Self.settings(byAccount: true)
+        for broken: [String: Any] in [
+            ["token": "t"],
+            ["token": "t", "encryption": ["machineKey": "not base64!"]],
+            ["token": "t", "encryption": ["machineKey": Data(repeating: 1, count: 16).base64EncodedString()]],
+            ["encryption": ["machineKey": Self.machineKey.base64EncodedString()]],
+        ] {
+            #expect {
+                try RemoteScreenHostCredentials(settings: settings, accessKey: Self.accessKey(broken))
+            } throws: { error in
+                guard let failure = error as? RemoteScreenHostCredentials.Failure, case .accessKeyFormatChanged = failure else { return false }
+                return String(describing: failure).contains("access.key") && !String(describing: failure).contains("not base64!")
+            }
+        }
+    }
+
+    // MARK: - What the helper tells the Mac app
+
+    @Test func hostStatusRoundTripsAndGoesStale() throws {
+        let now = Date(timeIntervalSince1970: 1_765_300_000)
+        let status = RemoteScreenHostStatus(pid: 42, hostVersion: "1.0 (7)", updatedAt: now, permissions: .init(screen: true, accessibility: false),
+                                            relay: .registered, viewer: "iPad", problem: nil, helperPath: "/Applications/Happier.app/Contents/Helpers/Happier Screen.app")
+        let decoded = try RemoteScreenHostStatus.decode(status.encoded())
+        #expect(decoded == status)
+        #expect(decoded.isFresh(at: now.addingTimeInterval(RemoteScreenHostStatus.heartbeat)))
+        #expect(!decoded.isFresh(at: now.addingTimeInterval(RemoteScreenHostStatus.heartbeat * 3)))
+        #expect(RemoteScreenHostStatus.fileName == "host-status.json")
+    }
+}
