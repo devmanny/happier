@@ -33,7 +33,16 @@ struct ChatView: View {
             folderColor: store.folderColor(of: session),
             // Where there's no Tasks panel (iPhone), the session's own tasks are in the ⓘ menu.
             sessionTasks: tasksPanelAvailable ? nil : sessionTaskCount,
-            notificationsMuted: session?.notificationsMuted == true)
+            notificationsMuted: session?.notificationsMuted == true,
+            screenMachineId: screenMachineId(of: session))
+    }
+
+    /// The Mac the session runs on, when its screen can be opened from the ⓘ menu. The session
+    /// says its OS (`createSessionMetadata.ts`), so this works before Machines has loaded.
+    private func screenMachineId(of session: Session?) -> String? {
+        guard let session, let id = session.machineId else { return nil }
+        let mac = store.machines.first(where: { $0.id == id })?.canShareScreen ?? (session.metadata["os"]?.stringValue == "darwin")
+        return mac ? id : nil
     }
 
     /// Open tasks linked to this session, or nil when none is linked at all.
@@ -853,6 +862,7 @@ private struct SessionToolbar: ViewModifier {
     /// The tasks linked to this session (iPhone, from the ⓘ menu).
     @State private var showSessionTasks = false
     @State private var showOidoListen = false
+    @State private var screenMachineId: String?
     @Binding var showActivity: Bool
     @Binding var finding: Bool
     @Binding var pinnedToEnd: Bool
@@ -904,6 +914,7 @@ private struct SessionToolbar: ViewModifier {
                 }
             }
             .modifier(RenameSessionAlert(session: $renaming))
+            .remoteScreen(machineId: $screenMachineId)
             .sheet(isPresented: $showOidoListen) {
                 OidoListenSheet(sessionId: sessionId)
             }
@@ -960,6 +971,7 @@ private struct SessionToolbar: ViewModifier {
             Task { await store.setNotificationsMuted(!muted, in: sessionId) }
         case .openInWindow: openWindow(id: SessionWindow.id, value: sessionId)
         case .browser: openBrowser()
+        case .viewScreen: AppHaptics.light(); screenMachineId = details.screenMachineId
         case .folderColor(let color):
             AppHaptics.light()
             if let path = store.sessions[sessionId]?.path { store.setFolderColor(color, forPath: path) }
@@ -1216,10 +1228,12 @@ private struct SessionDetailsMenu: View, Equatable {
         /// Open tasks linked to this session; nil hides the entry (none linked, or a Tasks panel exists).
         var sessionTasks: Int? = nil
         var notificationsMuted = false
+        /// The session's Mac, when its screen can be opened (Happier Screen, a Mac only).
+        var screenMachineId: String? = nil
     }
 
     enum Action {
-        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido
+        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido, viewScreen
         case folderColor(AccountSettings.FolderColor?)
     }
 
@@ -1269,6 +1283,10 @@ private struct SessionDetailsMenu: View, Equatable {
                 }
                 // This session's tab in the integrated browser, where its agent browses.
                 Button("Browser", systemImage: "safari") { perform(.browser) }
+                // The screen of the Mac the session runs on.
+                if details.screenMachineId != nil {
+                    Button("View Mac's Screen", systemImage: "display") { perform(.viewScreen) }
+                }
                 // What a device hears, sent here every minute and a half for feedback.
                 Button("Listen with Oído…", systemImage: "ear.badge.waveform") { perform(.listenWithOido) }
             }

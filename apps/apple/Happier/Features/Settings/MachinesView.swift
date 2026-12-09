@@ -104,6 +104,7 @@ private struct MachineDetailView: View {
     @State private var confirmingRemove = false
     @State private var working = false
     @State private var tools: ToolsState = .loading
+    @State private var screenMachineId: String?
 
     enum ToolsState {
         case loading, loaded(DetectedTools), unsupported, failed(String)
@@ -169,6 +170,7 @@ private struct MachineDetailView: View {
             Text("Its access to your account is revoked, with its access keys and automations. To use it again, sign in from its CLI.")
         }
         .task { await loadTools(refresh: false) }
+        .remoteScreen(machineId: $screenMachineId)
     }
 
     private func content(_ machine: Machine, online: Bool) -> some View {
@@ -211,6 +213,18 @@ private struct MachineDetailView: View {
                 .disabled(!online || working || machine.daemon?.isShuttingDown == true)
             } header: {
                 Text("Daemon")
+            }
+
+            if machine.canShareScreen {
+                Section {
+                    Button("View Screen", systemImage: "display") {
+                        AppHaptics.light()
+                        screenMachineId = machine.id
+                    }
+                    .disabled(!online)
+                } footer: {
+                    Text("See and control this Mac. Happier Screen must be on there: Happier → Settings → Remote Screen.")
+                }
             }
 
             ConversationSearchSection(machineId: machine.id, machineName: machine.name, online: online)

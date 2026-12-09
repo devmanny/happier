@@ -90,6 +90,14 @@ struct HappierApp: App {
         #endif
 
         #if os(macOS)
+        // A Mac's screen, one window per Mac (Machines, or a conversation's ⓘ menu).
+        WindowGroup("Screen", id: RemoteScreenWindow.id, for: String.self) { $machineId in
+            RemoteScreenWindow(machineId: $machineId)
+                .environment(store)
+                .modifier(FollowsAppAppearance())
+        }
+        .defaultSize(width: 1280, height: 800)
+
         // Happier → Settings… (⌘,): the same settings as the sidebar's gear button.
         Settings {
             NavigationStack { SettingsView(inSheet: false) }

@@ -71,6 +71,19 @@ struct SettingsView: View {
                 Text("Listen all day and have your Mac transcribe what's said.")
             }
             BrowserSettingsSection()
+            Section {
+                NavigationLink {
+                    RemoteScreenSettingsView()
+                } label: {
+                    Label("Remote Screen", systemImage: "display")
+                }
+            } footer: {
+                #if os(macOS)
+                Text("See and control your Macs from your other devices, and let them see this one.")
+                #else
+                Text("See and control your Macs from here.")
+                #endif
+            }
             #if os(iOS)
             Section {
                 Picker("iPhone Navigation", selection: $iPhoneNavigation) {

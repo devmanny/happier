@@ -11,6 +11,8 @@ Happier server and end-to-end encryption as `apps/ui`, so sessions started from 
 | `Happier/` | The multiplatform SwiftUI app. |
 | `HappierWidgets/`, `HappierShare/` | Home Screen widgets and the share extension (iOS and macOS). |
 | `HappierWatch/`, `HappierWatchWidgets/` | The Apple Watch app and its complications, embedded in the iPhone app. |
+| `HappierScreenKit/` | Swift package for the remote screen's WebRTC side: the peer, the viewer session, the video surface and the Mac host's session rules. |
+| `HappierScreenHost/` | Happier Screen, the Mac helper that serves the remote screen, embedded in the Mac app. |
 | `project.yml` | XcodeGen spec; `Happier.xcodeproj` is generated and not committed. |
 
 ## Build
@@ -323,6 +325,76 @@ receive the web link, and `happier-native://terminal?…` (which the CLI doesn't
 confirmation directly. Opening the CLI's links here needs one of two decisions outside this app:
 register `happier` (it collides with the Expo app), or give `/terminal/connect` to
 `DPF7ZLTLN2.com.devmanny.happier` in `apple-app-site-association` (the fragment carries the key).
+
+## Remote screen
+
+See and control a Mac from Happier on an iPhone, iPad or another Mac (plan:
+`planes/pantalla-remota.md`, Phase 1). Open it from a Mac's page in Settings › Machines
+(**View Screen**) or from a conversation's ⓘ menu (**View Mac's Screen**); it fills the screen on
+iPhone and iPad and gets its own window on a Mac. On the Mac being viewed, Settings › Remote Screen
+› **Allow Viewing and Controlling This Mac** registers the helper.
+
+**How it connects.** The viewer asks the Mac over the relay with three machine RPCs,
+`<machineId>:device.screen.v1.{status,connect,disconnect}`, sealed with the machine key like the
+daemon's own (`HappierKit/RemoteScreen/RemoteScreenRPC.swift`). `connect` carries a complete
+WebRTC offer (one round, no trickle: each side gathers for up to 2 s) plus a timestamp and nonce
+that the Mac checks (±60 s, nonces remembered 5 min). The answer comes back the same way, and from
+then on the picture (H.264, preferred on both ends) and the input travel directly between the two
+devices: the `control` channel (ordered: keys, clicks, text, clipboard, `welcome`/`bye`) and the
+`puntero` channel (unordered, no retransmits: pointer moves at up to 120 a second, scrolls).
+There is no STUN or TURN yet: both devices must be on the same network or on Tailscale, or the
+viewer says it can't reach the Mac directly. Only one device views a Mac at a time; a new one
+displaces the old.
+
+**Happier Screen** (`HappierScreenHost/`, bundle id `com.devmanny.happier.screenhost`) lives in
+`Happier.app/Contents/Helpers` and runs as the user's LaunchAgent
+(`Contents/Library/LaunchAgents/com.devmanny.happier.screenhost.plist`, registered with
+`SMAppService.agent`, `KeepAlive`). It is outside the sandbox (it captures the screen with
+ScreenCaptureKit and posts HID-level `CGEvent`s) with the hardened runtime. It adds no secret of its
+own: it reads the CLI's `~/.happier/settings.json` and `servers/<id>/access.key` at runtime, never
+logs them, and says plainly in its log when `access.key` has a shape it doesn't know. While someone
+watches it shows in the menu bar (with **Disconnect**), keeps the display awake, and bridges text
+clipboards; when the viewer goes, however it goes, it releases every key and button the viewer left
+held. Log: `~/Library/Logs/Happier/screen-host.log`. Its state for the app's settings (it can't be
+asked directly from the sandbox) is `RemoteScreen/host-status.json` in the App Group;
+`Happier Screen --self-test` prints the same without connecting or printing secrets.
+
+**Permissions.** Screen & System Audio Recording (to see) and Accessibility (to control) belong to
+Happier Screen, not to Happier. Without Accessibility the viewer only watches. macOS applies a
+Screen Recording grant only to a new process, so the helper exits and launchd starts it again when it is
+still missing and either the app asks it to check (a distributed notification, sent when the app
+comes back to the front with Settings › Remote Screen open, or from **Check Again**) or a viewer
+tries to connect (at most once a minute). Accessibility applies to the running
+process. On macOS 27 Happier Screen may not be listed: click +, press ⌘⇧G, paste the helper's path
+(Settings › Remote Screen › Copy Path), choose it, then scroll the sheet that opens and allow all
+five items before clicking Allow.
+
+**The viewer.** iPad defaults to touch (tap where you click, hold for a right click, hold and move
+to drag, pinch to zoom and then one finger pans), iPhone to trackpad (one finger moves the pointer,
+tap clicks there); two fingers scroll in both, and Settings › Remote Screen changes the default.
+An iPad's trackpad or mouse acts where it points, and its keyboard sends Mac key codes (positions,
+not characters, so the Mac's layout decides what a key types). The bar under the picture has sticky
+⌘ ⌥ ⌃ ⇧ (tap: next key; tap twice: locked), Esc, Tab, arrows, the touch keyboard, **Paste to Mac**
+(this device's clipboard onto the Mac's, then ⌘V) and the shortcuts the system keeps (⌘⇥, ⌘Space,
+Mission Control, Lock Screen). Text copied on the Mac arrives on this device's clipboard. Face ID
+(or the passcode) is asked before connecting, by default on iPhone and iPad. Changing the Mac's
+resolution and a virtual display are Phase 2; the protocol already carries `resolution`.
+
+**WebRTC.** `HappierScreenKit` links stasel/WebRTC 158.0.0 as a local binary target
+(`HappierScreenKit/Vendor/WebRTC.xcframework`, ignored by git). SwiftPM's own download of the
+remote binary hangs on a keychain prompt for github.com, so `HappierScreenKit/fetch-webrtc.sh`
+fetches it with curl and checks the SHA-256 that release publishes; it does nothing when that
+version is already there, and `HAPPIER_WEBRTC_ZIP=/path/to.zip` uses a local copy. `project.yml`
+runs it as XcodeGen's `preGenCommand`, so `xcodegen generate` (and the release scripts that run it)
+fetch it first; run it yourself before `swift test` in `HappierScreenKit`. WebRTC is kept out of
+HappierKit because the widgets, keyboard and watch link HappierKit. WebRTC 158 announces H.264 at
+level 3.1 on Apple platforms, and at that level the encoder silently sends nothing at 3440×1440, so
+both codec factories announce level 5.2 (frames up to 4096×2304; the helper captures larger
+displays scaled down to that width).
+
+```sh
+(cd HappierScreenKit && ./fetch-webrtc.sh && swift test)   # loopback: both ends over real WebRTC
+```
 
 ## Protocol mapping
 
