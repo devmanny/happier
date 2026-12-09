@@ -32,7 +32,7 @@ public final class ScreenVideoRenderer: @unchecked Sendable {
     func display(_ pixelBuffer: CVPixelBuffer) {
         guard let built = Self.sampleBuffer(pixelBuffer) else { return }
         nonisolated(unsafe) let sample = built
-        let renderer = videoRenderer
+        nonisolated(unsafe) let renderer = videoRenderer
         queue.async {
             if renderer.status == .failed { renderer.flush() }
             renderer.enqueue(sample)

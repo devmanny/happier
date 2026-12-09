@@ -326,7 +326,9 @@ public final class ScreenHostService: @unchecked Sendable {
         let input = env.input
         switch message {
         case .key(let code, let down, let modifiers):
-            if session.pressed.key(code, down: down) { input.key(code, down: down, modifiers: modifiers) }
+            // A down for a key already held is a repeat and goes through; an up for one never
+            // pressed here doesn't.
+            if session.pressed.key(code, down: down) || down { input.key(code, down: down, modifiers: modifiers) }
         case .text(let text):
             input.type(text)
         case .button(let button, let down, let point, let clicks, let modifiers):

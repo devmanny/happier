@@ -33,6 +33,11 @@ struct ScreenLoopbackTests {
         viewer.session.send(.button(.left, down: true, at: CGPoint(x: 0.5, y: 0.25), clicks: 1, modifiers: []))
         viewer.session.send(.button(.left, down: false, at: CGPoint(x: 0.5, y: 0.25), clicks: 1, modifiers: []))
         for message in RemoteScreenKeymap.Shortcut.spotlight.messages { viewer.session.send(message) }
+        // A held key repeats: the viewer sends its down again (the Mac sends key repeats; the iPad
+        // repeats itself), and the Mac posts each one.
+        viewer.session.send(.key(code: RemoteScreenKeymap.Key.delete, down: true, modifiers: []))
+        viewer.session.send(.key(code: RemoteScreenKeymap.Key.delete, down: true, modifiers: []))
+        viewer.session.send(.key(code: RemoteScreenKeymap.Key.delete, down: false, modifiers: []))
         viewer.session.send(.text("hola"))
         viewer.session.send(.clipboard("copiado"))
         try await until("input reaches the Mac") { rig.input.events.contains(.clipboard("copiado")) }
@@ -45,6 +50,8 @@ struct ScreenLoopbackTests {
         #expect(events.contains(.key(RemoteScreenKeymap.Key.space, down: true, modifiers: .command)))
         #expect(events.contains(.key(RemoteScreenKeymap.Key.space, down: false, modifiers: .command)))
         #expect(events.contains(.text("hola")))
+        #expect(events.filter { $0 == .key(RemoteScreenKeymap.Key.delete, down: true, modifiers: []) }.count == 2)
+        #expect(events.filter { $0 == .key(RemoteScreenKeymap.Key.delete, down: false, modifiers: []) }.count == 1)
         #expect(rig.viewerChanges.contains { $0?.clientName == "iPad" })
 
         viewer.session.close()
