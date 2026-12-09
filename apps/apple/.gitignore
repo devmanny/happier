@@ -7,3 +7,8 @@ DerivedData/
 Happier/Resources/Info.plist
 Happier/Resources/Happier.entitlements
 __pycache__/
+# WebRTC for the remote screen, fetched by HappierScreenKit/fetch-webrtc.sh
+HappierScreenKit/Vendor/
+HappierScreenKit/.build/
+HappierScreenKit/.swiftpm/
+HappierScreenKit/Package.resolved
