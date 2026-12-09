@@ -138,6 +138,27 @@ public final class ScreenHostService: @unchecked Sendable {
         await end(sessionId: id, reason: reason)
     }
 
+    /// Something from the Mac for the viewer (its clipboard).
+    public func sendToViewer(_ message: RemoteScreenControlMessage) {
+        queue.async { [weak self] in
+            guard let self, let session = lock.withLock({ self.session }) else { return }
+            reply(message, session)
+        }
+    }
+
+    /// Accessibility applies to a running process: a grant mid-session gives the viewer control
+    /// (and a revocation takes it away) without reconnecting.
+    public func permissionsChanged(_ permissions: RemoteScreenPermissions) {
+        queue.async { [weak self] in
+            guard let self, let session = lock.withLock({ self.session }) else { return }
+            let missing = permissions.missing
+            guard session.canControl != permissions.accessibility || session.missing != missing else { return }
+            session.canControl = permissions.accessibility
+            session.missing = missing
+            reply(.welcome(display: session.display, canControl: session.canControl, missing: missing), session)
+        }
+    }
+
     // MARK: - Requests
 
     private func status() -> RemoteScreenStatus {

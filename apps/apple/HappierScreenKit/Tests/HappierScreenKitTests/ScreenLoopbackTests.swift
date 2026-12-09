@@ -15,7 +15,7 @@ struct ScreenLoopbackTests {
 
     @Test func viewerSeesTheScreenAndControlsTheMac() async throws {
         let rig = Rig(display: Self.ultrawide)
-        let viewer = rig.viewer(named: "iPad")
+        let viewer = await rig.viewer(named: "iPad")
         let response = try await viewer.session.connect(clientId: "ipad-1", idiom: .pad,
                                                         viewport: .init(w: 1180, h: 820, scale: 2), through: rig.connect)
         #expect(response.display == Self.ultrawide)
@@ -64,7 +64,7 @@ struct ScreenLoopbackTests {
 
     @Test func whatTheViewerHeldIsReleasedWhenItGoes() async throws {
         let rig = Rig(display: RemoteScreenDisplay(id: 1, name: "Built-in", width: 640, height: 400, scale: 2, main: true))
-        let viewer = rig.viewer(named: "iPhone")
+        let viewer = await rig.viewer(named: "iPhone")
         try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 390, h: 844, scale: 3), through: rig.connect)
         try await until("the link opens") { viewer.session.state == .connected }
 
@@ -86,14 +86,14 @@ struct ScreenLoopbackTests {
 
     @Test func aNewViewerDisplacesTheOldOne() async throws {
         let rig = Rig(display: RemoteScreenDisplay(id: 1, name: "Built-in", width: 640, height: 400, scale: 2, main: true))
-        let first = rig.viewer(named: "iPhone")
+        let first = await rig.viewer(named: "iPhone")
         try await first.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 390, h: 844, scale: 3), through: rig.connect)
         try await until("the first link opens") { first.session.state == .connected }
 
         let status = try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: await rig.host.handle(.status, params: [:]))
         #expect(status.busy == .init(clientName: "iPhone"))
 
-        let second = rig.viewer(named: "Mac")
+        let second = await rig.viewer(named: "Mac")
         try await second.session.connect(clientId: "mac-1", idiom: .mac, viewport: .init(w: 1440, h: 900, scale: 2), through: rig.connect)
         try await until("the first viewer is told") { first.session.state == .ended(.displaced) }
         try await until("the second link opens") { second.session.state == .connected }
@@ -103,7 +103,7 @@ struct ScreenLoopbackTests {
 
     @Test func refusesWithoutScreenRecordingAndAsksForARestart() async throws {
         let rig = Rig(display: Self.ultrawide, permissions: .init(screen: false, accessibility: true))
-        let viewer = rig.viewer(named: "iPad")
+        let viewer = await rig.viewer(named: "iPad")
         await #expect(throws: RemoteScreenError.self) {
             try await viewer.session.connect(clientId: "ipad-1", idiom: .pad, viewport: .init(w: 1180, h: 820, scale: 2), through: rig.connect)
         }
@@ -126,7 +126,7 @@ struct ScreenLoopbackTests {
     @Test func withoutAccessibilityTheViewerOnlyWatches() async throws {
         let rig = Rig(display: RemoteScreenDisplay(id: 1, name: "Built-in", width: 640, height: 400, scale: 2, main: true),
                       permissions: .init(screen: true, accessibility: false))
-        let viewer = rig.viewer(named: "iPad")
+        let viewer = await rig.viewer(named: "iPad")
         let response = try await viewer.session.connect(clientId: "ipad-1", idiom: .pad, viewport: .init(w: 1180, h: 820, scale: 2),
                                                         through: rig.connect)
         #expect(!response.canControl)
@@ -197,6 +197,7 @@ private final class Rig: @unchecked Sendable {
         }
     }
 
+    @MainActor
     func viewer(named name: String) -> (session: ScreenViewerSession, events: ViewerEvents) {
         let events = ViewerEvents()
         let session = ScreenViewerSession(clientName: name, events: .init(

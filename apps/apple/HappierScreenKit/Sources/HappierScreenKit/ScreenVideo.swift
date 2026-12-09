@@ -14,20 +14,25 @@ import AppKit
 /// Animation scales it, so a zoomed view stays sharp without a drawable the size of the zoomed
 /// picture (a Metal view would need one, past the GPU's texture limit at high zoom).
 public final class ScreenVideoRenderer: @unchecked Sendable {
-    public let layer = AVSampleBufferDisplayLayer()
+    /// Placed and sized on the main actor; frames go to its renderer from WebRTC's thread.
+    nonisolated(unsafe) public let layer: AVSampleBufferDisplayLayer
+    /// Takes buffers from any one queue at a time; `queue` is that queue.
+    nonisolated(unsafe) private let videoRenderer: AVSampleBufferVideoRenderer
     private let queue = DispatchQueue(label: "dev.happier.screen.render", qos: .userInteractive)
 
+    @MainActor
     public init() {
+        layer = AVSampleBufferDisplayLayer()
         layer.videoGravity = .resize
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
+        videoRenderer = layer.sampleBufferRenderer
     }
 
     /// Shows one frame now (no timing: the newest frame is always the one to show).
     func display(_ pixelBuffer: CVPixelBuffer) {
         guard let built = Self.sampleBuffer(pixelBuffer) else { return }
-        // The video renderer takes buffers from any one queue at a time; this is that queue.
         nonisolated(unsafe) let sample = built
-        nonisolated(unsafe) let renderer = layer.sampleBufferRenderer
+        let renderer = videoRenderer
         queue.async {
             if renderer.status == .failed { renderer.flush() }
             renderer.enqueue(sample)

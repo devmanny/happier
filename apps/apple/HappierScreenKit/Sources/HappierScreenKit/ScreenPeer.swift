@@ -296,3 +296,14 @@ extension ScreenPeer: RTCDataChannelDelegate {
         }
     }
 }
+
+/// For the helper's `--self-test`: WebRTC loads, and H.264 is announced at the raised level.
+public enum ScreenSelfCheck {
+    /// The `profile-level-id`s the encoder announces for H.264.
+    public static func h264Levels() -> [String] {
+        let encoder = RTCDefaultVideoEncoderFactory()
+        return encoder.supportedCodecs().map(ScreenPeerFactory.raisingLevel)
+            .filter { $0.name == kRTCVideoCodecH264Name }
+            .compactMap { $0.parameters["profile-level-id"] }
+    }
+}
