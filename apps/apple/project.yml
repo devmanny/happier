@@ -147,6 +147,9 @@ targets:
         LOCALIZATION_PREFERS_STRING_CATALOGS: true
         # macOS spells the push entitlement differently, so it gets its own file.
         CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Happier/Resources/Happier-macOS.entitlements
+        # A Mac app keeps its frameworks in Contents/Frameworks, beside MacOS, not under it: with the
+        # iOS path alone the app couldn't load WebRTC and closed at launch (build 202612091654).
+        LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]: "$(inherited) @executable_path/../Frameworks"
         TARGETED_DEVICE_FAMILY: "1,2"
   HappierScreenHost:
     type: application
