@@ -2704,7 +2704,7 @@ public final class HappierStore {
 
     /// Keeps `branchesByAnchor` and `branchLineages` up to date with the session list.
     private func trackBranches() {
-        let (byAnchor, lineages) = withObservationTracking {
+        let (byAnchor, lineages) = withObservationTrackingOnce {
             Self.branchIndex(sessions.values)
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackBranches() }

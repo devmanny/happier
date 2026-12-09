@@ -89,7 +89,7 @@ struct AttentionWidgetPublisher: View {
         while !Task.isCancelled {
             if last != nil {
                 await withCheckedContinuation { continuation in
-                    withObservationTracking {
+                    withObservationTrackingOnce {
                         // Every entry: `values` observes them all.
                         _ = store.sessions.values
                         _ = store.transcripts.values

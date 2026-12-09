@@ -153,7 +153,7 @@ final class MessageSpeaker: NSObject {
                 self?.feed(sessionId, items: store.transcripts[sessionId]?.items ?? [],
                            turnActive: store.sessions[sessionId]?.thinking ?? false)
                 await withCheckedContinuation { continuation in
-                    withObservationTracking {
+                    withObservationTrackingOnce {
                         _ = store.transcripts[sessionId]?.items
                         _ = store.sessions[sessionId]?.thinking
                     } onChange: {

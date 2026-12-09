@@ -261,7 +261,7 @@ final class BrowserModel: NSObject {
 
     private func watchSessions() {
         guard let store else { return }
-        withObservationTracking {
+        withObservationTrackingOnce {
             reconcileSessionTabs(store)
         } onChange: { [weak self] in
             Task { @MainActor in self?.watchSessions() }

@@ -12,7 +12,7 @@ private final class SessionListSnapshot {
     func follow(_ store: HappierStore) async {
         while !Task.isCancelled {
             await withCheckedContinuation { continuation in
-                let next = withObservationTracking { store.sessionList } onChange: { continuation.resume() }
+                let next = withObservationTrackingOnce { store.sessionList } onChange: { continuation.resume() }
                 if next != sessions { sessions = next }
             }
             try? await Task.sleep(for: .milliseconds(500))

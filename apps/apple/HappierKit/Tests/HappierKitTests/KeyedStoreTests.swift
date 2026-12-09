@@ -12,6 +12,31 @@ import Testing
         return { flag.fired }
     }
 
+    /// Observation tells a reader about a change once, unless another reader writes while being
+    /// told: the list of readers still being told keeps the first one, which then hears it again.
+    /// A reader waiting on a continuation must not, or the second resume closes the app (it did on
+    /// the iPhone as a message arrived, 9 Dec 2026). Each position puts the list reader at another
+    /// place among the writers, since the order readers are told in isn't fixed.
+    @Test func aReaderHearsOfAChangeOnceWhileAnotherWritesAsItIsTold() {
+        final class Count: @unchecked Sendable { var value = 0 }
+        for position in 0..<8 {
+            let store = KeyedStore<Int>()
+            store["x"] = 0
+            store["y"] = 0
+            let heard = Count()
+            for writer in 0..<8 {
+                if writer == position {
+                    withObservationTrackingOnce { _ = store.values } onChange: { heard.value += 1 }
+                }
+                withObservationTracking { _ = store["x"] } onChange: {
+                    MainActor.assumeIsolated { store["y"] = (store["y"] ?? 0) + 1 }
+                }
+            }
+            store["x"] = 1
+            #expect(heard.value == 1, "list reader at position \(position)")
+        }
+    }
+
     @Test func readingOneEntryIgnoresTheOthers() {
         let store = KeyedStore<Int>()
         store["a"] = 1
