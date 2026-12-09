@@ -117,6 +117,15 @@ import Testing
         #expect(try JSONValue.parse(RemoteScreenControlMessage.key(code: 0, down: true, modifiers: [.command]).encoded())["t"] == "key")
     }
 
+    @Test func aClipboardAtTheLimitFitsOneDataChannelMessage() throws {
+        // WebRTC data channels carry messages of up to 256 KiB (`a=max-message-size:262144`), and
+        // JSON escaping doubles text made of quotes.
+        let quotes = String(repeating: "\"", count: RemoteScreenControlMessage.maxClipboard)
+        #expect(RemoteScreenControlMessage.clipboard(quotes).encoded().count <= 262_144)
+        let tooBig = String(repeating: "a", count: RemoteScreenControlMessage.maxClipboard + 1)
+        #expect(throws: RemoteScreenError.self) { try RemoteScreenControlMessage(data: RemoteScreenControlMessage.clipboard(tooBig).encoded()) }
+    }
+
     @Test func controlMessagesFromTheWireAreCheckedAndClamped() throws {
         #expect(throws: RemoteScreenError.self) { try RemoteScreenControlMessage(data: Data(#"{"t":"nope"}"#.utf8)) }
         #expect(throws: RemoteScreenError.self) { try RemoteScreenControlMessage(data: Data("not json".utf8)) }

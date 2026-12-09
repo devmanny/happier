@@ -59,8 +59,9 @@ public enum RemoteScreenControlMessage: Equatable, Sendable {
 
     /// Characters per `text` message (typing, not pasting: a paste goes through the clipboard).
     public static let maxText = 4_096
-    /// UTF-8 bytes of clipboard text.
-    public static let maxClipboard = 1_000_000
+    /// UTF-8 bytes of clipboard text: one data channel message holds 256 KiB, and JSON escaping
+    /// can double ordinary text.
+    public static let maxClipboard = 100_000
 
     public func encoded() -> Data {
         // Only finite numbers and strings: encoding a JSON tree can't fail.
