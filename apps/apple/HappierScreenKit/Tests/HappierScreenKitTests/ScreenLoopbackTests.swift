@@ -1,0 +1,321 @@
+import CoreGraphics
+import CoreVideo
+import Foundation
+import HappierKit
+@testable import HappierScreenKit
+import Testing
+
+/// A viewer and a Mac host in one process, over a real WebRTC link on loopback: negotiation through
+/// the RPC shapes, H.264 video of an ultrawide-sized screen, input reaching the Mac, and release of
+/// everything held when the viewer goes away. Capture and input injection are the faked boundaries.
+@Suite(.serialized, .timeLimit(.minutes(2)))
+struct ScreenLoopbackTests {
+    static let ultrawide = RemoteScreenDisplay(id: 7, name: "Ultrawide", width: 3440, height: 1440, scale: 1, main: true)
+    static let bounds = CGRect(x: 0, y: 0, width: 3440, height: 1440)
+
+    @Test func viewerSeesTheScreenAndControlsTheMac() async throws {
+        let rig = Rig(display: Self.ultrawide)
+        let viewer = await rig.viewer(named: "iPad")
+        let response = try await viewer.session.connect(clientId: "ipad-1", idiom: .pad,
+                                                        viewport: .init(w: 1180, h: 820, scale: 2), through: rig.connect)
+        #expect(response.display == Self.ultrawide)
+        #expect(response.canControl)
+        // H.264 first, at level 5.2: at WebRTC's default 3.1 the encoder sends nothing this size (Phase 0).
+        #expect(Self.firstVideoCodec(in: response.answerSdp)?.hasPrefix("H264") == true)
+        #expect(response.answerSdp.contains("profile-level-id=42e034") || response.answerSdp.contains("profile-level-id=640c34"))
+
+        try await until("the link opens") { viewer.session.state == .connected }
+        try await until("frames arrive") { viewer.session.framesReceived >= 3 }
+        #expect(viewer.events.videoSizes.last == CGSize(width: 3440, height: 1440))
+        try await until("the Mac welcomes the viewer") { viewer.events.messages.contains { if case .welcome = $0 { true } else { false } } }
+
+        viewer.session.send(RemoteScreenPointerMessage.move(CGPoint(x: 0.5, y: 0.25)))
+        viewer.session.send(.button(.left, down: true, at: CGPoint(x: 0.5, y: 0.25), clicks: 1, modifiers: []))
+        viewer.session.send(.button(.left, down: false, at: CGPoint(x: 0.5, y: 0.25), clicks: 1, modifiers: []))
+        for message in RemoteScreenKeymap.Shortcut.spotlight.messages { viewer.session.send(message) }
+        // A held key repeats: the viewer sends its down again (the Mac sends key repeats; the iPad
+        // repeats itself), and the Mac posts each one.
+        viewer.session.send(.key(code: RemoteScreenKeymap.Key.delete, down: true, modifiers: []))
+        viewer.session.send(.key(code: RemoteScreenKeymap.Key.delete, down: true, modifiers: []))
+        viewer.session.send(.key(code: RemoteScreenKeymap.Key.delete, down: false, modifiers: []))
+        viewer.session.send(.text("hola"))
+        viewer.session.send(.clipboard("copiado"))
+        try await until("input reaches the Mac") { rig.input.events.contains(.clipboard("copiado")) }
+
+        let events = rig.input.events
+        // The pointer and control channels are separate streams: the move may land before or after the press.
+        #expect(events.contains { if case .move(CGPoint(x: 1720, y: 360), _) = $0 { true } else { false } })
+        #expect(events.contains(.button(.left, down: true, at: CGPoint(x: 1720, y: 360), clicks: 1)))
+        #expect(events.contains(.button(.left, down: false, at: CGPoint(x: 1720, y: 360), clicks: 1)))
+        #expect(events.contains(.key(RemoteScreenKeymap.Key.space, down: true, modifiers: .command)))
+        #expect(events.contains(.key(RemoteScreenKeymap.Key.space, down: false, modifiers: .command)))
+        #expect(events.contains(.text("hola")))
+        #expect(events.filter { $0 == .key(RemoteScreenKeymap.Key.delete, down: true, modifiers: []) }.count == 2)
+        #expect(events.filter { $0 == .key(RemoteScreenKeymap.Key.delete, down: false, modifiers: []) }.count == 1)
+        #expect(rig.viewerChanges.contains { $0?.clientName == "iPad" })
+
+        viewer.session.close()
+        try await rig.host.handle(.disconnect, params: JSONValue.from(RemoteScreenDisconnectRequest(sessionId: response.sessionId)))
+            .expectOK()
+        #expect(rig.host.viewer == nil)
+        try await until("capture stops") { rig.sources.allSatisfy(\.stopped) }
+    }
+
+    /// The codec of the first payload type on the answer's video line.
+    static func firstVideoCodec(in sdp: String) -> String? {
+        let lines = sdp.split(whereSeparator: \.isNewline).map(String.init)
+        guard let media = lines.first(where: { $0.hasPrefix("m=video") }), let payload = media.split(separator: " ").dropFirst(3).first,
+              let map = lines.first(where: { $0.hasPrefix("a=rtpmap:\(payload) ") }) else { return nil }
+        return map.split(separator: " ").last.map(String.init)
+    }
+
+    @Test func whatTheViewerHeldIsReleasedWhenItGoes() async throws {
+        let rig = Rig(display: RemoteScreenDisplay(id: 1, name: "Built-in", width: 640, height: 400, scale: 2, main: true))
+        let viewer = await rig.viewer(named: "iPhone")
+        try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 390, h: 844, scale: 3), through: rig.connect)
+        try await until("the link opens") { viewer.session.state == .connected }
+
+        viewer.session.send(.key(code: 0x37, down: true, modifiers: .command))
+        viewer.session.send(.key(code: 0x00, down: true, modifiers: .command))
+        viewer.session.send(.button(.left, down: true, at: CGPoint(x: 0.1, y: 0.1), clicks: 1, modifiers: .command))
+        try await until("the presses arrive") { rig.input.events.count >= 3 }
+
+        // The viewer vanishes without letting go (app killed, network gone).
+        viewer.session.close()
+        try await until("the Mac lets go") { rig.host.viewer == nil }
+        let releases = rig.input.events.dropFirst(3)
+        #expect(Array(releases) == [
+            .key(0x00, down: false, modifiers: []),
+            .key(0x37, down: false, modifiers: []),
+            .button(.left, down: false, at: CGPoint(x: 320, y: 200), clicks: 1),
+        ])
+    }
+
+    @Test func aNewViewerDisplacesTheOldOne() async throws {
+        let rig = Rig(display: RemoteScreenDisplay(id: 1, name: "Built-in", width: 640, height: 400, scale: 2, main: true))
+        let first = await rig.viewer(named: "iPhone")
+        try await first.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 390, h: 844, scale: 3), through: rig.connect)
+        try await until("the first link opens") { first.session.state == .connected }
+
+        let status = try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: await rig.host.handle(.status, params: [:]))
+        #expect(status.busy == .init(clientName: "iPhone"))
+
+        let second = await rig.viewer(named: "Mac")
+        try await second.session.connect(clientId: "mac-1", idiom: .mac, viewport: .init(w: 1440, h: 900, scale: 2), through: rig.connect)
+        try await until("the first viewer is told") { first.session.state == .ended(.displaced) }
+        try await until("the second link opens") { second.session.state == .connected }
+        #expect(rig.host.viewer?.clientName == "Mac")
+        second.session.close()
+    }
+
+    @Test func refusesWithoutScreenRecordingAndAsksForARestart() async throws {
+        let rig = Rig(display: Self.ultrawide, permissions: .init(screen: false, accessibility: true))
+        let viewer = await rig.viewer(named: "iPad")
+        await #expect(throws: RemoteScreenError.self) {
+            try await viewer.session.connect(clientId: "ipad-1", idiom: .pad, viewport: .init(w: 1180, h: 820, scale: 2), through: rig.connect)
+        }
+        #expect(viewer.session.state == .ended(.refused("This Mac hasn't allowed Happier Screen to record the screen yet.")))
+        #expect(rig.restartsAsked == 1)
+        #expect(rig.host.viewer == nil)
+    }
+
+    @Test func refusesARepeatedConnect() async throws {
+        let rig = Rig(display: Self.ultrawide)
+        let request = RemoteScreenConnectRequest(clientId: "x", clientName: "x", idiom: .pad, viewport: .init(w: 1, h: 1, scale: 1),
+                                                 offerSdp: "not an offer", nonce: "same")
+        let params = try JSONValue.from(request)
+        let first = await rig.host.handle(.connect, params: params)
+        #expect(first["errorCode"]?.stringValue == RemoteScreenError.Code.negotiationFailed.rawValue)
+        let again = await rig.host.handle(.connect, params: params)
+        #expect(again["errorCode"]?.stringValue == RemoteScreenError.Code.replayedRequest.rawValue)
+    }
+
+    @Test func withoutAccessibilityTheViewerOnlyWatches() async throws {
+        let rig = Rig(display: RemoteScreenDisplay(id: 1, name: "Built-in", width: 640, height: 400, scale: 2, main: true),
+                      permissions: .init(screen: true, accessibility: false))
+        let viewer = await rig.viewer(named: "iPad")
+        let response = try await viewer.session.connect(clientId: "ipad-1", idiom: .pad, viewport: .init(w: 1180, h: 820, scale: 2),
+                                                        through: rig.connect)
+        #expect(!response.canControl)
+        #expect(response.missing == [.accessibility])
+        try await until("the link opens") { viewer.session.state == .connected }
+        viewer.session.send(.key(code: 0x00, down: true, modifiers: []))
+        try await until("the Mac says why") {
+            viewer.events.messages.contains { if case .notice("control_unavailable", _) = $0 { true } else { false } }
+        }
+        #expect(rig.input.events.isEmpty)
+        viewer.session.close()
+    }
+}
+
+// MARK: - Rig
+
+private func until(_ what: String, timeout: Duration = .seconds(20), _ condition: @Sendable () -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+        guard ContinuousClock.now < deadline else {
+            Issue.record("Timed out waiting until \(what)")
+            throw CancellationError()
+        }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+private extension JSONValue {
+    func expectOK() { #expect(self["ok"]?.boolValue == true) }
+}
+
+private final class Rig: @unchecked Sendable {
+    let host: ScreenHostService
+    let input: RecordingInput
+    private let lock = NSLock()
+    private var _sources: [SyntheticScreen] = []
+    private var _viewerChanges: [ScreenHostService.Viewer?] = []
+    private var _restarts = 0
+
+    var sources: [SyntheticScreen] { lock.withLock { _sources } }
+    var viewerChanges: [ScreenHostService.Viewer?] { lock.withLock { _viewerChanges } }
+    var restartsAsked: Int { lock.withLock { _restarts } }
+
+    init(display: RemoteScreenDisplay, permissions: RemoteScreenPermissions = .init(screen: true, accessibility: true)) {
+        let box = WeakRig()
+        let input = RecordingInput()
+        self.input = input
+        host = ScreenHostService(environment: .init(
+            hostVersion: "test",
+            status: { ([display], permissions) },
+            bounds: { $0 == display.id ? CGRect(x: 0, y: 0, width: display.width, height: display.height) : nil },
+            makeSource: {
+                let source = SyntheticScreen()
+                box.rig?.lock.withLock { box.rig?._sources.append(source) }
+                return source
+            },
+            input: input,
+            viewerChanged: { viewer in box.rig?.lock.withLock { box.rig?._viewerChanges.append(viewer) } },
+            screenPermissionMissing: { box.rig?.lock.withLock { box.rig?._restarts += 1 } }))
+        box.rig = self
+    }
+
+    /// The relay hop, as the app and the helper make it: params and results through JSON.
+    var connect: ScreenViewerSession.Connect {
+        { [host] request in
+            let result = await host.handle(.connect, params: try JSONValue.from(request))
+            return try RemoteScreenRPC.decodeResult(RemoteScreenConnectResponse.self, from: result)
+        }
+    }
+
+    @MainActor
+    func viewer(named name: String) -> (session: ScreenViewerSession, events: ViewerEvents) {
+        let events = ViewerEvents()
+        let session = ScreenViewerSession(clientName: name, events: .init(
+            state: { events.append(state: $0) },
+            message: { events.append(message: $0) },
+            videoSize: { events.append(size: $0) }))
+        session.attach(ScreenVideoRenderer())
+        return (session, events)
+    }
+}
+
+private final class WeakRig: @unchecked Sendable {
+    weak var rig: Rig?
+}
+
+private final class ViewerEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _states: [ScreenViewerSession.State] = []
+    private var _messages: [RemoteScreenControlMessage] = []
+    private var _sizes: [CGSize] = []
+
+    var messages: [RemoteScreenControlMessage] { lock.withLock { _messages } }
+    var videoSizes: [CGSize] { lock.withLock { _sizes } }
+
+    func append(state: ScreenViewerSession.State) { lock.withLock { _states.append(state) } }
+    func append(message: RemoteScreenControlMessage) { lock.withLock { _messages.append(message) } }
+    func append(size: CGSize) { lock.withLock { _sizes.append(size) } }
+}
+
+private final class RecordingInput: ScreenInputSink, @unchecked Sendable {
+    enum Event: Equatable {
+        case move(CGPoint, dragging: RemoteScreenMouseButton?)
+        case button(RemoteScreenMouseButton, down: Bool, at: CGPoint, clicks: Int)
+        case scroll(dx: Double, dy: Double, at: CGPoint)
+        case key(UInt16, down: Bool, modifiers: RemoteScreenModifiers)
+        case text(String)
+        case clipboard(String)
+    }
+
+    private let lock = NSLock()
+    private var _events: [Event] = []
+    var events: [Event] { lock.withLock { _events } }
+    private func record(_ event: Event) { lock.withLock { _events.append(event) } }
+
+    func move(to point: CGPoint, dragging button: RemoteScreenMouseButton?) { record(.move(point, dragging: button)) }
+    func button(_ button: RemoteScreenMouseButton, down: Bool, at point: CGPoint, clicks: Int, modifiers: RemoteScreenModifiers) {
+        record(.button(button, down: down, at: point, clicks: clicks))
+    }
+    func scroll(dx: Double, dy: Double, at point: CGPoint) { record(.scroll(dx: dx, dy: dy, at: point)) }
+    func key(_ code: UInt16, down: Bool, modifiers: RemoteScreenModifiers) { record(.key(code, down: down, modifiers: modifiers)) }
+    func type(_ text: String) { record(.text(text)) }
+    func setClipboard(_ text: String) { record(.clipboard(text)) }
+}
+
+/// Synthetic NV12 frames at the display's pixel size: a desktop-like background with a moving block,
+/// at 30 fps, so the encoder has something that changes.
+private final class SyntheticScreen: ScreenFrameSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Never>?
+    private var _stopped = false
+    var stopped: Bool { lock.withLock { _stopped } }
+
+    func start(display: RemoteScreenDisplay, into sink: ScreenFrameSink) async throws {
+        let width = Int(display.pixelSize.width), height = Int(display.pixelSize.height)
+        var pool: CVPixelBufferPool?
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+        ]
+        CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
+        guard let pool else { throw CancellationError() }
+        nonisolated(unsafe) let framePool = pool
+        let task = Task.detached {
+            var frame = 0
+            while !Task.isCancelled {
+                var buffer: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, framePool, &buffer)
+                if let buffer {
+                    Self.paint(buffer, frame: frame)
+                    sink.push(buffer)
+                }
+                frame += 1
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+        }
+        lock.withLock { self.task = task }
+    }
+
+    func stop() async {
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            _stopped = true
+            defer { self.task = nil }
+            return self.task
+        }
+        task?.cancel()
+    }
+
+    private static func paint(_ buffer: CVPixelBuffer, frame: Int) {
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let width = CVPixelBufferGetWidthOfPlane(buffer, 0), height = CVPixelBufferGetHeightOfPlane(buffer, 0)
+        guard let y = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)?.assumingMemoryBound(to: UInt8.self),
+              let uv = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let yStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0), uvStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        let blockX = (frame * 16) % max(width - 200, 1)
+        for row in 0..<height {
+            let line = y + row * yStride
+            line.update(repeating: UInt8(60 + row * 100 / height), count: width)
+            if row >= height / 4, row < height / 4 + 150 { (line + blockX).update(repeating: 235, count: min(200, width - blockX)) }
+        }
+        for row in 0..<(height / 2) { (uv + row * uvStride).update(repeating: 128, count: width) }
+    }
+}

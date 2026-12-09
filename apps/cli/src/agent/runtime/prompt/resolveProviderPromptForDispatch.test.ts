@@ -11,12 +11,19 @@ import {
 import { buildHappierReplayPromptFromDialog } from '@happier-dev/agents';
 
 import {
+    isHappierProviderOnlyPromptSuffix,
     ResolvedMentionContextTooLargeError,
     resolveProviderPromptForDispatch,
 } from './resolveProviderPromptForDispatch';
 import { configuration, reloadConfiguration } from '@/configuration';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
 import { createTempDirSync, removeTempDirSync } from '@/testkit/fs/tempDir';
+import { EventEmitter } from 'node:events';
+import { sealAccountScopedBlobCiphertext } from '@happier-dev/protocol';
+import { createInMemoryAccountKv } from '@/api/kv/inMemoryAccountKv.testkit';
+import { resetAgentMemoryForTests, startAgentMemory } from '@/session/agentMemory/startAgentMemory';
+import { resetAgentTasksForTests, startAgentTasks } from '@/session/agentTasks/startAgentTasks';
+import { CHILD_REQUESTS_GUIDANCE } from '@/session/lineage/childSessionNotice';
 
 /**
  * D-27's total bound, at the one prompt-finalization owner.
@@ -93,7 +100,7 @@ async function dispatch(params: Readonly<{ meta: unknown; description?: string }
     const resolution = await resolveProviderPromptForDispatch({
         session,
         userText: 'do the thing',
-        allowSeed: false,
+        allowTurnContext: false,
         localId: 'local-1',
         nowMs: 1_000,
         refreshMetadataBeforeRead: false,
@@ -140,7 +147,7 @@ describe('resolveProviderPromptForDispatch catalog diagnostics', () => {
             const resolution = await resolveDispatch({
                 session,
                 userText: 'private user prompt',
-                allowSeed: false,
+                allowTurnContext: false,
                 localId: 'local-1',
                 nowMs: 1_000,
                 refreshMetadataBeforeRead: false,
@@ -212,7 +219,7 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
         const admittedResolution = await resolveProviderPromptForDispatch({
             session: admitted.session,
             userText: 'do the thing',
-            allowSeed: true,
+            allowTurnContext: true,
             localId: 'local-1',
             nowMs: 1_000,
             refreshMetadataBeforeRead: false,
@@ -228,7 +235,7 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
         await expect(resolveProviderPromptForDispatch({
             session,
             userText: 'do the thing',
-            allowSeed: true,
+            allowTurnContext: true,
             localId: 'local-1',
             nowMs: 1_000,
             refreshMetadataBeforeRead: false,
@@ -283,7 +290,7 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
         const resolution = await resolveProviderPromptForDispatch({
             session,
             userText: 'do the thing',
-            allowSeed: true,
+            allowTurnContext: true,
             localId: 'local-1',
             nowMs: 1_000,
             refreshMetadataBeforeRead: false,
@@ -322,7 +329,7 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
         const resolution = await resolveProviderPromptForDispatch({
             session,
             userText: 'do the thing',
-            allowSeed: true,
+            allowTurnContext: true,
             localId: 'local-1',
             nowMs: 1_000,
             refreshMetadataBeforeRead: false,
@@ -363,7 +370,7 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
             const resolution = await resolveProviderPromptForDispatch({
                 session,
                 userText: 'do the thing',
-                allowSeed: true,
+                allowTurnContext: true,
                 localId: 'local-1',
                 nowMs: 1_000,
                 refreshMetadataBeforeRead: false,
@@ -392,7 +399,7 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
         const resolution = await resolveProviderPromptForDispatch({
             session,
             userText: 'do the thing',
-            allowSeed: true,
+            allowTurnContext: true,
             localId: 'local-1',
             nowMs: 1_000,
             refreshMetadataBeforeRead: false,
@@ -402,6 +409,116 @@ describe('resolveProviderPromptForDispatch — D-27 total resolved-context bound
         expect(resolution.seedApplied).toBe(false);
         expect(resolution.providerPrompt.startsWith('do the thing\n\n<happier_session_reference>')).toBe(true);
         expect(resolution.providerPrompt).toContain('sess-referenced-1');
+    });
+
+    it('gives an agent thread its other threads at the start of the turn, only in the provider prompt', async () => {
+        const kv = createInMemoryAccountKv();
+        const material = { type: 'dataKey', machineKey: new Uint8Array(32).fill(8) } as const;
+        kv.rows.set('agent/a1/now/sess-other', {
+            value: sealAccountScopedBlobCiphertext({
+                kind: 'agent_memory', material, randomBytes: (n) => new Uint8Array(n),
+                payload: { v: 1, sessionId: 'sess-other', text: 'Revisando TestFlight', updatedAt: Date.now() - 3 * 60_000 },
+            }),
+            version: 0,
+        });
+        const { session } = createSession();
+        const agentSession = Object.assign(new EventEmitter(), session, { sessionId: 'sess-self' });
+        const credentials = { token: 't', encryption: { type: 'dataKey' as const, publicKey: new Uint8Array(32), machineKey: material.machineKey } };
+        const env = { HAPPIER_AGENT_IDENTITY_JSON: JSON.stringify({ v: 1, id: 'a1', name: 'Julián' }) };
+        startAgentMemory(agentSession, credentials, { transport: kv.transport, env });
+        const tasks = startAgentTasks(agentSession, credentials, { transport: kv.transport, env })!;
+        await tasks.store.create({ title: 'Revisar login', assignee: { kind: 'agent', agentId: 'a1' }, status: 'in_progress', threads: [] });
+        try {
+            const resolution = await resolveProviderPromptForDispatch({
+                session: agentSession, userText: 'do the thing', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(resolution.providerPrompt.startsWith('do the thing\n\n[Happier · your other threads')).toBe(true);
+            expect(resolution.providerPrompt).toContain('sess-other: Revisando TestFlight (3 min ago)');
+            // Its board: the agent's open tasks, with ids it can update.
+            expect(resolution.providerPrompt).toMatch(/your open tasks[^\n]*\n- [\w-]+ · Revisar login · In progress/);
+
+            const plain = await resolveProviderPromptForDispatch({
+                session, userText: 'do the thing', allowTurnContext: true, localId: 'l2', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(plain.providerPrompt).toBe('do the thing');
+
+            // A command reaches the provider verbatim: appended context would become its arguments,
+            // or turn it into plain text (incident cmw9m36zc, `/mcp` redelivered at 16:37).
+            const command = await resolveProviderPromptForDispatch({
+                session: agentSession, userText: '/effort high', allowTurnContext: false, localId: 'l3', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(command.providerPrompt).toBe('/effort high');
+        } finally {
+            resetAgentMemoryForTests();
+            resetAgentTasksForTests();
+        }
+    });
+
+    it('gives a session without an agent the tasks assigned to it at the start of the turn', async () => {
+        const kv = createInMemoryAccountKv();
+        const { session } = createSession();
+        const plainSession = Object.assign(new EventEmitter(), session, { sessionId: 'sess-plain' });
+        const credentials = { token: 't', encryption: { type: 'dataKey' as const, publicKey: new Uint8Array(32), machineKey: new Uint8Array(32).fill(8) } };
+        const tasks = startAgentTasks(plainSession, credentials, { transport: kv.transport, env: {} })!;
+        await tasks.store.create({ title: 'Probar en Mac', assignee: { kind: 'session', sessionId: 'sess-plain' }, status: 'todo', threads: [] });
+        try {
+            const resolution = await resolveProviderPromptForDispatch({
+                session: plainSession, userText: 'hola', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(resolution.providerPrompt).toMatch(/your open tasks[^\n]*\n- [\w-]+ · Probar en Mac · To do/);
+            expect(resolution.providerPrompt).not.toContain(CHILD_REQUESTS_GUIDANCE);
+        } finally {
+            resetAgentTasksForTests();
+        }
+    });
+
+    it('tells a parent, with its board, how to handle what its children wait on', async () => {
+        // The guidance rides the board, not each child notice: a notice keeps the grammar the native
+        // app shows as one compact row.
+        const kv = createInMemoryAccountKv();
+        const { session } = createSession();
+        const parent = Object.assign(new EventEmitter(), session, { sessionId: 'sess-parent' });
+        const credentials = { token: 't', encryption: { type: 'dataKey' as const, publicKey: new Uint8Array(32), machineKey: new Uint8Array(32).fill(8) } };
+        const tasks = startAgentTasks(parent, credentials, { transport: kv.transport, env: {} })!;
+        await tasks.store.create({
+            title: 'Elegir el formato del folio', assignee: { kind: 'session', sessionId: 'sess-parent' }, status: 'todo', threads: [],
+            source: { kind: 'session', sessionId: 'sess-child', label: 'hoja-partidas' },
+        });
+        try {
+            const resolution = await resolveProviderPromptForDispatch({
+                session: parent, userText: 'hola', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(resolution.providerPrompt).toMatch(/- [\w-]+ · Elegir el formato del folio · To do · from “hoja-partidas” \(sess-child\)\n/);
+            expect(resolution.providerPrompt).toContain(CHILD_REQUESTS_GUIDANCE);
+        } finally {
+            resetAgentTasksForTests();
+        }
+    });
+
+    it('tells a child session to keep what it waits on as requests to its parent, and lists them', async () => {
+        const kv = createInMemoryAccountKv();
+        const session = {
+            getMetadataSnapshot: () => ({ summary: { text: 'hoja-partidas' }, spawnedBySessionV1: { v: 1, parentSessionId: 'sess-parent' } }),
+            updateMetadata: vi.fn(),
+        };
+        const child = Object.assign(new EventEmitter(), session, { sessionId: 'sess-child' });
+        const credentials = { token: 't', encryption: { type: 'dataKey' as const, publicKey: new Uint8Array(32), machineKey: new Uint8Array(32).fill(8) } };
+        const tasks = startAgentTasks(child, credentials, { transport: kv.transport, env: {} })!;
+        await tasks.store.create({
+            title: 'Elegir el formato del folio', assignee: { kind: 'session', sessionId: 'sess-parent' }, status: 'todo', threads: [],
+            source: { kind: 'session', sessionId: 'sess-child' },
+        });
+        try {
+            const resolution = await resolveProviderPromptForDispatch({
+                session: child, userText: 'sigue', allowTurnContext: true, localId: 'l1', nowMs: 1, refreshMetadataBeforeRead: false,
+            });
+            expect(resolution.providerPrompt).toContain('sess-parent');
+            expect(resolution.providerPrompt).toContain('assignee "parent"');
+            expect(resolution.providerPrompt).toMatch(/- [\w-]+ · Elegir el formato del folio · To do · for sess-parent/);
+            expect(isHappierProviderOnlyPromptSuffix(resolution.providerPrompt.slice('sigue\n\n'.length))).toBe(true);
+        } finally {
+            resetAgentTasksForTests();
+        }
     });
 
     it('leaves a message with no references unbounded and unmeasured (legacy path untouched)', async () => {

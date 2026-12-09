@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { classifyClaudeOwnComposerDraft } from './ownComposerDraftClassification';
+import { classifyClaudeOwnComposerDraft, isClaudeTurnEndedOnScreen } from './ownComposerDraftClassification';
 import { createClaudeOwnComposerTextLog } from './ownComposerTextLog';
 import { parseClaudeScreenState } from './tuiControls/screenState';
 
@@ -74,7 +74,6 @@ describe('classifyClaudeOwnComposerDraft', () => {
     ['effort dialog', ['Change effort level?', 'Switching to high means the full history will be used.', '❯ 1. Yes, switch to high', '  2. No, go back']],
     ['permission prompt', ['Do you want to proceed?', '❯ 1. Yes', '  2. No']],
     ['trust folder prompt', ['Do you trust the files in this folder?', '❯ 1. Yes, proceed', '  2. No, exit']],
-    ['unrecognized confirmation dialog', ['What do you want to do?', '❯ 1. Stop and wait', '  2. Upgrade your plan']],
   ] as const)('does not classify composer-shaped text on %s as foreign', (_name, dialogLines) => {
     const rawText = [
       ...dialogLines,
@@ -82,6 +81,22 @@ describe('classifyClaudeOwnComposerDraft', () => {
       ...boxedComposer('Continue where you left off').split('\n'),
     ].join('\n');
 
+    expect(classifyScreen(rawText)).toBe('non_input_state');
+  });
+
+  // An unrecognized numbered dialog replaces the composer, so the composer-shaped text left on
+  // screen with it is a transcript echo, never a rule-boxed composer beneath the dialog (numbered
+  // rows above a proven rule-boxed composer are history, see screenState).
+  it('does not classify a transcript echo beside an unrecognized confirmation dialog as foreign', () => {
+    const rawText = [
+      '❯ Continue where you left off',
+      '',
+      'What do you want to do?',
+      '❯ 1. Stop and wait',
+      '  2. Upgrade your plan',
+    ].join('\n');
+
+    expect(parseClaudeScreenState(rawText).composerContent).toBe('Continue where you left off');
     expect(classifyScreen(rawText)).toBe('non_input_state');
   });
 
@@ -112,5 +127,36 @@ describe('classifyClaudeOwnComposerDraft', () => {
     expect(screen.composerContent).toBeNull();
     expect(screen.inputBoxInteractive).toBe(true);
     expect(classifyScreen(rawText)).toBe('non_input_state');
+  });
+});
+
+describe('isClaudeTurnEndedOnScreen', () => {
+  // Claude Code 2.1.326: an Escape before Claude answers drops the turn and puts its prompt back in
+  // the composer, with no Stop hook and no transcript row (test session cmxcov6zy, 6 Dec 2026).
+  const restoredPaste = readFixture('claude-2.1.326-interrupt-restored-paste.ansi');
+  const interruptedPrompt = [
+    'Escribe otro relato de 1500 palabras, ahora sobre un tren en Chihuahua, sin herramientas.',
+    '',
+    '[Happier · you are a child session: you report to session parent-1, which answers you.]',
+    'Whenever you wait on anything from it or from the user, leave it as a task.',
+  ].join('\n');
+
+  function turnEnded(rawText: string, ownComposerTexts = createClaudeOwnComposerTextLog()): boolean {
+    return isClaudeTurnEndedOnScreen({ screen: parseClaudeScreenState(rawText), rawText, ownComposerTexts });
+  }
+
+  it('reads the empty idle prompt as the end of the turn', () => {
+    expect(turnEnded(readFixture('healthy-92862-idle.ansi'))).toBe(true);
+  });
+
+  it('reads our interrupted prompt put back in the composer as the end of the turn', () => {
+    const ownComposerTexts = createClaudeOwnComposerTextLog();
+    ownComposerTexts.record(interruptedPrompt);
+
+    expect(turnEnded(restoredPaste, ownComposerTexts)).toBe(true);
+  });
+
+  it('does not read a draft we did not write as the end of the turn', () => {
+    expect(turnEnded(restoredPaste)).toBe(false);
   });
 });

@@ -1,7 +1,30 @@
+import { CLAUDE_IMAGE_ATTACHMENT_MARKERS, CLAUDE_IMAGE_PATH_LINE } from './promptIdentity';
+
 const CLAUDE_PASTED_TEXT_MARKER = /\[\s*Pasted text(?:\s*#\s*\d+)?\s*\+\s*([0-9][0-9,._\s]*)\s+lines?\s*\]/i;
 const CLAUDE_PASTED_TEXT_MARKER_ONLY = /^\s*\[\s*Pasted text(?:\s*#\s*\d+)?\s*\+\s*([0-9][0-9,._\s]*)\s+lines?\s*\]\s*$/i;
 const CLAUDE_PASTED_TEXT_MARKER_WITHOUT_COUNT_ONLY = /^\s*\[\s*Pasted text(?:\s*#\s*\d+)?\s*\]\s*$/i;
 const CLAUDE_PASTE_BLOCKS = /\[[^\]]+\]/g;
+
+export type ClaudeComposerComparison = Readonly<{ promptText: string; composerText: string }>;
+
+/**
+ * Claude Code attaches every pasted line that is only an image file's path: it paints `[Image #N]`
+ * ahead of the rest of the paste and leaves that line out of it (Dec 2026, a child's report with
+ * 15 newlines, three of them screenshot paths: `[Image #1] [Image #2] [Image #3][Pasted text #4 +12 lines]`).
+ * The prompt and composer to compare once those attachments are set aside; null when the composer
+ * holds another number of images than the prompt has image-path lines, so it is not this prompt.
+ */
+export function setAsideClaudeImageAttachments(params: ClaudeComposerComparison): ClaudeComposerComparison | null {
+  const images = params.composerText.match(CLAUDE_IMAGE_ATTACHMENT_MARKERS)?.length ?? 0;
+  if (images === 0) return params;
+  const lines = params.promptText.replace(/\r\n?/g, '\n').split('\n');
+  const kept = lines.filter((line) => !CLAUDE_IMAGE_PATH_LINE.test(line));
+  if (lines.length - kept.length !== images) return null;
+  return {
+    promptText: kept.join('\n'),
+    composerText: params.composerText.replace(CLAUDE_IMAGE_ATTACHMENT_MARKERS, ' ').trim(),
+  };
+}
 
 export function countPromptNewlines(value: string): number {
   let count = 0;

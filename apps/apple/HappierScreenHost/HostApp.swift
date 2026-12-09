@@ -1,0 +1,215 @@
+import AppKit
+import Foundation
+import HappierKit
+import HappierScreenKit
+
+/// Happier Screen: the helper that lets Happier on another device see and control this Mac
+/// (planes/pantalla-remota.md). Lives in `Happier.app/Contents/Helpers`, runs as the user's
+/// LaunchAgent (registered by the Mac app's setting), shows in the menu bar only while someone is
+/// watching. `--self-test` prints what it would use and exits; it never prints a secret.
+@main
+enum HostMain {
+    static func main() {
+        if CommandLine.arguments.contains("--self-test") {
+            exit(SelfTest.run())
+        }
+        let app = NSApplication.shared
+        let delegate = MainActor.assumeIsolated { HostAppDelegate() }
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}
+
+struct HostError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
+enum HostInfo {
+    static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
+    }
+}
+
+@MainActor
+final class HostAppDelegate: NSObject, NSApplicationDelegate {
+    /// A connect without Screen Recording restarts the helper at most this often (macOS applies a
+    /// grant only to a new process); the app's recheck, which the user causes, waits less.
+    static let connectRestartSpacing: TimeInterval = 60
+    static let recheckRestartSpacing: TimeInterval = 10
+
+    private let log = HostLog.shared
+    private let awake = DisplayAwake()
+    private var status: HostStatusWriter!
+    private var service: ScreenHostService!
+    private var relay: HostRelay!
+    private var clipboard: ClipboardBridge!
+    private var statusItem: NSStatusItem?
+    private var heartbeat: Timer?
+    private var permissions = HostPermissions.current()
+    private let launchedAt = Date()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        HostDisplays.refreshNames()
+        status = HostStatusWriter(version: HostInfo.version)
+        log("Happier Screen \(HostInfo.version) started from \(Bundle.main.bundlePath); screen recording \(permissions.screen ? "on" : "off"), accessibility \(permissions.accessibility ? "on" : "off")")
+
+        let log = log
+        let awake = awake
+        nonisolated(unsafe) var bridge: ClipboardBridge?
+        let input = InputInjector(clipboard: { text in
+            DispatchQueue.main.async { MainActor.assumeIsolated { bridge?.set(text) } }
+        })
+        service = ScreenHostService(environment: .init(
+            hostVersion: HostInfo.version,
+            status: { (HostDisplays.all(), HostPermissions.current()) },
+            bounds: { HostDisplays.bounds($0) },
+            makeSource: { ScreenCapturer(log: { log($0) }) },
+            input: input,
+            viewerChanged: { [weak self] viewer in
+                if let viewer { awake.hold(for: viewer.clientName) } else { awake.release() }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.viewerChanged(viewer) } }
+            },
+            screenPermissionMissing: { [weak self] in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.restartForScreenRecording(reason: "a viewer asked to connect", spacing: Self.connectRestartSpacing) }
+                }
+            },
+            log: { log($0) }))
+        let service = service!
+        clipboard = ClipboardBridge(send: { text in service.sendToViewer(.clipboard(text)) })
+        bridge = clipboard
+
+        let writer = status!
+        relay = HostRelay(service: service, log: { log($0) }, stateChanged: { state in
+            writer.update {
+                switch state {
+                case .connecting: $0.relay = .connecting
+                case .registered: $0.relay = .registered; $0.problem = nil
+                case .failed(let problem): $0.relay = .failed; $0.problem = problem
+                }
+            }
+        })
+        relay.start()
+
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(recheck),
+                                                            name: Notification.Name(RemoteScreenHostStatus.recheckNotification), object: nil)
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { HostDisplays.refreshNames() }
+        }
+        heartbeat = Timer.scheduledTimer(withTimeInterval: RemoteScreenHostStatus.heartbeat, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        tick()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        awake.release()
+    }
+
+    /// Permissions as they are now; Accessibility changes apply to the running session.
+    private func tick() {
+        let now = HostPermissions.current()
+        if now != permissions {
+            log("permissions changed: screen recording \(now.screen ? "on" : "off"), accessibility \(now.accessibility ? "on" : "off")")
+            permissions = now
+            service.permissionsChanged(now)
+        }
+        status.update { $0.permissions = now }
+    }
+
+    /// The Mac app asks after the user may have changed a permission.
+    @objc private func recheck() {
+        tick()
+        if !permissions.screen { restartForScreenRecording(reason: "the Happier app asked to check again", spacing: Self.recheckRestartSpacing) }
+    }
+
+    /// A Screen Recording grant reaches only a new process: exit, and launchd starts a fresh one
+    /// (KeepAlive). Spaced out so a missing permission never turns into a restart loop.
+    private func restartForScreenRecording(reason: String, spacing: TimeInterval) {
+        guard Date().timeIntervalSince(launchedAt) >= spacing else {
+            log("screen recording still missing (\(reason)); started \(Int(spacing)) s ago at most, not restarting yet")
+            return
+        }
+        log("screen recording missing (\(reason)); restarting so a new grant takes effect")
+        relay.stop()
+        Task { @MainActor in
+            await service.stop(reason: "restarting")
+            exit(0)
+        }
+    }
+
+    private func viewerChanged(_ viewer: ScreenHostService.Viewer?) {
+        status.update { $0.viewer = viewer?.clientName }
+        if let viewer {
+            clipboard.start()
+            showIndicator(for: viewer)
+        } else {
+            clipboard.stop()
+            if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+            statusItem = nil
+        }
+    }
+
+    /// While someone watches, the menu bar says who, with a way to end it from the Mac.
+    private func showIndicator(for viewer: ScreenHostService.Viewer) {
+        let item = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = item
+        item.button?.image = NSImage(systemSymbolName: "rectangle.inset.filled.and.person.filled",
+                                     accessibilityDescription: "Someone is viewing this Mac with Happier")
+        item.button?.toolTip = "\(viewer.clientName) is viewing this Mac"
+        let menu = NSMenu()
+        let who = NSMenuItem(title: "\(viewer.clientName) is viewing this Mac", action: nil, keyEquivalent: "")
+        who.isEnabled = false
+        menu.addItem(who)
+        menu.addItem(.separator())
+        let end = NSMenuItem(title: "Disconnect", action: #selector(disconnectViewer), keyEquivalent: "")
+        end.target = self
+        menu.addItem(end)
+        item.menu = menu
+    }
+
+    @objc private func disconnectViewer() {
+        let service = service!
+        Task { await service.stop(reason: "closed on the Mac") }
+    }
+}
+
+/// `--self-test`: what the helper would run with, without connecting or prompting. Prints ids and
+/// states only; the token and keys are never printed.
+enum SelfTest {
+    static func run() -> Int32 {
+        var ok = true
+        func line(_ text: String) { print(text) }
+        line("Happier Screen \(HostInfo.version)")
+        line("bundle: \(Bundle.main.bundlePath)")
+        let home = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".happier")
+        do {
+            let credentials = try HostRelay.readCredentials(home: home)
+            line("credentials: ok, \(credentials)")
+        } catch {
+            ok = false
+            line("credentials: \((error as? RemoteScreenHostCredentials.Failure)?.description ?? String(describing: error))")
+        }
+        let permissions = HostPermissions.current()
+        line("screen recording: \(permissions.screen ? "granted" : "not granted")")
+        line("accessibility: \(permissions.accessibility ? "granted" : "not granted")")
+        let displays = HostDisplays.all()
+        for display in displays {
+            line("display \(display.id)\(display.main ? " (main)" : ""): \(Int(display.width))×\(Int(display.height)) pt @\(display.scale)x")
+        }
+        if displays.isEmpty { line("displays: none") }
+        let statusURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: HostStatusWriter.appGroup)
+        line("status file: \(statusURL.map { $0.appending(path: RemoteScreenHostStatus.folder).appending(path: RemoteScreenHostStatus.fileName).path } ?? "no App Group container")")
+        line("log: \(HostLog.shared.url.path)")
+        let codecs = ScreenSelfCheck.h264Levels()
+        line("WebRTC H.264: \(codecs.isEmpty ? "missing" : codecs.joined(separator: ", "))")
+        if codecs.isEmpty { ok = false }
+        line(ok ? "self-test: ok" : "self-test: problems above")
+        return ok ? 0 : 1
+    }
+}

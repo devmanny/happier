@@ -376,6 +376,48 @@ describe('createClaudeUnifiedInputArbiter', () => {
     expect(onInjectionFailure).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['mid-turn steer', 'running', 'steer', '/mcp'],
+    ['idle new turn', 'idle', 'send', '/mcp'],
+  ] as const)('refuses a panel-only slash command before writing it (%s) and keeps delivering later input', async (_label, turnState, pendingProviderAction, panelMessage) => {
+    // Claude Code 2.1.322 opens `/mcp` as an interactive panel, even mid-turn, and writes no
+    // transcript row on open, Esc or the next prompt (incident cmw9m36zc, 11 nov 2026), so its
+    // delivery could never be accepted and every later row waited behind it.
+    const injectedTexts: string[] = [];
+    const onInjectionFailure = vi.fn(async () => ({ action: 'claimed_pending_delivery' as const }));
+    const arbiter = createClaudeUnifiedInputArbiter({
+      nowMs: () => 10_000,
+      quietPeriodMs: 0,
+      injectPrompt: vi.fn(async (batch) => {
+        injectedTexts.push(batch.message);
+        return { status: 'injected' as const, at: 10_000, bytesWritten: batch.message.length };
+      }),
+      evaluateInFlightSteer: async () => ({ steer: true, turnLikelyEnded: false }),
+      resolvePromptDeliveryState: (batch) => (injectedTexts.includes(batch.message) ? 'accepted' : 'pending'),
+      onInjectionFailure,
+    });
+
+    arbiter.observeLifecycle({ type: 'turn_state', state: turnState, observedAtMs: 10_000 });
+    arbiter.observeLifecycle({ type: 'output', observedAtMs: 10_000 });
+    await arbiter.enqueueUiMessage({
+      message: panelMessage, origin: { kind: 'ui_pending' }, userMessageLocalIds: ['panel-row'], pendingProviderAction,
+    });
+    await arbiter.enqueueUiMessage({
+      message: 'later prompt', origin: { kind: 'ui_pending' }, userMessageLocalIds: ['later-row'], pendingProviderAction,
+    });
+    await arbiter.drainWhenSafe();
+
+    expect(onInjectionFailure).toHaveBeenCalledTimes(1);
+    expect(onInjectionFailure).toHaveBeenCalledWith(expect.objectContaining({
+      failureState: 'failed_terminal',
+      batch: expect.objectContaining({ userMessageLocalIds: ['panel-row'] }),
+      result: expect.objectContaining({ reason: 'unsupported_command', phase: 'before_write', duplicateRisk: 'none' }),
+    }));
+    expect(injectedTexts).toEqual(['later prompt']);
+
+    await arbiter.dispose();
+  });
+
   it('keeps an ambiguous after-enter attempt available for later exact provider acceptance', async () => {
     const acceptedLocalIds: string[] = [];
     const onInjectionFailure = vi.fn(async () => ({ action: 'claimed_pending_delivery' as const }));
@@ -455,6 +497,7 @@ describe('createClaudeUnifiedInputArbiter', () => {
     expect(onProviderAcceptancePending).toHaveBeenCalledWith(
       expect.objectContaining({ userMessageLocalIds: ['after-write-local'] }),
       expect.objectContaining({ acceptedAs: 'new_turn' }),
+      10_000,
     );
     expect(onInjectionFailure).toHaveBeenCalledWith(expect.objectContaining({
       failureState: 'failed_ambiguous',
@@ -611,6 +654,84 @@ describe('createClaudeUnifiedInputArbiter', () => {
 
     await arbiter.dispose();
   });
+
+  it.each(['during', 'after'] as const)(
+    'stops holding later prompts once the turn a submitted prompt started ends without exact evidence (turn started %s injection)',
+    async (turnStart) => {
+      // Veta session cmwgooqdw70e1qh01cv3p73v5, 7–8 Dec 2026: Claude answered a prompt whose text it
+      // recorded differently, so exact evidence never came; the head held every later row for 16 h.
+      const failures: Array<Readonly<{ localIds: readonly string[]; failureState: string }>> = [];
+      const injected: string[] = [];
+      const acceptedLocalIds: string[] = [];
+      let arbiter: ReturnType<typeof createClaudeUnifiedInputArbiter> | null = null;
+      arbiter = createClaudeUnifiedInputArbiter({
+        nowMs: () => 10_000,
+        quietPeriodMs: 0,
+        injectPrompt: vi.fn(async (batch: Readonly<{ message: string }>) => {
+          injected.push(batch.message);
+          // Claude's UserPromptSubmit opens the turn while the injector still verifies the composer.
+          if (turnStart === 'during' && injected.length === 1) {
+            arbiter?.observeLifecycle({ type: 'turn_state', state: 'running', observedAtMs: 10_000 });
+          }
+          return { status: 'injected' as const, at: 10_000, bytesWritten: batch.message.length };
+        }),
+        onInjectionFailure: vi.fn(async ({ batch, failureState }) => {
+          failures.push({ localIds: batch.userMessageLocalIds ?? [], failureState });
+          return { action: 'surfaced_runtime_issue' as const };
+        }),
+        onPromptAccepted: (batch) => {
+          acceptedLocalIds.push(...(batch.userMessageLocalIds ?? []));
+        },
+      });
+
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle', observedAtMs: 10_000 });
+      arbiter.observeLifecycle({ type: 'output', observedAtMs: 10_000 });
+      await arbiter.enqueueUiMessage({
+        message: 'report Claude records differently',
+        origin: { kind: 'ui_pending' },
+        userMessageLocalIds: ['uncorrelated'],
+      });
+      await arbiter.drainWhenSafe();
+      if (turnStart === 'after') {
+        // A turn end before this prompt opened a turn says nothing about it.
+        arbiter.observeLifecycle({ type: 'turn_state', state: 'idle', observedAtMs: 10_000 });
+        await arbiter.drainWhenSafe();
+        expect(failures).toEqual([]);
+        expect(arbiter.snapshot().providerAcceptancePendingCount).toBe(1);
+        arbiter.observeLifecycle({ type: 'turn_state', state: 'running', observedAtMs: 10_000 });
+      }
+      const backpressuredVersion = arbiter.snapshot().pendingQueuePumpStateVersion;
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'finalizing', observedAtMs: 10_000 });
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle', observedAtMs: 10_000 });
+
+      await vi.waitFor(() => {
+        expect(failures).toEqual([{ localIds: ['uncorrelated'], failureState: 'failed_ambiguous' }]);
+      });
+      expect(arbiter.snapshot()).toMatchObject({
+        queuedCount: 0,
+        providerAcceptancePendingCount: 0,
+        terminalCustodyCount: 1,
+      });
+      // The pending-queue pump parks on this version until the backpressure state changes.
+      expect(arbiter.snapshot().pendingQueuePumpStateVersion).not.toBe(backpressuredVersion);
+
+      await arbiter.enqueueUiMessage({
+        message: 'the next row',
+        origin: { kind: 'ui_pending' },
+        userMessageLocalIds: ['next-row'],
+      });
+      await arbiter.drainWhenSafe();
+      expect(injected).toEqual(['report Claude records differently', 'the next row']);
+
+      // Exact evidence that arrives late still settles the row as delivered.
+      await expect(arbiter.confirmPromptAcceptedByProviderIf(
+        (batch) => batch.userMessageLocalIds?.includes('uncorrelated') === true,
+      )).resolves.toBe(true);
+      expect(acceptedLocalIds).toEqual(['uncorrelated']);
+
+      await arbiter.dispose();
+    },
+  );
 
   it('keeps an ordinary submitted prompt awaiting exact acceptance across compaction completion', async () => {
     const acceptedLocalIds: string[] = [];
@@ -828,4 +949,86 @@ describe('createClaudeUnifiedInputArbiter', () => {
     expect(onInjectionFailure).not.toHaveBeenCalled();
     await arbiter.dispose();
   });
+
+  // Characterization (passes on arrival): the user-authorized Clear Terminal Draft relies on this
+  // wake to re-deliver the held batch itself; clients must not Retry the blocked row.
+  it('notifyTerminalComposerCleared re-drives a draft-deferred head batch immediately', async () => {
+    vi.useFakeTimers();
+    const injectPrompt = vi.fn()
+      .mockResolvedValueOnce({ status: 'deferred' as const, reason: 'user_typing', retryAfterMs: 30_000 })
+      .mockResolvedValue({ status: 'injected' as const, at: 0, bytesWritten: 10 });
+    const arbiter = createClaudeUnifiedInputArbiter({ quietPeriodMs: 0, injectPrompt });
+    try {
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      arbiter.observeLifecycle({ type: 'output' });
+      await arbiter.enqueueUiMessage({
+        message: 'held batch', origin: { kind: 'ui_pending' }, userMessageLocalIds: ['blocked-row'],
+      });
+      await arbiter.drainWhenSafe();
+      expect(injectPrompt).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(injectPrompt).toHaveBeenCalledTimes(1);
+
+      arbiter.notifyTerminalComposerCleared();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(injectPrompt).toHaveBeenCalledTimes(2);
+      expect(injectPrompt.mock.calls[1]?.[0]).toMatchObject({ userMessageLocalIds: ['blocked-row'] });
+    } finally {
+      await arbiter.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { composer: 'holds the interrupted prompt', promptBack: true },
+    { composer: 'is empty', promptBack: false },
+  ])('after Send now, sends again the prompt of the interrupted turn when Claude\'s composer $composer', async ({ promptBack }) => {
+    // Claude Code 2.1.326: an Escape before Claude answers drops the turn and puts its prompt back
+    // in the composer; the guard then clears it, so only a resend gets it to the agent.
+    const injected: string[] = [];
+    const isPromptBackInComposer = vi.fn(async (message: string) => promptBack && message === 'original prompt');
+    const arbiter = createClaudeUnifiedInputArbiter<Record<string, never>>({
+      quietPeriodMs: 0,
+      injectPrompt: async (batch) => {
+        injected.push(batch.message);
+        return { status: 'injected', at: Date.now(), bytesWritten: batch.message.length };
+      },
+      interruptActiveTurn: vi.fn(async () => {}),
+      isPromptBackInComposer,
+    });
+    try {
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      arbiter.observeLifecycle({ type: 'output' });
+      await arbiter.enqueueUiMessage({
+        message: 'original prompt', mode: {}, origin: { kind: 'ui_pending' }, userMessageLocalIds: ['original'],
+      });
+      await arbiter.drainWhenSafe();
+      await arbiter.confirmPromptAcceptedByProviderIf((batch) => batch.message === 'original prompt');
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'running' });
+
+      await arbiter.enqueueUiMessage({
+        message: 'send now prompt', mode: {}, origin: { kind: 'ui_pending' },
+        pendingProviderAction: 'interrupt_and_send', userMessageLocalIds: ['send-now'],
+      });
+      await arbiter.drainWhenSafe();
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      await arbiter.drainWhenSafe();
+      expect(injected).toEqual(['original prompt', 'send now prompt']);
+
+      await arbiter.confirmPromptAcceptedByProviderIf((batch) => batch.message === 'send now prompt');
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'running' });
+      await arbiter.drainWhenSafe();
+      expect(injected).toEqual(['original prompt', 'send now prompt']);
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      await arbiter.drainWhenSafe();
+
+      expect(injected).toEqual(promptBack
+        ? ['original prompt', 'send now prompt', 'original prompt']
+        : ['original prompt', 'send now prompt']);
+    } finally {
+      await arbiter.dispose();
+    }
+  });
 });
+

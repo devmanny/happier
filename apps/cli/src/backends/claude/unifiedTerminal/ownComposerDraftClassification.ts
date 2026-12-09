@@ -1,4 +1,4 @@
-import type { ClaudeScreenState } from './tuiControls/screenState';
+import { isClaudeScreenReadyForInput, type ClaudeScreenState } from './tuiControls/screenState';
 import { isClaudeComposerCaptureStyleUnavailablePlaceholderCandidate } from './tuiControls/composerCaptureClassification';
 import { hasClaudeUnifiedVisibleDialog } from './tuiControls/dialogRegistry';
 import { isControllerTypedSlashCommandResidue } from './tuiControls/slashControls';
@@ -45,4 +45,18 @@ export function classifyClaudeOwnComposerDraft(params: Readonly<{
     return 'capture_style_unavailable';
   }
   return 'foreign';
+}
+
+/**
+ * Whether Claude shows its prompt again: an idle interactive composer that is empty, or that holds
+ * text we wrote. An Escape before Claude answers drops the turn and puts its prompt back in the
+ * composer, with no Stop hook and no transcript row (Claude Code 2.1.326), so our own text there
+ * ends the turn like the empty prompt does. A draft we did not write never does.
+ */
+export function isClaudeTurnEndedOnScreen(params: Readonly<{
+  screen: ClaudeScreenState;
+  rawText: string;
+  ownComposerTexts: Readonly<{ matches: (draft: string) => boolean }>;
+}>): boolean {
+  return isClaudeScreenReadyForInput(params.screen) || classifyClaudeOwnComposerDraft(params) === 'own';
 }
