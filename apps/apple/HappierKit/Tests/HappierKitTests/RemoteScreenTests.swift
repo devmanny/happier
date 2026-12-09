@@ -331,6 +331,16 @@ import Testing
         #expect(RemoteScreenKeymap.modifier(forKeyCode: 0x00) == nil)
     }
 
+    @Test func aTypedLetterWithToolbarModifiersBecomesItsKey() {
+        // ⌘ held from the toolbar, then "c" on the touch keyboard: the Mac needs the key, not text.
+        #expect(RemoteScreenKeymap.keyCode(forCharacter: "c") == RemoteScreenKeymap.Key.c)
+        #expect(RemoteScreenKeymap.keyCode(forCharacter: "Q") == RemoteScreenKeymap.Key.q)
+        #expect(RemoteScreenKeymap.keyCode(forCharacter: "1") == 0x12)
+        #expect(RemoteScreenKeymap.keyCode(forCharacter: "0") == 0x1D)
+        #expect(RemoteScreenKeymap.keyCode(forCharacter: " ") == RemoteScreenKeymap.Key.space)
+        #expect(RemoteScreenKeymap.keyCode(forCharacter: "é") == nil)
+    }
+
     @Test func splitsTypedTextIntoTextAndKeys() {
         #expect(RemoteScreenKeymap.typing("hola\nñ\tx") == [
             .text("hola"), .key(RemoteScreenKeymap.Key.returnKey), .text("ñ"), .key(RemoteScreenKeymap.Key.tab), .text("x"),

@@ -30,6 +30,21 @@ public enum RemoteScreenKeymap {
     /// The Mac key code at a HID usage (page 7, keyboard), or nil for keys the Mac has no code for.
     public static func macKeyCode(hidUsage: Int) -> UInt16? { hidToMac[hidUsage] }
 
+    /// The key a letter, digit or space is on (US positions), for a character typed on a touch
+    /// keyboard while toolbar modifiers are held: ⌘ then "c" is the key, not the text "c".
+    public static func keyCode(forCharacter character: Character) -> UInt16? {
+        guard let scalar = character.lowercased().unicodeScalars.first, character.unicodeScalars.count == 1, scalar.isASCII else { return nil }
+        let value = Int(scalar.value)
+        let usage: Int? = switch scalar {
+        case "a"..."z": 0x04 + value - Int(UnicodeScalar("a").value)
+        case "1"..."9": 0x1E + value - Int(UnicodeScalar("1").value)
+        case "0": 0x27
+        case " ": 0x2C
+        default: nil
+        }
+        return usage.flatMap(macKeyCode(hidUsage:))
+    }
+
     /// The modifier a key code is (left and right alike), or nil for ordinary keys.
     public static func modifier(forKeyCode code: UInt16) -> RemoteScreenModifiers? { modifierKeys[code] }
 
