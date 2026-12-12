@@ -5,13 +5,19 @@ import HappierScreenKit
 
 /// Happier Screen: the helper that lets Happier on another device see and control this Mac
 /// (planes/pantalla-remota.md). Lives in `Happier.app/Contents/Helpers`, runs as the user's
-/// LaunchAgent (registered by the Mac app's setting), shows in the menu bar only while someone is
-/// watching. `--self-test` prints what it would use and exits; it never prints a secret.
+/// LaunchAgent (which it registers itself when the Mac app's setting asks: `AgentControl`), shows
+/// in the menu bar only while someone is watching. `--self-test` prints what it would use and
+/// exits; it never prints a secret.
 @main
 enum HostMain {
     static func main() {
         if CommandLine.arguments.contains("--self-test") {
             exit(SelfTest.run())
+        }
+        // Only the instance launchd runs as the agent serves the screen. One the Mac app opened
+        // applies its request to turn the agent on or off and quits.
+        if !RemoteScreenAgent.isAgentInstance(xpcServiceName: ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]) {
+            exit(AgentControl.run())
         }
         let app = NSApplication.shared
         let delegate = MainActor.assumeIsolated { HostAppDelegate() }

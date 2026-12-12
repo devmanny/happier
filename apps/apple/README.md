@@ -348,8 +348,14 @@ displaces the old.
 
 **Happier Screen** (`HappierScreenHost/`, bundle id `com.devmanny.happier.screenhost`) lives in
 `Happier.app/Contents/Helpers` and runs as the user's LaunchAgent
-(`Contents/Library/LaunchAgents/com.devmanny.happier.screenhost.plist`, registered with
-`SMAppService.agent`, `KeepAlive`). It is outside the sandbox (it captures the screen with
+(`Contents/Library/LaunchAgents/com.devmanny.happier.screenhost.plist` inside the helper itself,
+`KeepAlive`). The helper registers that agent with `SMAppService.agent`, not the app: macOS refuses
+an unsandboxed program from a sandboxed app ("SMAppService target executable must be sandboxed
+because the app is sandboxed"). Settings › Remote Screen writes `RemoteScreen/agent-request.json`
+(enable, disable or check) in the App Group and opens a new instance of the helper; an instance
+launchd didn't start as the agent (its `XPC_SERVICE_NAME` isn't the agent's label) applies the
+request, writes `RemoteScreen/agent-state.json` with the agent's status and any error, and quits.
+It is outside the sandbox (it captures the screen with
 ScreenCaptureKit and posts HID-level `CGEvent`s) with the hardened runtime. It adds no secret of its
 own: it reads the CLI's `~/.happier/settings.json` and `servers/<id>/access.key` at runtime, never
 logs them, and says plainly in its log when `access.key` has a shape it doesn't know. While someone

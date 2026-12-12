@@ -56,13 +56,6 @@ targets:
       - path: Happier
       # Shared with the widget extension (the reading aloud's Live Activity).
       - path: Shared
-      # The remote-screen helper's LaunchAgent, registered by the Mac app with SMAppService.
-      - path: HappierScreenHost/LaunchAgent/com.devmanny.happier.screenhost.plist
-        destinationFilters: [macOS]
-        buildPhase:
-          copyFiles:
-            destination: wrapper
-            subpath: Contents/Library/LaunchAgents
     dependencies:
       - package: HappierKit
       - package: HappierScreenKit
@@ -157,6 +150,13 @@ targets:
     sources:
       - path: HappierScreenHost
         excludes: [LaunchAgent]
+      # Its LaunchAgent, which it registers itself: macOS refuses an unsandboxed program from the
+      # sandboxed Mac app (RemoteScreenAgent).
+      - path: HappierScreenHost/LaunchAgent/com.devmanny.happier.screenhost.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
     dependencies:
       - package: HappierKit
       - package: HappierScreenKit

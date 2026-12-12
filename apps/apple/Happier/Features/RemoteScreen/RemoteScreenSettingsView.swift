@@ -53,25 +53,41 @@ struct RemoteScreenSettingsView: View {
 
 #if os(macOS)
 /// Allowing others to view and control this Mac: the helper's LaunchAgent and its two permissions.
+/// The helper registers the agent itself (macOS refuses it from this sandboxed app): this section
+/// leaves it a request and opens it, then reads its answer (`RemoteScreenAgent`).
 private struct ThisMacSection: View {
-    static let agent = SMAppService.agent(plistName: "com.devmanny.happier.screenhost.plist")
     static let screenRecordingPane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
     static let accessibilityPane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
-    @State private var agentStatus = Self.agent.status
+    @State private var agent: RemoteScreenAgent.State?
+    @State private var pending: RemoteScreenAgent.Request?
+    @State private var openError: String?
     @State private var host: RemoteScreenHostStatus?
     @State private var problem: String?
 
     private var helperURL: URL { Bundle.main.bundleURL.appending(path: "Contents/Helpers/Happier Screen.app") }
+    private var folder: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AttentionSnapshot.appGroup)?
+            .appending(path: RemoteScreenHostStatus.folder)
+    }
+
+    /// What the helper last reported, or what the user just asked for while it answers.
+    private var isOn: Bool {
+        switch pending?.action {
+        case .enable?: true
+        case .disable?: false
+        case .check?, nil: agent?.isOn ?? false
+        }
+    }
 
     private var allowed: Binding<Bool> {
-        Binding(get: { agentStatus == .enabled || agentStatus == .requiresApproval }, set: { setAllowed($0) })
+        Binding(get: { isOn }, set: { send($0 ? .enable : .disable) })
     }
 
     var body: some View {
         Section {
             Toggle("Allow Viewing and Controlling This Mac", isOn: allowed)
-            if agentStatus == .requiresApproval {
+            if agent?.status == .requiresApproval {
                 LabeledContent("Needs Approval") {
                     Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
                 }
@@ -85,13 +101,18 @@ private struct ThisMacSection: View {
             Text("Happier Screen runs in the background while this is on. Your other devices signed in to this account can then see this Mac's screen and control it; the menu bar shows when one does.")
         }
         .task {
+            send(.check)
             while !Task.isCancelled {
                 reload()
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: pending == nil ? .seconds(2) : .milliseconds(300))
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in recheck() }
-        if agentStatus == .enabled || agentStatus == .requiresApproval {
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // The user may have changed a permission, or the agent in Login Items.
+            recheck()
+            send(.check)
+        }
+        if isOn {
             Section {
                 LabeledContent("Happier Screen") { Text(helperState) }
                 if let reason = host?.problem, host?.isFresh() == true {
@@ -143,22 +164,56 @@ private struct ThisMacSection: View {
         }
     }
 
-    private func setAllowed(_ allowed: Bool) {
-        problem = nil
+    /// Leaves the helper a request and opens a new instance of it (a sandboxed app can't pass it
+    /// arguments); `reload` picks up the answer. A check never replaces a request still in flight.
+    private func send(_ action: RemoteScreenAgent.Request.Action) {
+        if action == .check, pending != nil { return }
+        guard let folder else {
+            problem = String(localized: "Happier can't reach its shared folder.")
+            return
+        }
+        let request = RemoteScreenAgent.Request(action: action)
         do {
-            if allowed { try Self.agent.register() } else { try Self.agent.unregister() }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try RemoteScreenAgent.encode(request).write(to: folder.appending(path: RemoteScreenAgent.requestFileName), options: .atomic)
         } catch {
             problem = error.localizedDescription
+            return
         }
-        agentStatus = Self.agent.status
-        if allowed, agentStatus == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        if action != .check { problem = nil }
+        pending = request
+        openError = nil
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        let openError = $openError
+        NSWorkspace.shared.openApplication(at: helperURL, configuration: configuration) { _, error in
+            // Shown only if the helper never answers: an instance that quits right away may still
+            // be reported as a failed launch.
+            guard let text = error?.localizedDescription else { return }
+            Task { @MainActor in openError.wrappedValue = text }
+        }
     }
 
     private func reload() {
-        agentStatus = Self.agent.status
-        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AttentionSnapshot.appGroup)?
-            .appending(path: RemoteScreenHostStatus.folder).appending(path: RemoteScreenHostStatus.fileName),
-              let data = try? Data(contentsOf: url) else {
+        if let data = folder.flatMap({ try? Data(contentsOf: $0.appending(path: RemoteScreenAgent.stateFileName)) }),
+           let state = try? RemoteScreenAgent.decode(RemoteScreenAgent.State.self, from: data) {
+            agent = state
+        }
+        if let request = pending {
+            if agent?.answering == request.id {
+                pending = nil
+                if request.action != .check { problem = agent?.problem }
+                if request.action == .enable, agent?.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            } else if Date().timeIntervalSince(request.requestedAt) > RemoteScreenAgent.answerTimeout {
+                pending = nil
+                if request.action != .check {
+                    problem = String(localized: "Happier Screen didn't answer.") + (openError.map { " \($0)" } ?? "")
+                }
+            }
+        }
+        guard let data = folder.flatMap({ try? Data(contentsOf: $0.appending(path: RemoteScreenHostStatus.fileName)) }) else {
             host = nil
             return
         }

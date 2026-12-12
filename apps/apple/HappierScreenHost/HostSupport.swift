@@ -44,6 +44,11 @@ final class HostLog: @unchecked Sendable {
             }
         }
     }
+
+    /// Waits for the lines already logged to reach the file (before a short-lived instance exits).
+    func flush() {
+        queue.sync {}
+    }
 }
 
 /// Screen Recording and Accessibility as this process has them. Neither call prompts.

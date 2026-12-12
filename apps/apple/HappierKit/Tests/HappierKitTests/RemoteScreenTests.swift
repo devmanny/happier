@@ -495,4 +495,36 @@ import Testing
         #expect(!decoded.isFresh(at: now.addingTimeInterval(RemoteScreenHostStatus.heartbeat * 3)))
         #expect(RemoteScreenHostStatus.fileName == "host-status.json")
     }
+
+    // MARK: - Turning the helper's LaunchAgent on and off
+
+    /// launchd runs the agent with its label in `XPC_SERVICE_NAME`; a copy the app opens through
+    /// Launch Services gets `application.<bundle id>.…` and only applies the app's request.
+    @Test func onlyTheLaunchdInstanceServesTheScreen() {
+        #expect(RemoteScreenAgent.isAgentInstance(xpcServiceName: "com.devmanny.happier.screenhost"))
+        #expect(RemoteScreenAgent.isAgentInstance(xpcServiceName: "com.devmanny.happier.screenhost.manual"))
+        #expect(!RemoteScreenAgent.isAgentInstance(xpcServiceName: "application.com.devmanny.happier.screenhost.5842.5843"))
+        #expect(!RemoteScreenAgent.isAgentInstance(xpcServiceName: "com.devmanny.happier.screenhostile"))
+        #expect(!RemoteScreenAgent.isAgentInstance(xpcServiceName: "0"))
+        #expect(!RemoteScreenAgent.isAgentInstance(xpcServiceName: nil))
+    }
+
+    @Test func theHelperOnlyActsOnARequestTheAppJustMade() throws {
+        let now = Date(timeIntervalSince1970: 1_765_300_000)
+        let request = RemoteScreenAgent.Request(action: .enable, requestedAt: now)
+        let decoded = try RemoteScreenAgent.decode(RemoteScreenAgent.Request.self, from: RemoteScreenAgent.encode(request))
+        #expect(decoded == request)
+        #expect(decoded.isFresh(at: now.addingTimeInterval(RemoteScreenAgent.requestMaxAge)))
+        #expect(!decoded.isFresh(at: now.addingTimeInterval(RemoteScreenAgent.requestMaxAge + 1)))
+    }
+
+    @Test func theSwitchIsOnWhileLaunchdRunsTheHelperOrWaitsForApproval() throws {
+        let answer = RemoteScreenAgent.State(status: .requiresApproval, answering: UUID(), problem: nil,
+                                             updatedAt: Date(timeIntervalSince1970: 1_765_300_000))
+        #expect(try RemoteScreenAgent.decode(RemoteScreenAgent.State.self, from: RemoteScreenAgent.encode(answer)) == answer)
+        #expect(answer.isOn)
+        #expect(RemoteScreenAgent.State(status: .enabled, answering: nil, problem: nil).isOn)
+        #expect(!RemoteScreenAgent.State(status: .notRegistered, answering: nil, problem: nil).isOn)
+        #expect(!RemoteScreenAgent.State(status: .notFound, answering: nil, problem: "Operation not permitted").isOn)
+    }
 }
