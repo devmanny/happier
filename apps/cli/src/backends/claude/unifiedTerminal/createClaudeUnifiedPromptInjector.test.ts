@@ -715,6 +715,23 @@ describe('createClaudeUnifiedPromptInjector', () => {
       expect(injectUserPrompt).not.toHaveBeenCalled();
     });
 
+    it('keeps the prompt untyped while Claude generates with text already in the composer', async () => {
+      // Kelpi voz, 12 Dec 2026 (runner pid 26938): an unsubmitted prompt stayed in Claude's composer
+      // while a long turn ran. The guard cannot clear it mid-turn (Escape interrupts), so each later
+      // prompt was typed after it and the composer piled up five unsent copies of the message.
+      const injectUserPrompt = vi.fn().mockResolvedValue({ status: 'injected', at: 1, bytesWritten: 5 });
+      const injector = createClaudeUnifiedPromptInjector({
+        inputInjection: { hostKind: 'tmux', injectUserPrompt },
+        composerDraftGuard: async () => ({ status: 'generating', draftLength: 195 }),
+        createNonce: () => 'nonce-1',
+      });
+
+      await expect(
+        injector.injectPrompt({ message: 'next prompt', origin: { kind: 'ui_pending', clientId: 'c1' } }),
+      ).resolves.toMatchObject({ status: 'deferred', reason: 'terminal_busy' });
+      expect(injectUserPrompt).not.toHaveBeenCalled();
+    });
+
     it('proceeds unchanged on no_draft, generating, and capture_failed guard outcomes', async () => {
       for (const guard of [
         { status: 'no_draft' as const },

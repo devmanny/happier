@@ -332,6 +332,18 @@ export function createClaudeUnifiedPromptInjector<Mode = unknown>(opts: Readonly
             blocker: resolveDraftGuardBlocker(guard) ?? undefined,
           };
         }
+        if (guard.status === 'generating' && (guard.draftLength ?? 0) > 0) {
+          // The guard never clears mid-turn (Escape would interrupt it), so typing now would append
+          // this prompt to the text already there and staging could never verify it (Kelpi voz,
+          // 12 Dec 2026: five unsent copies piled up). Wait for the turn end, where the guard clears
+          // an own leftover and a user draft still defers.
+          return {
+            status: 'deferred',
+            reason: 'terminal_busy',
+            retryAfterMs: DRAFT_GUARD_RETRY_MS,
+            blocker: { kind: 'terminal_busy', source: 'readiness', detail: 'generating_with_composer_text' },
+          };
+        }
         // Wake Pending only when this pass ends a draft deferral episode or removed an own leftover.
         // A clean pass with nothing deferred has nothing to wake, and the host write below can
         // still defer (pane not quiet yet): an unconditional wake re-ran the paused pump at once,
