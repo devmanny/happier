@@ -23,6 +23,7 @@ import { evaluateTmuxPaneLiveness } from './paneLiveness';
 import { TmuxUtilities, type TmuxSpawnOptions, type TmuxSpawnResult } from './TmuxUtilities';
 import { TerminalHostCreationError } from '../terminal/host/errors';
 import { pasteTextViaTmuxBuffer } from './typeText';
+import { terminalPromptSubmitSections } from '../terminalHost/promptSubmitSections';
 import type { TmuxCommandResult, TmuxControlSequence } from './types';
 import { createTmuxTerminalHostHandle } from './hostHandle';
 import { formatTmuxSessionIdentifier } from './identifiers';
@@ -298,46 +299,53 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
         }
       }
 
-      if (input.images?.length) {
-        return submitTerminalPromptImages({
-          input, handle, port: createControlPort(handle), codec: params?.promptSubmitVerification?.imageStaging, now,
+      const submitSection = terminalPromptSubmitSections.open(handle);
+      let typed: Awaited<ReturnType<typeof pasteTextViaTmuxBuffer>>;
+      try {
+        if (input.images?.length) {
+          return await submitTerminalPromptImages({
+            input, handle, port: createControlPort(handle), codec: params?.promptSubmitVerification?.imageStaging, now, submitSection,
+          });
+        }
+        typed = await pasteTextViaTmuxBuffer({
+          submitSection,
+          target: targetFromHandle(handle),
+          text: input.text,
+          signal: input.signal,
+          resolveDeliveryState: input.resolveDeliveryState,
+          bufferName: createTmuxPromptBufferName(),
+          submitDelayMs: resolveTmuxPromptSubmitDelayMs(environment),
+          postSubmitSettleMs: resolveTmuxPromptSubmitDelayMs(environment),
+          timeoutMs: input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
+          wait,
+          ...(params?.promptSubmitVerification?.shouldVerifyAfterSubmit(input.text)
+            ? {
+                verifyStagedBeforeSubmit: async ({ text }) => (
+                  params.promptSubmitVerification?.verifyBeforeSubmitStaging
+                  ?? params.promptSubmitVerification?.verifyAfterSubmit
+                )?.({
+                  promptText: text,
+                  screenText: normalizeCapturedScreen(await handleTmux.captureCurrentInput(targetFromHandle(handle))),
+                }) ?? false,
+                verifyAfterSubmit: async ({ text }) => params.promptSubmitVerification?.verifyAfterSubmit({
+                  promptText: text,
+                  screenText: normalizeCapturedScreen(await handleTmux.captureCurrentInput(targetFromHandle(handle))),
+                }) ?? false,
+              }
+            : {}),
+          executor: (args, options) => handleTmux.executeTmuxCommand(
+            [...args],
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            options?.stdin,
+            options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : undefined,
+          ),
         });
+      } finally {
+        submitSection.close();
       }
-      const typed = await pasteTextViaTmuxBuffer({
-        target: targetFromHandle(handle),
-        text: input.text,
-        signal: input.signal,
-        resolveDeliveryState: input.resolveDeliveryState,
-        bufferName: createTmuxPromptBufferName(),
-        submitDelayMs: resolveTmuxPromptSubmitDelayMs(environment),
-        postSubmitSettleMs: resolveTmuxPromptSubmitDelayMs(environment),
-        timeoutMs: input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
-        wait,
-        ...(params?.promptSubmitVerification?.shouldVerifyAfterSubmit(input.text)
-          ? {
-              verifyStagedBeforeSubmit: async ({ text }) => (
-                params.promptSubmitVerification?.verifyBeforeSubmitStaging
-                ?? params.promptSubmitVerification?.verifyAfterSubmit
-              )?.({
-                promptText: text,
-                screenText: normalizeCapturedScreen(await handleTmux.captureCurrentInput(targetFromHandle(handle))),
-              }) ?? false,
-              verifyAfterSubmit: async ({ text }) => params.promptSubmitVerification?.verifyAfterSubmit({
-                promptText: text,
-                screenText: normalizeCapturedScreen(await handleTmux.captureCurrentInput(targetFromHandle(handle))),
-              }) ?? false,
-            }
-          : {}),
-        executor: (args, options) => handleTmux.executeTmuxCommand(
-          [...args],
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          options?.stdin,
-          options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : undefined,
-        ),
-      });
 
       if (!typed.success) {
         const reason = typed.reason === 'verification_failed' || typed.reason === 'submit_failed' || typed.reason === 'timeout'
@@ -358,6 +366,7 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
       };
     },
     async interruptTurn(handle): Promise<void> {
+      await terminalPromptSubmitSections.requestInterrupt(handle);
       const success = await tmuxForHandle(handle).sendKeys('Escape', targetFromHandle(handle));
       if (!success) throw new Error('Failed to interrupt tmux terminal host');
     },

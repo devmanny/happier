@@ -34,6 +34,7 @@ import {
   resolveTerminalPromptSubmissionFailure,
   runTerminalPromptSubmission,
 } from '../terminalHost/promptSubmitVerification';
+import { terminalPromptSubmitSections } from '../terminalHost/promptSubmitSections';
 
 const DEFAULT_STARTUP_ACTION_TIMEOUT_MS = 60_000;
 const MAX_LIVENESS_SCREEN_DUMP_CHARS = 2_000;
@@ -615,88 +616,95 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
           observedAt: now(),
         });
       }
-      if (input.images?.length) {
-        return submitTerminalPromptImages({
-          input, handle, port: createControlPort({ ...handle, paneId }), codec: params.promptSubmitVerification?.imageStaging, now,
-        });
-      }
+      const submitSection = terminalPromptSubmitSections.open(handle);
+      let submission: Awaited<ReturnType<typeof runTerminalPromptSubmission>>;
       try {
-        await actions.pasteText({
-          zellijBinary: params.zellijBinary,
-          env: baseEnv(params.socketDir, handle.sessionName),
-          paneId,
-          text: textToWrite,
-          timeoutMs: remainingForWrite,
-        });
-      } catch (error) {
-        return failedInjectionResult({
-          handle,
-          reason: isZellijActionTimeoutError(error) ? 'timeout' : 'write_failed',
-          phase: 'during_write',
-          duplicateRisk: 'possible',
-          recoverable: true,
-          observedAt: now(),
-        });
-      }
+        if (input.images?.length) {
+          return await submitTerminalPromptImages({
+            input, handle, port: createControlPort({ ...handle, paneId }), codec: params.promptSubmitVerification?.imageStaging, now, submitSection,
+          });
+        }
+        try {
+          await actions.pasteText({
+            zellijBinary: params.zellijBinary,
+            env: baseEnv(params.socketDir, handle.sessionName),
+            paneId,
+            text: textToWrite,
+            timeoutMs: remainingForWrite,
+          });
+        } catch (error) {
+          return failedInjectionResult({
+            handle,
+            reason: isZellijActionTimeoutError(error) ? 'timeout' : 'write_failed',
+            phase: 'during_write',
+            duplicateRisk: 'possible',
+            recoverable: true,
+            observedAt: now(),
+          });
+        }
 
-      const submissionDeadline = createTerminalHostDeadline(
-        input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(textToWrite),
-      );
-      const submission = await runTerminalPromptSubmission({
-        promptText: textToWrite,
-        signal: input.signal,
-        resolveDeliveryState: input.resolveDeliveryState,
-        ...(params.promptSubmitVerification?.shouldVerifyAfterSubmit(textToWrite)
-          ? {
-            verifyStagedBeforeSubmit: async ({ promptText, remainingTimeoutMs }) => {
-              const screenText = await actions.dumpScreen({
+        const submissionDeadline = createTerminalHostDeadline(
+          input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(textToWrite),
+        );
+        submission = await runTerminalPromptSubmission({
+          promptText: textToWrite,
+          signal: input.signal,
+          resolveDeliveryState: input.resolveDeliveryState,
+          ...(params.promptSubmitVerification?.shouldVerifyAfterSubmit(textToWrite)
+            ? {
+              verifyStagedBeforeSubmit: async ({ promptText, remainingTimeoutMs }) => {
+                const screenText = await actions.dumpScreen({
+                  zellijBinary: params.zellijBinary,
+                  env: baseEnv(params.socketDir, handle.sessionName),
+                  paneId,
+                  timeoutMs: remainingTimeoutMs ?? actionTimeoutMs,
+                });
+                return (
+                  params.promptSubmitVerification?.verifyBeforeSubmitStaging
+                  ?? params.promptSubmitVerification?.verifyAfterSubmit
+                )?.({
+                  promptText,
+                  screenText: normalizeCapturedScreen(screenText),
+                }) ?? false;
+              },
+            }
+            : {}),
+          submitEnter: async ({ remainingTimeoutMs }) => {
+            try {
+              await actions.sendEnter({
                 zellijBinary: params.zellijBinary,
                 env: baseEnv(params.socketDir, handle.sessionName),
                 paneId,
-                timeoutMs: remainingTimeoutMs ?? actionTimeoutMs,
+                timeoutMs: remainingTimeoutMs ?? DEFAULT_ZELLIJ_ACTION_TIMEOUT_MS,
               });
-              return (
-                params.promptSubmitVerification?.verifyBeforeSubmitStaging
-                ?? params.promptSubmitVerification?.verifyAfterSubmit
-              )?.({
-                promptText,
-                screenText: normalizeCapturedScreen(screenText),
-              }) ?? false;
-            },
-          }
-          : {}),
-        submitEnter: async ({ remainingTimeoutMs }) => {
-          try {
-            await actions.sendEnter({
-              zellijBinary: params.zellijBinary,
-              env: baseEnv(params.socketDir, handle.sessionName),
-              paneId,
-              timeoutMs: remainingTimeoutMs ?? DEFAULT_ZELLIJ_ACTION_TIMEOUT_MS,
-            });
-            return 'success';
-          } catch (error) {
-            return isZellijActionTimeoutError(error) ? 'timeout' : 'failed';
-          }
-        },
-        ...(params.promptSubmitVerification?.shouldVerifyAfterSubmit(textToWrite)
-          ? {
-            verifyAfterSubmit: async ({ promptText, remainingTimeoutMs }) => {
-              const screenText = await actions.dumpScreen({
-                zellijBinary: params.zellijBinary,
-                env: baseEnv(params.socketDir, handle.sessionName),
-                paneId,
-                timeoutMs: remainingTimeoutMs ?? actionTimeoutMs,
-              });
-              return params.promptSubmitVerification?.verifyAfterSubmit({
-                promptText,
-                screenText: normalizeCapturedScreen(screenText),
-              }) ?? false;
-            },
-          }
-          : {}),
-        remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
-        wait: waitFn,
-      });
+              return 'success';
+            } catch (error) {
+              return isZellijActionTimeoutError(error) ? 'timeout' : 'failed';
+            }
+          },
+          ...(params.promptSubmitVerification?.shouldVerifyAfterSubmit(textToWrite)
+            ? {
+              verifyAfterSubmit: async ({ promptText, remainingTimeoutMs }) => {
+                const screenText = await actions.dumpScreen({
+                  zellijBinary: params.zellijBinary,
+                  env: baseEnv(params.socketDir, handle.sessionName),
+                  paneId,
+                  timeoutMs: remainingTimeoutMs ?? actionTimeoutMs,
+                });
+                return params.promptSubmitVerification?.verifyAfterSubmit({
+                  promptText,
+                  screenText: normalizeCapturedScreen(screenText),
+                }) ?? false;
+              },
+            }
+            : {}),
+          remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
+          wait: waitFn,
+          submitSection,
+        });
+      } finally {
+        submitSection.close();
+      }
       if (!submission.success) {
         return failedInjectionResult({
           handle,
@@ -714,6 +722,7 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
     },
     async interruptTurn(handle): Promise<void> {
       if (!handle.paneId) throw new Error('Cannot interrupt zellij terminal host without a pane id');
+      await terminalPromptSubmitSections.requestInterrupt(handle);
       const inspection = await inspectLiveness(handle);
       if (!inspection.liveness.paneAlive || !inspection.targetPaneId) {
         throw new Error('Cannot interrupt zellij terminal host because the pane is not alive');

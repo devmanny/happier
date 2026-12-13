@@ -18,6 +18,7 @@ import {
   type TerminalPromptSubmitVerificationPolicy,
 } from '@/integrations/terminalHost/promptSubmitVerification';
 import { submitTerminalPromptImages } from '@/integrations/terminalHost/promptImageStaging';
+import { terminalPromptSubmitSections } from '@/integrations/terminalHost/promptSubmitSections';
 import { createTerminalHostDeadline, remainingTerminalHostDeadlineMs } from '@/integrations/terminalHost/deadline';
 import { captureTerminalInputState } from '@/integrations/terminalHost/inputStability';
 import { delay } from '@/utils/time';
@@ -276,51 +277,58 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
       if (input.scheduling.deferredUntilQuietMs && !(await captureInputState(handle)).stable) {
         return { status: 'deferred', reason: 'user_typing', recoverable: true, observedAt: Date.now(), retryAfterMs: input.scheduling.deferredUntilQuietMs };
       }
-      if (input.images?.length) {
-        return submitTerminalPromptImages({
-          input, handle, port: createControlPort(handle), codec: params.promptSubmitVerification?.imageStaging,
-        });
-      }
+      const submitSection = terminalPromptSubmitSections.open(handle);
+      let submitted: Awaited<ReturnType<typeof runTerminalPromptSubmission>>;
       try {
-        await clientFor(handle).sendText(pane.paneId, input.text);
-      } catch (error) {
-        return failedInjection(
-          handle,
-          error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'host_unreachable',
-          'during_write',
-          'possible',
+        if (input.images?.length) {
+          return await submitTerminalPromptImages({
+            input, handle, port: createControlPort(handle), codec: params.promptSubmitVerification?.imageStaging, submitSection,
+          });
+        }
+        try {
+          await clientFor(handle).sendText(pane.paneId, input.text);
+        } catch (error) {
+          return failedInjection(
+            handle,
+            error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'host_unreachable',
+            'during_write',
+            'possible',
+          );
+        }
+        const policy = params.promptSubmitVerification;
+        const submissionDeadline = createTerminalHostDeadline(
+          input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
         );
+        submitted = await runTerminalPromptSubmission({
+          promptText: input.text,
+          signal: input.signal,
+          resolveDeliveryState: input.resolveDeliveryState,
+          remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
+          ...(policy?.shouldVerifyAfterSubmit(input.text)
+            ? {
+              verifyStagedBeforeSubmit: async ({ promptText }) => (policy.verifyBeforeSubmitStaging ?? policy.verifyAfterSubmit)({
+                promptText,
+                screenText: normalizeCapturedScreen(await clientFor(handle).readPane(pane.paneId)),
+              }),
+              verifyAfterSubmit: async ({ promptText }) => policy.verifyAfterSubmit({
+                promptText,
+                screenText: normalizeCapturedScreen(await clientFor(handle).readPane(pane.paneId)),
+              }),
+            }
+            : {}),
+          submitEnter: async () => {
+            try {
+              await clientFor(handle).sendKeys(pane.paneId, ['enter']);
+              return 'success';
+            } catch (error) {
+              return error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'failed';
+            }
+          },
+          submitSection,
+        });
+      } finally {
+        submitSection.close();
       }
-      const policy = params.promptSubmitVerification;
-      const submissionDeadline = createTerminalHostDeadline(
-        input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
-      );
-      const submitted = await runTerminalPromptSubmission({
-        promptText: input.text,
-        signal: input.signal,
-        resolveDeliveryState: input.resolveDeliveryState,
-        remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
-        ...(policy?.shouldVerifyAfterSubmit(input.text)
-          ? {
-            verifyStagedBeforeSubmit: async ({ promptText }) => (policy.verifyBeforeSubmitStaging ?? policy.verifyAfterSubmit)({
-              promptText,
-              screenText: normalizeCapturedScreen(await clientFor(handle).readPane(pane.paneId)),
-            }),
-            verifyAfterSubmit: async ({ promptText }) => policy.verifyAfterSubmit({
-              promptText,
-              screenText: normalizeCapturedScreen(await clientFor(handle).readPane(pane.paneId)),
-            }),
-          }
-          : {}),
-        submitEnter: async () => {
-          try {
-            await clientFor(handle).sendKeys(pane.paneId, ['enter']);
-            return 'success';
-          } catch (error) {
-            return error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'failed';
-          }
-        },
-      });
       if (!submitted.success) {
         const failure = resolveTerminalPromptSubmissionFailure(submitted);
         return failedInjection(handle, failure.reason, failure.phase, failure.duplicateRisk, failure.recoverable);
@@ -331,6 +339,7 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
       };
     },
     async interruptTurn(handle) {
+      await terminalPromptSubmitSections.requestInterrupt(handle);
       const pane = await resolvePane(handle);
       if (!pane) throw new HerdrApiError('pane_not_found');
       await clientFor(handle).sendKeys(pane.paneId, ['esc']);

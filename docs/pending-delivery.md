@@ -771,6 +771,15 @@ acceptance remain owned by the existing terminal readiness and custody paths.
 Once a provider effect may have occurred, steering failures do not automatically
 replay the prompt through ordinary delivery.
 
+Terminal hosts that write a prompt and its Enter as separate commands (tmux,
+zellij, herdr and the PTY host) write an interrupt Escape only after an in-flight
+prompt write on the same pane has written its Enter or ended without one. Claude
+Code 2.1.326 reads Escape and Enter that arrive in one input read as Alt+Enter:
+it inserts a newline, neither interrupting the turn nor submitting the prompt.
+A prompt still waiting to appear in the composer when an interrupt arrives gives
+up before Enter, so Stop does not wait behind it. herdr-core writes the prompt
+and its Enter in one request and has no such gap.
+
 Claude unified-terminal prompt identity uses one normalizer for submission hooks,
 transcript acceptance, and echo suppression. In development source it accounts
 for native paste wrappers, line endings, and Claude's expansion of each pasted

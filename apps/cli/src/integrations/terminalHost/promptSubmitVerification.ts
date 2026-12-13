@@ -5,6 +5,8 @@ import type {
 } from '@happier-dev/agents';
 import type { AgentTerminalPromptSubmitVerificationPolicyV1 } from '@happier-dev/plugin-sdk/agents/runtime';
 
+import type { TerminalPromptSubmitSection } from './promptSubmitSections';
+
 const DEFAULT_POST_SUBMIT_SETTLE_MS = 50;
 const DEFAULT_PRE_SUBMIT_POLL_MS = 250;
 
@@ -79,6 +81,8 @@ export async function runTerminalPromptSubmission(params: Readonly<{
   wait?: ((delayMs: number) => Promise<void>) | undefined;
   stagingPollIntervalMs?: number | undefined;
   postSubmitSettleMs?: number | undefined;
+  /** Orders this write's Enter before an interrupt on the same pane (see promptSubmitSections). */
+  submitSection?: TerminalPromptSubmitSection | undefined;
 }>): Promise<TerminalPromptSubmissionResult> {
   let stagingWasProvenAtDeadline = false;
   const remainingOperationTimeoutMs = (): number | undefined => (
@@ -147,6 +151,17 @@ export async function runTerminalPromptSubmission(params: Readonly<{
       }
       const settledAfterCapture = settledResult();
       if (settledAfterCapture) return settledAfterCapture;
+      // An interrupt waits for this write. Enter now would submit the prompt into the turn being
+      // stopped, and waiting on would hold the interrupt; give up before Enter instead.
+      if (params.submitSection?.interruptRequested()) {
+        return {
+          success: false,
+          reason: 'verification_failed',
+          phase: 'after_write_before_enter',
+          duplicateRisk: 'possible',
+          submitMayHaveReachedPane: false,
+        };
+      }
       if (remainingTimeoutMs === 0) {
         return {
           success: false,
@@ -227,7 +242,12 @@ export async function runTerminalPromptSubmission(params: Readonly<{
 
   const settledBeforeEnter = settledResult();
   if (settledBeforeEnter) return settledBeforeEnter;
-  const submitted = await submitOnce();
+  let submitted: TerminalPromptSubmitCommandResult;
+  try {
+    submitted = await submitOnce();
+  } finally {
+    params.submitSection?.close();
+  }
   submitMayHaveReachedPane = submitted !== 'failed';
   if (submitted === 'timeout') {
     return {

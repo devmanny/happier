@@ -16,6 +16,7 @@ import {
   type TerminalPromptSubmitCommandResult,
   type TerminalPromptSubmitVerificationPolicy,
 } from './promptSubmitVerification';
+import type { TerminalPromptSubmitSection } from './promptSubmitSections';
 
 /** Reuses the host's raw pane transport and the same submit owner as text prompts. */
 export async function submitTerminalPromptImages(params: Readonly<{
@@ -24,6 +25,7 @@ export async function submitTerminalPromptImages(params: Readonly<{
   port: TerminalControlPort;
   codec: TerminalPromptSubmitVerificationPolicy['imageStaging'];
   now?: () => number;
+  submitSection?: TerminalPromptSubmitSection;
 }>): Promise<TerminalInputInjectionResult> {
   const { input, port, codec, handle, now = Date.now } = params;
   const target = { hostKind: handle.kind, hostSessionName: handle.sessionName, ...(handle.paneId ? { paneId: handle.paneId } : {}) };
@@ -93,6 +95,7 @@ export async function submitTerminalPromptImages(params: Readonly<{
       signal: input.signal,
       resolveDeliveryState: input.resolveDeliveryState,
       remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(deadline),
+      submitSection: params.submitSection,
     });
     if (!submission.success) return {
       status: 'failed', ...resolveTerminalPromptSubmissionFailure(submission), observedAt: now(), ...target,

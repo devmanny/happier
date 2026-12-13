@@ -33,6 +33,34 @@ function createUtility(overrides?: Partial<TmuxTerminalHostUtility>): TmuxTermin
   };
 }
 
+const TMUX_ORDER_HANDLE = {
+  kind: 'tmux',
+  sessionName: 'session-order',
+  paneId: 'claude',
+  attachMetadata: {
+    attachStrategy: 'terminal_host',
+    topology: 'exclusive',
+    locality: 'same_machine',
+    maxClients: null,
+    requiresLocalAttachmentInfo: true,
+    liveProbe: 'required',
+  },
+} as const;
+
+/** Records the pane writes in order and runs `onPaste` right after the prompt's paste. */
+function recordTmuxCommands(order: string[], onPaste: () => void): TmuxTerminalHostUtility['executeTmuxCommand'] {
+  const tmux = createUtility();
+  return vi.fn(async (...args: Parameters<TmuxTerminalHostUtility['executeTmuxCommand']>) => {
+    const [command] = args;
+    if (command[0] === 'paste-buffer') {
+      order.push('paste');
+      onPaste();
+    }
+    if (command[0] === 'send-keys') order.push(`send-keys:${command.at(-1)}`);
+    return tmux.executeTmuxCommand(...args);
+  });
+}
+
 describe('createTmuxTerminalHostAdapter', () => {
   it.each(['queued prompt', 'turn-neutral control'] as const)('writes a ready Claude %s through the real input producer', async (kind) => {
     const adapter = createTmuxTerminalHostAdapter({ tmux: createUtility(), wait: async () => undefined });
@@ -243,6 +271,74 @@ describe('createTmuxTerminalHostAdapter', () => {
       { timeoutMs: expect.any(Number) },
     ]);
   });
+
+  it('writes an interrupt Escape only after a staged prompt has written its Enter', async () => {
+    // Kelpi voz, 12 Dec 2026 (runner pid 26938): Stop arrived while a steer was between paste and
+    // Enter. Claude read Escape+Enter in one input read as Alt+Enter (Claude Code 2.1.326): a newline
+    // in the composer, no interrupt, no submit, and the prompt stayed unsent.
+    const order: string[] = [];
+    let interrupted: Promise<void> | undefined;
+    let adapter: ReturnType<typeof createTmuxTerminalHostAdapter> | undefined;
+    const utility = createUtility({
+      sendKeys: vi.fn(async (keys: string) => {
+        order.push(`sendKeys:${keys}`);
+        return true;
+      }),
+      executeTmuxCommand: recordTmuxCommands(order, () => {
+        interrupted = adapter?.interruptTurn(TMUX_ORDER_HANDLE);
+      }),
+    });
+    adapter = createTmuxTerminalHostAdapter({ tmux: utility, wait: async () => undefined });
+
+    await expect(adapter.injectUserPrompt(TMUX_ORDER_HANDLE, {
+      text: 'continue',
+      multiline: false,
+      origin: { kind: 'ui_pending', nonce: 'nonce-stop-during-paste' },
+      scheduling: { timeoutMs: 1_000 },
+    })).resolves.toMatchObject({ status: 'injected' });
+    await interrupted;
+
+    expect(order).toEqual(['paste', 'send-keys:C-m', 'sendKeys:Escape']);
+  });
+
+  it('lets an interrupt through without Enter when the prompt it waits on never stages', async () => {
+    // A staging that cannot verify keeps polling for the whole session lifetime; Stop must not wait
+    // behind it, and the prompt must not be submitted after the Escape.
+    const order: string[] = [];
+    let interrupted: Promise<void> | undefined;
+    let adapter: ReturnType<typeof createTmuxTerminalHostAdapter> | undefined;
+    const utility = createUtility({
+      sendKeys: vi.fn(async (keys: string) => {
+        order.push(`sendKeys:${keys}`);
+        return true;
+      }),
+      captureCurrentInput: vi.fn(async () => 'Claude Code\n❯ contin'),
+      executeTmuxCommand: recordTmuxCommands(order, () => {
+        interrupted = adapter?.interruptTurn(TMUX_ORDER_HANDLE);
+      }),
+    });
+    adapter = createTmuxTerminalHostAdapter({
+      tmux: utility,
+      // A real (short) poll delay: a staging loop that never yields would starve the event loop.
+      wait: (delayMs) => new Promise((resolve) => setTimeout(resolve, Math.min(delayMs, 5))),
+      promptSubmitVerification: {
+        shouldVerifyAfterSubmit: () => true,
+        verifyBeforeSubmitStaging: () => false,
+        verifyAfterSubmit: () => false,
+      },
+    });
+
+    await expect(adapter.injectUserPrompt(TMUX_ORDER_HANDLE, {
+      text: 'continue',
+      multiline: false,
+      origin: { kind: 'ui_pending', nonce: 'nonce-stop-during-staging' },
+      scheduling: {},
+      signal: new AbortController().signal,
+    })).resolves.toMatchObject({ status: 'failed', phase: 'after_write_before_enter' });
+    await interrupted;
+
+    expect(order).toEqual(['paste', 'sendKeys:Escape']);
+  }, 3_000);
 
   it('fails before writing when the tmux target is missing', async () => {
     const adapter = createTmuxTerminalHostAdapter({ tmux: createUtility(), now: () => 321 });

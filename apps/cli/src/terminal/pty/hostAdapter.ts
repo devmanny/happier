@@ -15,6 +15,7 @@ import {
 import type { TerminalHostAdapter } from '@/integrations/terminal/host/_types';
 import { encodeTerminalPasteInput } from '@happier-dev/protocol/terminal/inputEncoding';
 import { submitTerminalPromptImages } from '@/integrations/terminalHost/promptImageStaging';
+import { terminalPromptSubmitSections } from '@/integrations/terminalHost/promptSubmitSections';
 
 import {
   createTerminalHostDeadline,
@@ -361,14 +362,50 @@ export function createPtyTerminalHostAdapter(params?: Readonly<{
           };
         }
       }
-      if (input.images?.length) {
-        return submitTerminalPromptImages({
-          input, handle, port: createControlPort(handle), codec: promptSubmitVerification?.imageStaging, now,
-        });
-      }
-      const shouldVerifyPrompt = promptSubmitVerification?.shouldVerifyAfterSubmit(input.text) === true;
-      if (!shouldVerifyPrompt) {
-        if (!await writeToSession(session, `${input.text}\r`)) {
+      const submitSection = terminalPromptSubmitSections.open(handle);
+      try {
+        if (input.images?.length) {
+          return await submitTerminalPromptImages({
+            input, handle, port: createControlPort(handle), codec: promptSubmitVerification?.imageStaging, now, submitSection,
+          });
+        }
+        const shouldVerifyPrompt = promptSubmitVerification?.shouldVerifyAfterSubmit(input.text) === true;
+        if (!shouldVerifyPrompt) {
+          if (!await writeToSession(session, `${input.text}\r`)) {
+            return failedInjectionResult({
+              handle,
+              reason: 'host_unreachable',
+              phase: 'during_write',
+              duplicateRisk: 'possible',
+              recoverable: true,
+              observedAt: now(),
+            });
+          }
+          if (!await waitForPostWriteLiveness(session)) {
+            return failedInjectionResult({
+              handle,
+              reason: 'host_unreachable',
+              phase: 'after_enter_unknown',
+              duplicateRisk: 'possible',
+              recoverable: true,
+              observedAt: now(),
+            });
+          }
+          return {
+            status: 'injected',
+            injectedAt: now(),
+            bytesWritten: Buffer.byteLength(input.text),
+            ...handleFields(handle),
+          };
+        }
+        const shouldStagePrompt = shouldVerifyPrompt;
+        const deadline = createTerminalHostDeadline(
+          input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
+        );
+        const textToWrite = input.multiline && shouldStagePrompt
+          ? encodeTerminalPasteInput(input.text, true)
+          : input.text;
+        if (!await writeToSession(session, textToWrite)) {
           return failedInjectionResult({
             handle,
             reason: 'host_unreachable',
@@ -378,13 +415,40 @@ export function createPtyTerminalHostAdapter(params?: Readonly<{
             observedAt: now(),
           });
         }
-        if (!await waitForPostWriteLiveness(session)) {
+        const submissionDeadline = createTerminalHostDeadline(
+          input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
+        );
+        const submission = await runTerminalPromptSubmission({
+          promptText: input.text,
+          signal: input.signal,
+          resolveDeliveryState: input.resolveDeliveryState,
+          ...(shouldStagePrompt
+            ? {
+              verifyStagedBeforeSubmit: async ({ promptText }) => (
+                promptSubmitVerification.verifyBeforeSubmitStaging
+                ?? promptSubmitVerification.verifyAfterSubmit
+              )({
+                promptText,
+                screenText: normalizeCapturedScreen((await session.screen.capture()).text),
+              }),
+              verifyAfterSubmit: async ({ promptText }) => promptSubmitVerification.verifyAfterSubmit({
+                promptText,
+                screenText: normalizeCapturedScreen((await session.screen.capture()).text),
+              }),
+            }
+            : {}),
+          submitEnter: async ({ remainingTimeoutMs }) => {
+            if (remainingTimeoutMs === 0) return 'timeout';
+            if (!await writeToSession(session, TERMINAL_SPECIAL_KEY_RAW_SEQUENCES.Enter)) return 'failed';
+            return await waitForPostWriteLiveness(session) ? 'success' : 'failed';
+          },
+          remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
+          submitSection,
+        });
+        if (!submission.success) {
           return failedInjectionResult({
             handle,
-            reason: 'host_unreachable',
-            phase: 'after_enter_unknown',
-            duplicateRisk: 'possible',
-            recoverable: true,
+            ...resolveTerminalPromptSubmissionFailure(submission),
             observedAt: now(),
           });
         }
@@ -394,68 +458,12 @@ export function createPtyTerminalHostAdapter(params?: Readonly<{
           bytesWritten: Buffer.byteLength(input.text),
           ...handleFields(handle),
         };
+      } finally {
+        submitSection.close();
       }
-      const shouldStagePrompt = shouldVerifyPrompt;
-      const deadline = createTerminalHostDeadline(
-        input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
-      );
-      const textToWrite = input.multiline && shouldStagePrompt
-        ? encodeTerminalPasteInput(input.text, true)
-        : input.text;
-      if (!await writeToSession(session, textToWrite)) {
-        return failedInjectionResult({
-          handle,
-          reason: 'host_unreachable',
-          phase: 'during_write',
-          duplicateRisk: 'possible',
-          recoverable: true,
-          observedAt: now(),
-        });
-      }
-      const submissionDeadline = createTerminalHostDeadline(
-        input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
-      );
-      const submission = await runTerminalPromptSubmission({
-        promptText: input.text,
-        signal: input.signal,
-        resolveDeliveryState: input.resolveDeliveryState,
-        ...(shouldStagePrompt
-          ? {
-            verifyStagedBeforeSubmit: async ({ promptText }) => (
-              promptSubmitVerification.verifyBeforeSubmitStaging
-              ?? promptSubmitVerification.verifyAfterSubmit
-            )({
-              promptText,
-              screenText: normalizeCapturedScreen((await session.screen.capture()).text),
-            }),
-            verifyAfterSubmit: async ({ promptText }) => promptSubmitVerification.verifyAfterSubmit({
-              promptText,
-              screenText: normalizeCapturedScreen((await session.screen.capture()).text),
-            }),
-          }
-          : {}),
-        submitEnter: async ({ remainingTimeoutMs }) => {
-          if (remainingTimeoutMs === 0) return 'timeout';
-          if (!await writeToSession(session, TERMINAL_SPECIAL_KEY_RAW_SEQUENCES.Enter)) return 'failed';
-          return await waitForPostWriteLiveness(session) ? 'success' : 'failed';
-        },
-        remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
-      });
-      if (!submission.success) {
-        return failedInjectionResult({
-          handle,
-          ...resolveTerminalPromptSubmissionFailure(submission),
-          observedAt: now(),
-        });
-      }
-      return {
-        status: 'injected',
-        injectedAt: now(),
-        bytesWritten: Buffer.byteLength(input.text),
-        ...handleFields(handle),
-      };
     },
     async interruptTurn(handle) {
+      await terminalPromptSubmitSections.requestInterrupt(handle);
       const session = readSession(handle);
       if (!session || !await writeToSession(session, TERMINAL_SPECIAL_KEY_RAW_SEQUENCES.Escape)) {
         throw new Error('Failed to interrupt PTY terminal host');

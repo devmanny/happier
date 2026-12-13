@@ -10,6 +10,7 @@ import {
   createTerminalHostDeadline,
   remainingTerminalHostDeadlineMs,
 } from '../terminalHost/deadline';
+import type { TerminalPromptSubmitSection } from '../terminalHost/promptSubmitSections';
 import { runTerminalPromptSubmission } from '../terminalHost/promptSubmitVerification';
 import { resolvePromptSubmitTimeoutMs } from '../terminalHost/promptSubmitTimeout';
 
@@ -157,6 +158,7 @@ export async function pasteTextViaTmuxBuffer(params: Readonly<{
   wait?: (delayMs: number) => Promise<void>;
   verifyStagedBeforeSubmit?: (params: Readonly<{ text: string; remainingTimeoutMs?: number }>) => Promise<boolean>;
   verifyAfterSubmit?: (params: Readonly<{ text: string; remainingTimeoutMs?: number }>) => Promise<boolean>;
+  submitSection?: TerminalPromptSubmitSection;
 }>): Promise<TmuxNativePasteTextResult> {
   const progress: TmuxNativePasteProgress = {
     bufferLoaded: false,
@@ -264,6 +266,7 @@ export async function pasteTextViaTmuxBuffer(params: Readonly<{
     remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
     wait: params.wait ?? defaultWait,
     postSubmitSettleMs: params.postSubmitSettleMs ?? 0,
+    submitSection: params.submitSection,
   });
   progress.submitMayHaveReachedPane = submission.success ? true : submission.submitMayHaveReachedPane;
   if (!submission.success) {
