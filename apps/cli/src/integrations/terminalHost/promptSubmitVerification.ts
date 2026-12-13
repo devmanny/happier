@@ -47,6 +47,8 @@ export async function runTerminalPromptSubmission(params: Readonly<{
   promptText: string;
   verifyStagedBeforeSubmit?: ((params: Readonly<{ promptText: string; remainingTimeoutMs?: number | undefined }>) => Promise<boolean>) | undefined;
   submitEnter: (params: Readonly<{ remainingTimeoutMs?: number | undefined }>) => Promise<TerminalPromptSubmitCommandResult | void>;
+  /** Called once the Enter command has returned, before after-submit verification. */
+  onSubmitWritten?: (() => void) | undefined;
   verifyAfterSubmit?: ((params: Readonly<{ promptText: string; remainingTimeoutMs?: number | undefined }>) => Promise<boolean>) | undefined;
   remainingTimeoutMs?: (() => number | undefined) | undefined;
   signal?: AbortSignal | undefined;
@@ -165,7 +167,12 @@ export async function runTerminalPromptSubmission(params: Readonly<{
 
   const settledBeforeEnter = settledResult();
   if (settledBeforeEnter) return settledBeforeEnter;
-  const submitted = await submitOnce();
+  let submitted: TerminalPromptSubmitCommandResult;
+  try {
+    submitted = await submitOnce();
+  } finally {
+    params.onSubmitWritten?.();
+  }
   submitMayHaveReachedPane = submitted !== 'failed';
   if (submitted === 'timeout') {
     return {

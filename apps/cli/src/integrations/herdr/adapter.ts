@@ -14,9 +14,11 @@ import type {
   TerminalHostHandle,
   TerminalInputInjectionResult,
   TerminalInputState,
+  TerminalPromptInput,
 } from '@/integrations/terminalHost/_types';
 import { resolveTerminalPromptWriteTimeoutMs } from '@/agent/runtime/terminal/injection/promptWriteTimeout';
 import { createTerminalHostDeadline, remainingTerminalHostDeadlineMs } from '@/integrations/terminalHost/deadline';
+import { createTerminalPromptSubmitSections } from '@/integrations/terminalHost/promptSubmitSections';
 import { logger } from '@/ui/logger';
 import { TerminalHostCreationError, TerminalHostStartupError, resolveTerminalHostLaunchFailure } from '@/integrations/terminalHost/errors';
 
@@ -74,6 +76,7 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
   promptSubmitVerification?: TerminalPromptSubmitVerificationPolicy;
 }>): TerminalHostAdapter {
   const sessionName = params.sessionName ?? 'default';
+  const promptSubmitSections = createTerminalPromptSubmitSections();
   const client = params.client ?? createHerdrClient({
     binary: params.binary,
     sessionName,
@@ -109,6 +112,62 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
     } catch {
       return { stable: false, currentInput: '', observedAt: Date.now() };
     }
+  }
+
+  async function writeAndSubmitPrompt(
+    handle: TerminalHostHandle,
+    paneId: string,
+    input: TerminalPromptInput,
+    onSubmitWritten: () => void,
+  ): Promise<TerminalInputInjectionResult> {
+    try {
+      await clientFor(handle).sendText(paneId, input.text);
+    } catch (error) {
+      return failedInjection(
+        error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'host_unreachable',
+        'during_write',
+        'possible',
+      );
+    }
+    const policy = params.promptSubmitVerification;
+    const submissionDeadline = createTerminalHostDeadline(
+      input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
+    );
+    const submitted = await runTerminalPromptSubmission({
+      promptText: input.text,
+      signal: input.signal,
+      resolveDeliveryState: input.resolveDeliveryState,
+      remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
+      ...(policy?.shouldVerifyAfterSubmit(input.text)
+        ? {
+          verifyStagedBeforeSubmit: async ({ promptText }) => policy.isPromptStagedBeforeSubmit({
+            promptText,
+            screenText: await clientFor(handle).readPane(paneId),
+          }),
+          verifyAfterSubmit: async ({ promptText }) => policy.isPromptStillPendingAfterSubmit({
+            promptText,
+            screenText: await clientFor(handle).readPane(paneId),
+          }),
+        }
+        : {}),
+      submitEnter: async () => {
+        try {
+          await clientFor(handle).sendKeys(paneId, ['enter']);
+          return 'success';
+        } catch (error) {
+          return error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'failed';
+        }
+      },
+      onSubmitWritten,
+    });
+    if (!submitted.success) {
+      return failedInjection(
+        resolveTerminalPromptSubmissionFailureReason(submitted.reason),
+        submitted.phase,
+        submitted.duplicateRisk,
+      );
+    }
+    return { status: 'injected', at: Date.now(), bytesWritten: Buffer.byteLength(input.text) };
   }
 
   function createControlPort(handle: TerminalHostHandle): TerminalControlPort {
@@ -263,57 +322,17 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
       if (writeBoundary && !await writeBoundary.authorizeBeforeWrite()) {
         return failedInjection('no_target', 'before_write', 'none');
       }
+      const submitSection = promptSubmitSections.open(pane.paneId);
       try {
-        await clientFor(handle).sendText(pane.paneId, input.text);
-      } catch (error) {
-        return failedInjection(
-          error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'host_unreachable',
-          'during_write',
-          'possible',
-        );
+        return await writeAndSubmitPrompt(handle, pane.paneId, input, submitSection.close);
+      } finally {
+        submitSection.close();
       }
-      const policy = params.promptSubmitVerification;
-      const submissionDeadline = createTerminalHostDeadline(
-        input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
-      );
-      const submitted = await runTerminalPromptSubmission({
-        promptText: input.text,
-        signal: input.signal,
-        resolveDeliveryState: input.resolveDeliveryState,
-        remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
-        ...(policy?.shouldVerifyAfterSubmit(input.text)
-          ? {
-            verifyStagedBeforeSubmit: async ({ promptText }) => policy.isPromptStagedBeforeSubmit({
-              promptText,
-              screenText: await clientFor(handle).readPane(pane.paneId),
-            }),
-            verifyAfterSubmit: async ({ promptText }) => policy.isPromptStillPendingAfterSubmit({
-              promptText,
-              screenText: await clientFor(handle).readPane(pane.paneId),
-            }),
-          }
-          : {}),
-        submitEnter: async () => {
-          try {
-            await clientFor(handle).sendKeys(pane.paneId, ['enter']);
-            return 'success';
-          } catch (error) {
-            return error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'failed';
-          }
-        },
-      });
-      if (!submitted.success) {
-        return failedInjection(
-          resolveTerminalPromptSubmissionFailureReason(submitted.reason),
-          submitted.phase,
-          submitted.duplicateRisk,
-        );
-      }
-      return { status: 'injected', at: Date.now(), bytesWritten: Buffer.byteLength(input.text) };
     },
     async interruptTurn(handle) {
       const pane = await resolvePane(handle);
       if (!pane) throw new HerdrApiError('pane_not_found');
+      await promptSubmitSections.whenClosed(pane.paneId);
       await clientFor(handle).sendKeys(pane.paneId, ['esc']);
     },
     async dispose(handle) {

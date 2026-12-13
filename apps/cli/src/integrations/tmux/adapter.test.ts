@@ -285,6 +285,45 @@ describe('createTmuxTerminalHostAdapter', () => {
     ]);
   });
 
+  it('writes an interrupt Escape only after a staged prompt has written its Enter', async () => {
+    // Kelpi voz, 12 Dec 2026 (runner pid 26938): Stop arrived while a steer was between paste and
+    // Enter. Claude read Escape+Enter in one input read as Alt+Enter (repro with Claude Code
+    // 2.1.326): a newline in the composer, no interrupt, no submit, and the prompt stayed unsent.
+    const prompt = 'continue';
+    const order: string[] = [];
+    let interrupted: Promise<void> | undefined;
+    const tmux = new TmuxUtilities();
+    const adapter = createClaudeTmuxTerminalHostAdapter(tmux);
+    vi.spyOn(tmux, 'executeTmuxCommand').mockImplementation(async (args) => {
+      if (args[0] === 'paste-buffer') {
+        order.push('paste');
+        interrupted = adapter.interruptTurn!(TMUX_HANDLE);
+      }
+      if (args[0] === 'send-keys') order.push(`send-keys:${args.at(-1)}`);
+      return {
+        returncode: 0,
+        stdout: args[0] === 'display-message' ? '0|12345|claude\n' : '',
+        stderr: '',
+        command: [...args],
+      };
+    });
+    vi.spyOn(tmux, 'sendKeys').mockImplementation(async (keys) => {
+      order.push(`sendKeys:${keys}`);
+      return true;
+    });
+    vi.spyOn(tmux, 'captureCurrentInput').mockResolvedValue('Claude Code\n❯');
+
+    await expect(adapter.injectUserPrompt(TMUX_HANDLE, {
+      text: prompt,
+      multiline: false,
+      origin: { kind: 'ui_pending', nonce: 'nonce-stop-during-paste' },
+      scheduling: { timeoutMs: 1_000 },
+    })).resolves.toMatchObject({ status: 'injected' });
+    await interrupted;
+
+    expect(order).toEqual(['paste', 'send-keys:C-m', 'sendKeys:Escape']);
+  });
+
   it('waits for the Claude composer to stage the exact prompt before sending Enter', async () => {
     const prompt = 'continue';
     const order: string[] = [];

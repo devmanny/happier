@@ -192,6 +192,17 @@ spinner appears, and an Escape on that frame cancels the new turn before any
 response while Claude silently puts the prompt back into the composer. The guard
 reports `blocked_non_input_state` (`provider_turn_active`) and the steer
 evaluator keeps its `user_draft` veto until the turn ends.
+A non-steer write that finds Claude generating with text already in the
+composer defers untyped (`terminal_busy`, detail `generating_with_composer_text`)
+instead of typing after that text, where staging could never verify it. The
+turn end lets the guard clear an own leftover or keep deferring on a user draft.
+
+Every terminal-host adapter writes an interrupt Escape (Stop, **Send now**)
+only after a prompt write already on that pane has written its Enter. Claude
+Code 2.1.326 reads Escape and Enter that arrive in one input read as Alt+Enter:
+it inserts a newline, neither interrupting the turn nor submitting the prompt.
+A busy Claude reads separately sent keys together, so the order is enforced
+in the adapter rather than by timing.
 
 If the session socket stays connected after a transient server-feature probe
 failure, a later pending materialization attempt reuses the session client's
