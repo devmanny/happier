@@ -49,6 +49,8 @@ export async function runTerminalPromptSubmission(params: Readonly<{
   submitEnter: (params: Readonly<{ remainingTimeoutMs?: number | undefined }>) => Promise<TerminalPromptSubmitCommandResult | void>;
   /** Called once the Enter command has returned, before after-submit verification. */
   onSubmitWritten?: (() => void) | undefined;
+  /** True once an interrupt key waits on this write; a prompt not staged by then gets no Enter. */
+  interruptRequested?: (() => boolean) | undefined;
   verifyAfterSubmit?: ((params: Readonly<{ promptText: string; remainingTimeoutMs?: number | undefined }>) => Promise<boolean>) | undefined;
   remainingTimeoutMs?: (() => number | undefined) | undefined;
   signal?: AbortSignal | undefined;
@@ -122,6 +124,17 @@ export async function runTerminalPromptSubmission(params: Readonly<{
       }
       const settledAfterCapture = settledResult();
       if (settledAfterCapture) return settledAfterCapture;
+      if (params.interruptRequested?.()) {
+        // An Enter written after the interrupt's Escape could reach the provider in the same input
+        // read (Alt+Enter in Claude Code), and waiting for staging would hold the interrupt.
+        return {
+          success: false,
+          reason: 'verification_failed',
+          phase: 'after_write_before_enter',
+          duplicateRisk: 'possible',
+          submitMayHaveReachedPane: false,
+        };
+      }
       if (remainingTimeoutMs === 0) {
         return {
           success: false,

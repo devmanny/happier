@@ -18,7 +18,10 @@ import type {
 } from '@/integrations/terminalHost/_types';
 import { resolveTerminalPromptWriteTimeoutMs } from '@/agent/runtime/terminal/injection/promptWriteTimeout';
 import { createTerminalHostDeadline, remainingTerminalHostDeadlineMs } from '@/integrations/terminalHost/deadline';
-import { createTerminalPromptSubmitSections } from '@/integrations/terminalHost/promptSubmitSections';
+import {
+  createTerminalPromptSubmitSections,
+  type TerminalPromptSubmitSection,
+} from '@/integrations/terminalHost/promptSubmitSections';
 import { logger } from '@/ui/logger';
 import { TerminalHostCreationError, TerminalHostStartupError, resolveTerminalHostLaunchFailure } from '@/integrations/terminalHost/errors';
 
@@ -118,7 +121,7 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
     handle: TerminalHostHandle,
     paneId: string,
     input: TerminalPromptInput,
-    onSubmitWritten: () => void,
+    submitSection: TerminalPromptSubmitSection,
   ): Promise<TerminalInputInjectionResult> {
     try {
       await clientFor(handle).sendText(paneId, input.text);
@@ -158,7 +161,8 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
           return error instanceof HerdrApiError && error.code === 'timeout' ? 'timeout' : 'failed';
         }
       },
-      onSubmitWritten,
+      onSubmitWritten: submitSection.close,
+      interruptRequested: submitSection.interruptRequested,
     });
     if (!submitted.success) {
       return failedInjection(
@@ -324,7 +328,7 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
       }
       const submitSection = promptSubmitSections.open(pane.paneId);
       try {
-        return await writeAndSubmitPrompt(handle, pane.paneId, input, submitSection.close);
+        return await writeAndSubmitPrompt(handle, pane.paneId, input, submitSection);
       } finally {
         submitSection.close();
       }
@@ -332,7 +336,7 @@ export function createHerdrTerminalHostAdapter(params: Readonly<{
     async interruptTurn(handle) {
       const pane = await resolvePane(handle);
       if (!pane) throw new HerdrApiError('pane_not_found');
-      await promptSubmitSections.whenClosed(pane.paneId);
+      await promptSubmitSections.requestInterrupt(pane.paneId);
       await clientFor(handle).sendKeys(pane.paneId, ['esc']);
     },
     async dispose(handle) {

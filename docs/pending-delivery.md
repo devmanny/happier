@@ -40,6 +40,15 @@ right behind the **Send now** prompt, with no Pending row, so the agent still
 receives it; its transcript echo is suppressed like any injected prompt. The Stop
 button resends nothing.
 
+Stop (the session `abort` RPC) only sends the interrupt. The turn stays active and
+steerable until one of the endings above shows Claude actually stopped (its
+interrupt marker, the post-interrupt screen read, or a normal turn end); "Aborted
+by user" is posted with that aborted ending. Claude can ignore the Escape, and a
+turn cancelled on the request alone left later messages typed into a composer
+Claude was still generating behind. Only an abort that arrives before the
+terminal turn interrupt is wired cancels the turn directly, since no Claude turn
+can be running yet.
+
 ## Composer busy-steer policy (development)
 
 `decideSessionMessageDelivery` owns the requested action for ordinary composer
@@ -202,7 +211,10 @@ only after a prompt write already on that pane has written its Enter. Claude
 Code 2.1.326 reads Escape and Enter that arrive in one input read as Alt+Enter:
 it inserts a newline, neither interrupting the turn nor submitting the prompt.
 A busy Claude reads separately sent keys together, so the order is enforced
-in the adapter rather than by timing.
+in the adapter rather than by timing. A prompt write that has not staged when
+the interrupt starts waiting gives up before its Enter (an uncertain delivery,
+as when staging runs out of time), so Stop never waits for the rest of the
+session stall budget.
 
 If the session socket stays connected after a transient server-feature probe
 failure, a later pending materialization attempt reuses the session client's

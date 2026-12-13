@@ -233,6 +233,7 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
         target: targetFromHandle(handle),
         text: input.text,
         onSubmitWritten: submitSection.close,
+        interruptRequested: submitSection.interruptRequested,
         signal: input.signal,
         resolveDeliveryState: input.resolveDeliveryState,
         bufferName: createTmuxPromptBufferName(),
@@ -289,7 +290,7 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
       return { status: 'injected', at: Date.now(), bytesWritten: Buffer.byteLength(input.text) };
     },
     async interruptTurn(handle: TerminalHostHandle): Promise<void> {
-      await promptSubmitSections.whenClosed(targetFromHandle(handle));
+      await promptSubmitSections.requestInterrupt(targetFromHandle(handle));
       auditTmuxEscapeKeySent('interrupt_turn');
       const success = await tmuxForHandle(handle).sendKeys('Escape', targetFromHandle(handle));
       if (!success) {

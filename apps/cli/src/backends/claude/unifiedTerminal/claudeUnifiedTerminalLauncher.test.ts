@@ -4231,12 +4231,19 @@ describe('claudeUnifiedTerminalLauncher', () => {
     },
   );
 
-  it('registers UI abort as a terminal-host turn interrupt for CLI-started unified sessions', async () => {
+  it('keeps the turn active after a UI abort until Claude shows that it stopped', async () => {
     setProcessTty(false);
     const session = createSession();
     const turnInterrupt = vi.fn(async () => {});
     let abortHandler: (() => Promise<boolean>) | undefined;
     let runnerSignal: AbortSignal | undefined;
+    const afterAbort: Array<{ cancelled: boolean; taskAborted: boolean; abortedMessage: boolean }> = [];
+    const observeTurnState = () => ({
+      cancelled: vi.mocked(session.client.sessionTurnLifecycle!.cancelTurn!).mock.calls.length > 0,
+      taskAborted: vi.mocked(session.abortCurrentTaskTurn).mock.calls.length > 0,
+      abortedMessage: vi.mocked(session.client.sendSessionEvent).mock.calls
+        .some(([event]) => JSON.stringify(event) === JSON.stringify({ type: 'message', message: 'Aborted by user' })),
+    });
     vi.mocked(session.client.rpcHandlerManager.registerHandler).mockImplementation((method, handler) => {
       if (method === 'abort') {
         abortHandler = handler as () => Promise<boolean>;
@@ -4251,6 +4258,7 @@ describe('claudeUnifiedTerminalLauncher', () => {
         acceptedAs: 'new_turn';
         turnStateAtInjection: 'idle';
       }) => void | Promise<void>;
+      onPromptTurnTerminal?: (event: { reason: string; source: string }) => void | Promise<void>;
     }) => {
       runnerSignal = opts.signal;
       opts.setTurnInterrupt?.(turnInterrupt);
@@ -4264,7 +4272,10 @@ describe('claudeUnifiedTerminalLauncher', () => {
         acceptedAs: 'new_turn',
         turnStateAtInjection: 'idle',
       });
-      await abortHandler?.();
+      expect(await abortHandler?.()).toBe(true);
+      // Claude can ignore the Escape (Kelpi voz, 12 Dec 2026: it kept generating for minutes).
+      afterAbort.push(observeTurnState());
+      await opts.onPromptTurnTerminal?.({ reason: 'aborted', source: 'claude_screen_prompt_after_interrupt' });
     });
 
     await claudeUnifiedTerminalLauncher(session, {
@@ -4277,6 +4288,7 @@ describe('claudeUnifiedTerminalLauncher', () => {
     expect(session.client.rpcHandlerManager.registerHandler).toHaveBeenCalledWith('abort', expect.any(Function));
     expect(turnInterrupt).toHaveBeenCalledTimes(1);
     expect(session.noteUserAbortRequested).toHaveBeenCalledTimes(1);
+    expect(afterAbort).toEqual([{ cancelled: false, taskAborted: false, abortedMessage: false }]);
     expect(session.abortCurrentTaskTurn).toHaveBeenCalledTimes(1);
     expect(session.client.sessionTurnLifecycle?.cancelTurn).toHaveBeenCalledWith({ provider: 'claude' });
     expect(runnerSignal?.aborted).toBe(false);
@@ -4343,7 +4355,7 @@ describe('claudeUnifiedTerminalLauncher', () => {
 
     expect(turnInterrupt).toHaveBeenCalledTimes(1);
     expect(session.noteUserAbortRequested).toHaveBeenCalledTimes(1);
-    expect(session.abortCurrentTaskTurn).toHaveBeenCalledTimes(1);
+    expect(session.abortCurrentTaskTurn).not.toHaveBeenCalled();
     expect(runnerSignal?.aborted).toBe(false);
   });
 

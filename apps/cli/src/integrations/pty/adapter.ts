@@ -371,6 +371,7 @@ export function createPtyTerminalHostAdapter(params?: Readonly<{
             return await waitForPostWriteLiveness(session) ? 'success' : 'failed';
           },
           onSubmitWritten: submitSection.close,
+          interruptRequested: submitSection.interruptRequested,
           remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
         });
         if (!submission.success) {
@@ -387,7 +388,7 @@ export function createPtyTerminalHostAdapter(params?: Readonly<{
       }
     },
     async interruptTurn(handle) {
-      await promptSubmitSections.whenClosed(handle.sessionName);
+      await promptSubmitSections.requestInterrupt(handle.sessionName);
       const session = readSession(handle);
       if (!session || !writeToSession(session, '\u001b')) {
         throw new Error('Failed to interrupt PTY terminal host');

@@ -324,6 +324,50 @@ describe('createTmuxTerminalHostAdapter', () => {
     expect(order).toEqual(['paste', 'send-keys:C-m', 'sendKeys:Escape']);
   });
 
+  it('lets an interrupt through without Enter when the prompt it waits on never stages', async () => {
+    // A staging that cannot verify (Claude drew the prompt differently) loops for the whole session
+    // stall budget; the Stop button must not wait behind it.
+    const order: string[] = [];
+    let interrupted: Promise<void> | undefined;
+    const tmux = new TmuxUtilities();
+    const adapter = createTmuxTerminalHostAdapter({
+      tmux,
+      promptSubmitVerification: {
+        ...createClaudePromptSubmitVerificationPolicy(),
+        isPromptStagedBeforeSubmit: () => false,
+      },
+    });
+    vi.spyOn(tmux, 'executeTmuxCommand').mockImplementation(async (args) => {
+      if (args[0] === 'paste-buffer') {
+        order.push('paste');
+        interrupted = adapter.interruptTurn!(TMUX_HANDLE);
+      }
+      if (args[0] === 'send-keys') order.push(`send-keys:${args.at(-1)}`);
+      return {
+        returncode: 0,
+        stdout: args[0] === 'display-message' ? '0|12345|claude\n' : '',
+        stderr: '',
+        command: [...args],
+      };
+    });
+    vi.spyOn(tmux, 'sendKeys').mockImplementation(async (keys) => {
+      order.push(`sendKeys:${keys}`);
+      return true;
+    });
+    vi.spyOn(tmux, 'captureCurrentInput').mockResolvedValue('Claude Code\n❯ contin');
+
+    await expect(adapter.injectUserPrompt(TMUX_HANDLE, {
+      text: 'continue',
+      multiline: false,
+      origin: { kind: 'ui_pending', nonce: 'nonce-stop-during-staging' },
+      scheduling: {},
+      signal: new AbortController().signal,
+    })).resolves.toMatchObject({ status: 'failed', phase: 'after_write_before_enter' });
+    await interrupted;
+
+    expect(order).toEqual(['paste', 'sendKeys:Escape']);
+  }, 3_000);
+
   it('waits for the Claude composer to stage the exact prompt before sending Enter', async () => {
     const prompt = 'continue';
     const order: string[] = [];

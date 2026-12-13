@@ -356,6 +356,8 @@ export async function claudeUnifiedTerminalLauncher(
     }
   }
   let turnInterrupt: (() => Promise<void>) | null = null;
+  // A Stop the UI sent and Claude has not yet answered with a turn end.
+  let userAbortAwaitingTurnEnd = false;
   const initialPrompt = extractClaudeTerminalInitialPrompt(session.claudeArgs);
   let initialPromptPending = typeof initialPrompt.prompt === 'string';
   // Centralized Claude Dynamic Workflow ACTIVITY source (CWF2/CWF3/CWF4). Built at the launcher
@@ -426,6 +428,7 @@ export async function claudeUnifiedTerminalLauncher(
     onPromptTurnStarted: () => {
       // This callback is emitted only for an accepted new turn. In-flight steers stay attached
       // to the already-active turn, so the hook lifecycle bridge remains the serial task owner.
+      userAbortAwaitingTurnEnd = false;
       session.setThinkingWithoutTaskLifecycle(true);
     },
   });
@@ -459,9 +462,14 @@ export async function claudeUnifiedTerminalLauncher(
     detail?: string | undefined;
     providerAcceptanceFailureObserved?: boolean | undefined;
   }>): Promise<void> => {
+    const userAbortEndedTurn = userAbortAwaitingTurnEnd;
+    userAbortAwaitingTurnEnd = false;
     if (event.reason === 'aborted') {
       await binding.recordPromptTurnCancelled();
       session.abortCurrentTaskTurn();
+      if (userAbortEndedTurn) {
+        session.client.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
+      }
       return;
     }
     try {
@@ -539,18 +547,18 @@ export async function claudeUnifiedTerminalLauncher(
   session.client.rpcHandlerManager.registerHandler('abort', async () => {
     session.noteUserAbortRequested();
     if (turnInterrupt) {
+      // Sending Escape does not stop Claude: it can ignore the key (Kelpi voz, 12 Dec 2026: an
+      // Escape read together with an Enter became Alt+Enter and Claude kept generating for minutes
+      // while Happier had already cancelled the turn, so every later message went in as a new turn
+      // and piled up in the composer). The turn ends only on Claude's own evidence (its interrupt
+      // row, the post-interrupt screen read or its Stop hook) through surfacePromptTurnTerminal.
       try {
         await turnInterrupt();
-        await binding.recordPromptTurnCancelled();
-        session.abortCurrentTaskTurn();
-        session.client.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
-        return true;
+        userAbortAwaitingTurnEnd = true;
       } catch (error) {
         logger.debug('[unified]: failed to interrupt Claude terminal turn; keeping unified host alive', error);
-        await binding.recordPromptTurnCancelled();
-        session.abortCurrentTaskTurn();
-        return true;
       }
+      return true;
     }
     logger.debug('[unified]: UI abort requested before Claude terminal turn interrupt handler was ready');
     await binding.recordPromptTurnCancelled();

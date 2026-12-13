@@ -1580,6 +1580,7 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
             return 'success';
           },
           onSubmitWritten: submitSection.close,
+          interruptRequested: submitSection.interruptRequested,
           ...(promptSubmitVerification?.shouldVerifyAfterSubmit(textToWrite)
             ? {
               verifyAfterSubmit: async ({ promptText, remainingTimeoutMs }) => {
@@ -1625,7 +1626,7 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
       if (!handle.paneId) {
         throw new Error('Cannot interrupt zellij terminal host without a pane id');
       }
-      await promptSubmitSections.whenClosed(zellijPromptSubmitSectionKey(handle));
+      await promptSubmitSections.requestInterrupt(zellijPromptSubmitSectionKey(handle));
       const inspection = await inspectLiveness(handle);
       if (!inspection.liveness.paneAlive || !inspection.targetPaneId) {
         throw new Error('Cannot interrupt zellij terminal host because the pane is not alive');
