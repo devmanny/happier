@@ -771,6 +771,15 @@ acceptance remain owned by the existing terminal readiness and custody paths.
 Once a provider effect may have occurred, steering failures do not automatically
 replay the prompt through ordinary delivery.
 
+A person's Stop on a Claude unified-terminal turn only sends Claude's interrupt
+key; the plugin keeps the turn active until Claude shows that it stopped. The turn
+ends on the interrupt marker above, on a normal end, or when one screen read after
+the input quiet period shows Claude's prompt again. Claude can ignore the Escape
+and keep generating (observed 12 Dec 2026); that turn stays active and steerable
+instead of taking later messages as new turns typed behind it. Host shutdown,
+disposal and recovery cancellations, and cancellation without a live terminal,
+still end the turn at once.
+
 Terminal hosts that write a prompt and its Enter as separate commands (tmux,
 zellij, herdr and the PTY host) write an interrupt Escape only after an in-flight
 prompt write on the same pane has written its Enter or ended without one. Claude

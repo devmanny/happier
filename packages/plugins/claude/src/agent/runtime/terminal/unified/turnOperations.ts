@@ -209,6 +209,7 @@ import type { ClaudeUnifiedResumeChoicePolicy } from './resumeChoice/types.js';
 import {
   readClaudePendingLocalId,
   type ClaudeProviderConfigurationOutcome,
+  type ClaudeProviderTurnCancelReason,
   type ClaudeRuntimePromptSubmissionOutcome,
   type ClaudeRuntimeTurnOperations,
 } from '../../providerOperations.js';
@@ -1326,6 +1327,7 @@ export function createClaudeUnifiedTerminalTurnOperations(
   };
   let staleTurnDemandActive = false;
   let staleTurnWakeTimer: ReturnType<typeof setTimeout> | null = null;
+  let stoppedTurnScreenReadTimer: ReturnType<typeof setTimeout> | null = null;
   const dialogTurnEndProbeDelaysMs: readonly number[] = sanitizeTurnEndProbeDelaysMs(
     params.dialogResolution?.turnEndProbeDelaysMs,
   );
@@ -3430,6 +3432,64 @@ export function createClaudeUnifiedTerminalTurnOperations(
     ensureReadinessWake();
   }
 
+  function prepareTurnCancellation(): void {
+    nativeResumeTurnBarrier?.observeTerminal();
+    pendingTaskNotificationReaction = null;
+    stopReadinessWake();
+    staleTurnDemandActive = false;
+    stopStaleTurnWake();
+  }
+
+  async function completeTurnCancellation(): Promise<void> {
+    if (providerActivityLedger.clearScheduledWake()) await publishProviderTaskInventory('scheduled-wake-interrupted');
+    publishActiveTurnCancelled(Date.now(), 'user');
+    turnTasks = null;
+    acceptedPromptEvidence = null;
+    state.turnInFlight = false;
+    state.activeTurnId = null;
+    state.activePromptText = null;
+    state.dispatchAttemptInFlight = false;
+    state.providerAccepted = false;
+    state.turnCompleted = false;
+    state.lastTurnFailure = null;
+    state.terminalOriginTurnInFlight = false;
+    lastTurnProgressPublishedAtMs = null;
+    rejectTurnCompletionWaiters(new Error('Claude unified terminal turn was cancelled'));
+    settleAllPromptDeliveryTerminalWaiters(new Error('Claude unified terminal turn was cancelled'));
+  }
+
+  // Claude answers an Escape it took mid-answer with a transcript marker; one taken before it
+  // answered leaves only the screen. Read it once, after the input quiet period lets Claude redraw.
+  // A turn still running there keeps its other evidence (marker, Stop hook, stale-turn recovery).
+  function scheduleStoppedTurnScreenRead(handle: TerminalHostHandle, turnId: string): void {
+    clearStoppedTurnScreenRead();
+    stoppedTurnScreenReadTimer = setTimeout(() => {
+      stoppedTurnScreenReadTimer = null;
+      void readStoppedTurnScreen(handle, turnId).catch((error: unknown) => {
+        params.ctx.logger.warn('[ClaudeUnifiedTerminal] stopped-turn screen read failed', { error });
+      });
+    }, CLAUDE_UNIFIED_TERMINAL_INPUT_QUIET_PERIOD_MS);
+    stoppedTurnScreenReadTimer.unref?.();
+  }
+
+  function clearStoppedTurnScreenRead(): void {
+    if (!stoppedTurnScreenReadTimer) return;
+    clearTimeout(stoppedTurnScreenReadTimer);
+    stoppedTurnScreenReadTimer = null;
+  }
+
+  async function readStoppedTurnScreen(handle: TerminalHostHandle, turnId: string): Promise<void> {
+    const inputState = await params.ctx.agentRuntime.terminalHost.captureInputState(handle).catch(() => null);
+    if (state.disposed || state.activeTurnId !== turnId || !inputState?.stable) return;
+    if (!isClaudeScreenReadyForInput(parseClaudeScreenState(inputState.currentInput, { cursor: inputState.cursor }))) return;
+    params.ctx.logger.info('[ClaudeUnifiedTerminal] Claude stopped the interrupted turn and shows its prompt again', {
+      sessionId: params.happierSessionId,
+      turnId,
+    });
+    prepareTurnCancellation();
+    await completeTurnCancellation();
+  }
+
   function stopStaleTurnWake(): void {
     if (staleTurnWakeTimer) {
       clearTimeout(staleTurnWakeTimer);
@@ -4075,32 +4135,24 @@ export function createClaudeUnifiedTerminalTurnOperations(
         approved,
       });
     },
-    async cancelProviderTurn(expectedTurnId?: string) {
+    async cancelProviderTurn(expectedTurnId?: string, options?: Readonly<{ reason?: ClaudeProviderTurnCancelReason }>) {
       if (expectedTurnId !== undefined && state.activeTurnId !== expectedTurnId) return false;
-      nativeResumeTurnBarrier?.observeTerminal();
-      pendingTaskNotificationReaction = null;
-      stopReadinessWake();
-      staleTurnDemandActive = false;
-      stopStaleTurnWake();
       const handle = state.handle;
+      const stoppedTurnId = state.activeTurnId;
+      // A person's Stop only asks Claude to stop. Claude can ignore the Escape and keep generating
+      // (Kelpi voz, 12 Dec 2026); a turn cancelled here would then take every later message as a
+      // new turn typed behind the running one. The turn ends on Claude's own evidence instead: the
+      // interrupt marker, a normal end, or its prompt shown again once the input is quiet.
+      if (handle && stoppedTurnId && options?.reason === 'user') {
+        await params.ctx.agentRuntime.terminalHost.interruptTurn(handle);
+        scheduleStoppedTurnScreenRead(handle, stoppedTurnId);
+        return true;
+      }
+      prepareTurnCancellation();
       if (handle) {
         await params.ctx.agentRuntime.terminalHost.interruptTurn(handle);
       }
-      if (providerActivityLedger.clearScheduledWake()) await publishProviderTaskInventory('scheduled-wake-interrupted');
-      publishActiveTurnCancelled(Date.now(), 'user');
-      turnTasks = null;
-      acceptedPromptEvidence = null;
-      state.turnInFlight = false;
-      state.activeTurnId = null;
-      state.activePromptText = null;
-      state.dispatchAttemptInFlight = false;
-      state.providerAccepted = false;
-      state.turnCompleted = false;
-      state.lastTurnFailure = null;
-      state.terminalOriginTurnInFlight = false;
-      lastTurnProgressPublishedAtMs = null;
-      rejectTurnCompletionWaiters(new Error('Claude unified terminal turn was cancelled'));
-      settleAllPromptDeliveryTerminalWaiters(new Error('Claude unified terminal turn was cancelled'));
+      await completeTurnCancellation();
       return true;
     },
     readProviderIdentity() {
@@ -4268,6 +4320,7 @@ export function createClaudeUnifiedTerminalTurnOperations(
       clearTurnEndDialogProbe();
       staleTurnDemandActive = false;
       stopStaleTurnWake();
+      clearStoppedTurnScreenRead();
       steerCapabilityPublisher.dispose();
       arbiter.dispose();
       settleAllPromptDeliveryTerminalWaiters();

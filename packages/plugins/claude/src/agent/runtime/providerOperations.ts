@@ -6,6 +6,9 @@ import type {
 import type { SessionRuntimeIssueV1 } from '@happier-dev/plugin-sdk/sessions';
 import type { RuntimeConfigUpdateOutcomeV1 } from '@happier-dev/plugin-sdk/agents/runtime';
 
+/** Why the host cancels a turn; a person's Stop is `user`. */
+export type ClaudeProviderTurnCancelReason = Parameters<NonNullable<AgentSessionRuntime['cancel']>>[0]['reason'];
+
 import { readClaudeProviderIdentityValue } from '../../protocol/providerIdentity.js';
 import type { ClaudeProviderEvent } from './providerEvents.js';
 import type { ClaudeRuntimeAuthIdentity } from '../auth/services/runtime/requestIdentity.js';
@@ -117,7 +120,10 @@ export type ClaudeRuntimeTurnOperations = Readonly<{
     requestId: string,
     approved: boolean,
   ): Promise<ClaudeProviderPermissionResponseOutcome>;
-  cancelProviderTurn(expectedTurnId?: string): Promise<void | boolean>;
+  cancelProviderTurn(
+    expectedTurnId?: string,
+    options?: Readonly<{ reason?: ClaudeProviderTurnCancelReason }>,
+  ): Promise<void | boolean>;
   readProviderIdentity(): Readonly<{ sessionId: string | null }>;
   updateProviderConfiguration(
     update: ClaudeProviderConfigurationUpdate,

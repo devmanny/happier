@@ -33,6 +33,7 @@ import {
   claudeHandbackUserRow,
 } from '../../../transcripts/peerMessage.testkit.js';
 import { CLAUDE_UNIFIED_TUI_RUNTIME_CONTROL_FEATURE_ID } from './tuiControls/types.js';
+import { CLAUDE_UNIFIED_TERMINAL_INPUT_QUIET_PERIOD_MS } from './turnInput.js';
 
 const RESUME_CHOICE_DIALOG = [
   'This session is 18h 2m old and 560.4k tokens.',
@@ -1035,6 +1036,99 @@ describe('createClaudeUnifiedTerminalTurnOperations', () => {
     } finally {
       await session.dispose();
     }
+  });
+
+  describe('a person Stop on a running Claude turn', () => {
+    async function startStoppableTurn(screenAfterStop: string) {
+      const screen = { current: IDLE_COMPOSER };
+      const terminalHost = createTerminalHostFixture();
+      terminalHost.service.captureInputState = vi.fn(async () => ({
+        stable: true,
+        currentInput: screen.current,
+        observedAt: Date.now(),
+      }));
+      const events = createEventsFixture();
+      const ctx = createPluginContextFixture(terminalHost.service, events.service);
+      const operations = createClaudeUnifiedTerminalProviderOperations({
+        ctx,
+        directory: '/tmp/claude-project',
+        happierSessionId: 'happy-stop-evidence',
+        hostPreference: 'zellij',
+        launchEnv: {},
+        permissionMode: 'default',
+      });
+      const session = createClaudeNativeSessionRuntimeFromOperations(operations, {
+        kind: 'create',
+        sessionId: 'happy-stop-evidence',
+        cwd: '/tmp/claude-project',
+      }, {
+        session: {
+          services: {
+            activeInput: { bind: () => ({ dispose() {} }) },
+            models: { bind: () => ({ dispose() {} }) },
+          },
+        },
+      } as unknown as AgentSessionRuntimeContext);
+      const observed: AgentSessionRuntimeEvent[] = [];
+      session.watch((event) => observed.push(event));
+      await expect(session.send({
+        inputIds: ['input-1'],
+        input: { text: 'write the long report' },
+        delivery: { kind: 'newTurn', turnId: 'host-turn-1' },
+      })).resolves.toEqual({ status: 'admitted' });
+      await operations.observeTerminalLifecycle({
+        agentId: 'claude',
+        type: 'prompt_submitted',
+        promptText: 'write the long report',
+        observedAtMs: 100,
+        source: 'hook',
+      });
+      expect(observed.filter((event) => event.kind === 'turn-start')).toMatchObject([{ turnId: 'host-turn-1' }]);
+      screen.current = screenAfterStop;
+      const cancelled = () => observed.filter((event) => event.kind === 'turn-cancelled');
+      return { terminalHost, operations, session, cancelled };
+    }
+
+    it('keeps the turn running when Claude ignores the Escape, and ends it on the interrupt marker', async () => {
+      // Kelpi voz, 12 Dec 2026: Claude kept generating for minutes after Stop, while Happier had
+      // already cancelled the turn and typed every later message as a new turn behind it.
+      const { terminalHost, operations, session, cancelled } = await startStoppableTurn('✻ Pondering… (esc to interrupt)\n│ > │');
+      try {
+        await expect(session.cancel({ turnId: 'host-turn-1', reason: 'user' })).resolves.toEqual({
+          status: 'requested',
+          turnId: 'host-turn-1',
+        });
+        expect(terminalHost.service.interruptTurn).toHaveBeenCalledOnce();
+        await new Promise((resolve) => setTimeout(resolve, CLAUDE_UNIFIED_TERMINAL_INPUT_QUIET_PERIOD_MS + 400));
+        expect(cancelled()).toEqual([]);
+
+        await operations.observeTerminalLifecycle({
+          agentId: 'claude',
+          type: 'turn_aborted',
+          turnId: null,
+          reason: 'user_interrupt',
+          detail: '[Request interrupted by user]',
+          source: 'transcript',
+        });
+        expect(cancelled()).toMatchObject([{ turnId: 'host-turn-1' }]);
+      } finally {
+        await session.dispose();
+      }
+    });
+
+    it('ends the turn once Claude shows its prompt again, without an interrupt marker', async () => {
+      const { session, cancelled } = await startStoppableTurn(IDLE_COMPOSER);
+      try {
+        await expect(session.cancel({ turnId: 'host-turn-1', reason: 'user' })).resolves.toEqual({
+          status: 'requested',
+          turnId: 'host-turn-1',
+        });
+        expect(cancelled()).toEqual([]);
+        await vi.waitFor(() => expect(cancelled()).toMatchObject([{ turnId: 'host-turn-1' }]), { timeout: 3_000 });
+      } finally {
+        await session.dispose();
+      }
+    });
   });
 
   it.each(['', 'Private reasoning'])('keeps a split native thinking block pending until its final text arrives (thinking=%j)', async (thinking) => {

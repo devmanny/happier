@@ -942,7 +942,7 @@ export function createClaudeNativeSessionRuntimeFromOperations(
     },
     async cancel(cancelRequest) {
       try {
-        const cancelled = await operations.cancelProviderTurn(cancelRequest.turnId);
+        const cancelled = await operations.cancelProviderTurn(cancelRequest.turnId, { reason: cancelRequest.reason });
         return cancelled !== false ? { status: 'requested', turnId: cancelRequest.turnId } : { status: 'notRunning' };
       } catch (error) {
         return {
@@ -1235,7 +1235,7 @@ function createClaudeExecutionRunConversationFromOperations(
     },
     async cancel(request) {
       try {
-        const cancelled = await operations.cancelProviderTurn(request.turnId);
+        const cancelled = await operations.cancelProviderTurn(request.turnId, { reason: request.reason });
         return cancelled !== false
           ? { status: 'requested', turnId: request.turnId }
           : { status: 'notRunning' };
