@@ -69,7 +69,14 @@ final class OidoController {
     }
 
     var showInMenuBar: Bool {
-        didSet { UserDefaults.standard.set(showInMenuBar, forKey: Key.showInMenuBar) }
+        didSet {
+            // The menu bar item sets it again whenever the app updates its scenes. Any write to the
+            // defaults, even of the same value, redraws every view that stores a setting there
+            // (the window with the session list), and that update set it again: a core kept busy
+            // for as long as a window showed.
+            guard showInMenuBar != oldValue else { return }
+            UserDefaults.standard.set(showInMenuBar, forKey: Key.showInMenuBar)
+        }
     }
 
     /// Conversation mode: what's said goes at each pause instead of every few minutes, so a call's

@@ -34,12 +34,6 @@ struct SessionListView: View {
     @State private var showTasks = false
     @Environment(\.tasksPanelAvailable) private var tasksPanelAvailable
     @Environment(NotificationInbox.self) private var inbox
-    /// The bell carries a dot while a session waits on you (`Inbox.waitingOnYou`, the inbox's cards)
-    /// or an agent chat has a notification.
-    private var somethingWaiting: Bool {
-        !Inbox.waitingOnYou(store.sessions.values).isEmpty
-            || inbox.notifications.contains { $0.sessionId == nil && $0.roomId != nil }
-    }
     @State private var showRelay = false
     /// Resting, stopped and archived sessions open in their own window, at this section.
     @State private var olderSessions: OlderSessionsSection?
@@ -864,6 +858,20 @@ struct RestAllButton: View {
     }
 }
 
+/// The Inbox button's bell, with a dot while a session waits on you (`Inbox.waitingOnYou`, the
+/// inbox's cards) or an agent chat has a notification. Its own view because it follows every
+/// session: read by the list, each change to any session redrew the whole list.
+private struct InboxBell: View {
+    @Environment(HappierStore.self) private var store
+    @Environment(NotificationInbox.self) private var inbox
+
+    var body: some View {
+        let waiting = !Inbox.waitingOnYou(store.sessions.values).isEmpty
+            || inbox.notifications.contains { $0.sessionId == nil && $0.roomId != nil }
+        Label("Inbox", systemImage: waiting ? "bell.badge" : "bell")
+    }
+}
+
 /// One action shared by the stopped or resting status pill, conversation menu and sidebar rows.
 struct ResumeSessionButton: View {
     let sessionId: String
@@ -1099,7 +1107,7 @@ extension SessionListView {
                     AppHaptics.light()
                     showNotifications = true
                 } label: {
-                    Label("Inbox", systemImage: somethingWaiting ? "bell.badge" : "bell")
+                    InboxBell()
                 }
                 .help(Text("Inbox"))
             }
