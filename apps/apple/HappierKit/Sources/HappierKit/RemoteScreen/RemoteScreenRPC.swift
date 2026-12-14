@@ -154,15 +154,19 @@ public struct RemoteScreenStatus: Codable, Equatable, Sendable {
     public var permissions: RemoteScreenPermissions
     public var busy: Busy?
     public var features: [String]
+    /// The relay's STUN and TURN, for a viewer on another network: it needs them before it makes
+    /// its offer. Empty from a Mac with none set up, absent from an older Happier Screen.
+    public var iceServers: [RemoteScreenIceServer]
 
     public init(hostVersion: String, protocolVersion: Int = RemoteScreenRPC.protocolVersion, displays: [RemoteScreenDisplay],
-                permissions: RemoteScreenPermissions, busy: Busy? = nil, features: [String] = []) {
+                permissions: RemoteScreenPermissions, busy: Busy? = nil, features: [String] = [], iceServers: [RemoteScreenIceServer] = []) {
         self.hostVersion = hostVersion
         self.protocolVersion = protocolVersion
         self.displays = displays
         self.permissions = permissions
         self.busy = busy
         self.features = features
+        self.iceServers = iceServers
     }
 
     public init(from decoder: Decoder) throws {
@@ -173,6 +177,7 @@ public struct RemoteScreenStatus: Codable, Equatable, Sendable {
         permissions = try c.decode(RemoteScreenPermissions.self, forKey: .permissions)
         busy = try c.decodeIfPresent(Busy.self, forKey: .busy)
         features = try c.decodeIfPresent([String].self, forKey: .features) ?? []
+        iceServers = try c.decodeIfPresent([RemoteScreenIceServer].self, forKey: .iceServers) ?? []
     }
 
     public var mainDisplay: RemoteScreenDisplay? { displays.first(where: \.main) ?? displays.first }

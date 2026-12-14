@@ -146,8 +146,10 @@ private struct RemoteScreenStatusOverlay: View {
             ("Disconnected", "You closed the connection.", "display")
         case .displaced:
             ("Another Device Took Over", "Another device started viewing \(machine). One device at a time can view a Mac.", "rectangle.on.rectangle")
-        case .unreachable:
+        case .unreachable(relay: false):
             ("Can't Reach \(machine) Directly", "The screen travels straight between your devices. Put both on the same network, or on Tailscale, and try again.", "network.slash")
+        case .unreachable(relay: true):
+            ("Can't Reach \(machine)", "Neither a direct connection nor the relay got through. Check the connection on both devices and try again.", "network.slash")
         case .lost:
             ("Connection Lost", "The connection to \(machine) dropped.", "wifi.slash")
         case .notServed:

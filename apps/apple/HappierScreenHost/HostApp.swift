@@ -67,6 +67,9 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         HostDisplays.refreshNames()
         status = HostStatusWriter(version: HostInfo.version)
         log("Happier Screen \(HostInfo.version) started from \(Bundle.main.bundlePath); screen recording \(permissions.screen ? "on" : "off"), accessibility \(permissions.accessibility ? "on" : "off")")
+        log(HostIce.servers().isEmpty
+            ? "no STUN or TURN set up for this Mac (\(RemoteScreenIceConfig.fileName)): viewers reach it on the same network or Tailscale"
+            : "STUN and TURN set up: viewers can reach this Mac from other networks")
         if !trustedAtLaunch {
             log("macOS doesn't vouch for this copy of Happier Screen (its signature doesn't check out); it may ignore the input a viewer sends until the app is installed again")
         }
@@ -83,6 +86,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
             bounds: { HostDisplays.bounds($0) },
             makeSource: { ScreenCapturer(log: { log($0) }) },
             input: input,
+            iceServers: { HostIce.servers() },
             viewerChanged: { [weak self] viewer in
                 if let viewer { awake.hold(for: viewer.clientName) } else { awake.release() }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.viewerChanged(viewer) } }

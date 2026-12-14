@@ -68,6 +68,7 @@ import Testing
         ])
         #expect(status.busy == nil)
         #expect(status.features == [])
+        #expect(status.iceServers == [])
         #expect(status.permissions.missing == [.accessibility])
         #expect(status.displays.first?.pixelSize == CGSize(width: 3024, height: 1964))
         #expect(status.mainDisplay?.name == "Built-in")
@@ -526,6 +527,39 @@ import Testing
         #expect(RemoteScreenAgent.State(status: .enabled, answering: nil, problem: nil).isOn)
         #expect(!RemoteScreenAgent.State(status: .notRegistered, answering: nil, problem: nil).isOn)
         #expect(!RemoteScreenAgent.State(status: .notFound, answering: nil, problem: "Operation not permitted").isOn)
+    }
+
+    // MARK: - STUN and TURN, to reach the Mac from another network (Phase 3)
+
+    @Test func theStatusCarriesTheServersToReachTheMacFromAnotherNetwork() throws {
+        let servers = [
+            RemoteScreenIceServer(urls: ["stun:turn.example.com:3478"]),
+            RemoteScreenIceServer(urls: ["turn:turn.example.com:3478?transport=udp"], username: "1765386400:iPhone", credential: "c2lnbmVk"),
+        ]
+        let status = RemoteScreenStatus(hostVersion: "1.0 (9)", displays: [Self.display], permissions: .init(screen: true, accessibility: true),
+                                        iceServers: servers)
+        #expect(try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: RemoteScreenRPC.success(status)).iceServers == servers)
+    }
+
+    /// coturn's `use-auth-secret`: the username says when it expires and who it is for, and the
+    /// password is that username's HMAC-SHA1 with the shared secret, in base64 (checked here
+    /// against `openssl dgst -sha1 -hmac`).
+    @Test func theMacSignsATurnUsernameThatExpiresInADay() throws {
+        let config = try JSONDecoder().decode(RemoteScreenIceConfig.self, from: Data(#"""
+        {"stun": ["stun:turn.example.com:3478"],
+         "turn": {"urls": ["turn:turn.example.com:3478?transport=udp"], "secret": "north-remembers"}}
+        """#.utf8))
+        #expect(config.servers(label: "iPhone").map(\.isRelay) == [false, true])
+        #expect(config.servers(label: "iPhone", now: Date(timeIntervalSince1970: 1_765_300_000)) == [
+            RemoteScreenIceServer(urls: ["stun:turn.example.com:3478"]),
+            RemoteScreenIceServer(urls: ["turn:turn.example.com:3478?transport=udp"], username: "1765386400:iPhone",
+                                  credential: "TqBxOpcpMVmpOncTOpGNp3YaAVE="),
+        ])
+        // STUN alone: the devices find their own way, nothing to sign.
+        let stunOnly = try JSONDecoder().decode(RemoteScreenIceConfig.self, from: Data(#"{"stun": ["stun:turn.example.com:3478"]}"#.utf8))
+        #expect(stunOnly.servers(label: "iPhone") == [RemoteScreenIceServer(urls: ["stun:turn.example.com:3478"])])
+        #expect(RemoteScreenIceConfig.path(home: URL(filePath: "/Users/me/.happier"), serverId: "env_1").path
+            == "/Users/me/.happier/servers/env_1/screen-ice.json")
     }
 
     // MARK: - Whether macOS still vouches for the running helper

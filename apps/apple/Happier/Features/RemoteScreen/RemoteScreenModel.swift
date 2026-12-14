@@ -80,7 +80,9 @@ final class RemoteScreenModel {
     enum Ending: Equatable {
         case closed
         case displaced
-        case unreachable
+        /// The devices never reached each other. `relay`: the Mac offered a TURN relay, so being
+        /// on different networks wasn't the reason.
+        case unreachable(relay: Bool)
         case lost
         /// The Mac doesn't serve the remote screen: Happier Screen is off or not installed there.
         case notServed
@@ -98,6 +100,8 @@ final class RemoteScreenModel {
     private(set) var canControl = false
     private(set) var missing: [RemoteScreenPermission] = []
     private(set) var roundTripMs: Double?
+    /// Whether the Mac offered a TURN relay for this session (`Ending.unreachable`).
+    private var relayOffered = false
     /// A short message over the picture ("Copied from the Mac").
     private(set) var toast: String?
     private(set) var geometry = RemoteScreenGeometry(screenSize: CGSize(width: 16, height: 10), viewSize: CGSize(width: 16, height: 10))
@@ -170,9 +174,14 @@ final class RemoteScreenModel {
         let view = geometry.viewSize
         let scale = Double(viewScale)
         do {
+            // The relay's STUN and TURN come from the Mac (it signs the TURN username). A Mac with
+            // none set up answers with an empty list and is reached on one network or Tailscale.
+            let status = try await store.machineRPC(machineId, method: RemoteScreenRPC.name(.status), params: [:], timeout: .seconds(20))
+            let iceServers = try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: status).iceServers
+            relayOffered = iceServers.contains(where: \.isRelay)
             let response = try await viewer.connect(
                 clientId: RemoteScreenPreferences.clientId, idiom: idiom,
-                viewport: RemoteScreenViewport(w: view.width, h: view.height, scale: scale)) { request in
+                viewport: RemoteScreenViewport(w: view.width, h: view.height, scale: scale), iceServers: iceServers) { request in
                     let result = try await store.machineRPC(machineId, method: RemoteScreenRPC.name(.connect),
                                                             params: try JSONValue.from(request), timeout: .seconds(20))
                     return try RemoteScreenRPC.decodeResult(RemoteScreenConnectResponse.self, from: result)
@@ -337,7 +346,7 @@ final class RemoteScreenModel {
             switch ending {
             case .closed: phase = .ended(.closed)
             case .displaced: phase = .ended(.displaced)
-            case .unreachable: phase = .ended(.unreachable)
+            case .unreachable: phase = .ended(.unreachable(relay: relayOffered))
             case .lost: phase = .ended(.lost)
             case .refused(let message):
                 // `start` reads the refusal itself, with its code.

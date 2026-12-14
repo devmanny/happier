@@ -40,6 +40,9 @@ public final class ScreenHostService: @unchecked Sendable {
         public var bounds: @Sendable (UInt32) -> CGRect?
         public var makeSource: @Sendable () -> any ScreenFrameSource
         public var input: any ScreenInputSink
+        /// The relay's STUN and TURN, with a TURN username signed now (none: one network or
+        /// Tailscale). The Mac uses them and hands them to the viewer with its status.
+        public var iceServers: @Sendable () -> [RemoteScreenIceServer]
         /// Someone started or stopped watching (menu-bar indicator, keeping the display awake).
         public var viewerChanged: @Sendable (Viewer?) -> Void
         /// A connect found Screen Recording missing: the helper restarts so a grant takes effect.
@@ -50,7 +53,8 @@ public final class ScreenHostService: @unchecked Sendable {
         public init(hostVersion: String,
                     status: @escaping @Sendable () -> (displays: [RemoteScreenDisplay], permissions: RemoteScreenPermissions),
                     bounds: @escaping @Sendable (UInt32) -> CGRect?, makeSource: @escaping @Sendable () -> any ScreenFrameSource,
-                    input: any ScreenInputSink, viewerChanged: @escaping @Sendable (Viewer?) -> Void = { _ in },
+                    input: any ScreenInputSink, iceServers: @escaping @Sendable () -> [RemoteScreenIceServer] = { [] },
+                    viewerChanged: @escaping @Sendable (Viewer?) -> Void = { _ in },
                     screenPermissionMissing: @escaping @Sendable () -> Void = {}, log: @escaping @Sendable (String) -> Void = { _ in },
                     now: @escaping @Sendable () -> Date = { Date() }) {
             self.hostVersion = hostVersion
@@ -58,6 +62,7 @@ public final class ScreenHostService: @unchecked Sendable {
             self.bounds = bounds
             self.makeSource = makeSource
             self.input = input
+            self.iceServers = iceServers
             self.viewerChanged = viewerChanged
             self.screenPermissionMissing = screenPermissionMissing
             self.log = log
@@ -71,6 +76,13 @@ public final class ScreenHostService: @unchecked Sendable {
     public static let defaultFramerate = 60
     /// Time for the viewer's link to open after the answer; past it the session is dropped.
     public static let linkTimeout: Duration = .seconds(20)
+
+    /// The kinds of addresses a description carries, for the log: `host+srflx+relay`. A viewer
+    /// outside this Mac's network with `host` alone can't get here.
+    private static func candidates(in sdp: String) -> String {
+        let kinds = ScreenCandidateKind.kinds(in: sdp).map(\.rawValue)
+        return kinds.isEmpty ? "none" : kinds.joined(separator: "+")
+    }
 
     private final class Session: @unchecked Sendable {
         let viewer: Viewer
@@ -169,7 +181,8 @@ public final class ScreenHostService: @unchecked Sendable {
     private func status() -> RemoteScreenStatus {
         let current = env.status()
         return RemoteScreenStatus(hostVersion: env.hostVersion, displays: current.displays, permissions: current.permissions,
-                                  busy: viewer.map { .init(clientName: $0.clientName) }, features: ["control", "clipboard"])
+                                  busy: viewer.map { .init(clientName: $0.clientName) }, features: ["control", "clipboard"],
+                                  iceServers: env.iceServers())
     }
 
     private func connect(_ params: JSONValue) async throws -> RemoteScreenConnectResponse {
@@ -200,7 +213,7 @@ public final class ScreenHostService: @unchecked Sendable {
 
         let viewer = Viewer(sessionId: UUID().uuidString, clientName: request.clientName, idiom: request.idiom)
         let id = viewer.sessionId
-        let peer = try ScreenPeer(handlers: .init(
+        let peer = try ScreenPeer(iceServers: env.iceServers(), handlers: .init(
             control: { [weak self] data in
                 guard let self else { return }
                 queue.async { self.control(data, session: id) }
@@ -237,7 +250,8 @@ public final class ScreenHostService: @unchecked Sendable {
         let session = Session(viewer: viewer, peer: peer, sink: sink, source: source, display: display, bounds: bounds,
                               canControl: current.permissions.accessibility, missing: missing, startedAt: now)
         lock.withLock { self.session = session }
-        env.log("\(viewer.clientName) (\(viewer.idiom.rawValue)) watching display \(display.id) \(Int(display.width))×\(Int(display.height))")
+        env.log("\(viewer.clientName) (\(viewer.idiom.rawValue)) watching display \(display.id) \(Int(display.width))×\(Int(display.height)); "
+            + "candidates: viewer \(Self.candidates(in: request.offerSdp)), this Mac \(Self.candidates(in: answer))")
         env.viewerChanged(viewer)
         Task { [weak self] in
             try? await Task.sleep(for: Self.linkTimeout)

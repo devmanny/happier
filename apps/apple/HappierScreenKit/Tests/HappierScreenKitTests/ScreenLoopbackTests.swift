@@ -146,6 +146,58 @@ struct ScreenLoopbackTests {
         #expect(rig.input.events.isEmpty)
         viewer.session.close()
     }
+
+    /// With servers set up, each end sends its description once it carries what they are for; it
+    /// doesn't wait for WebRTC to finish with every network interface (`ScreenPeer.isReadyToSend`).
+    @Test func aDescriptionGoesOutOnceItCarriesTheFurthestReachingCandidate() {
+        let stun = RemoteScreenIceServer(urls: ["stun:turn.example.com:3478"])
+        let turn = RemoteScreenIceServer(urls: ["turn:turn.example.com:3478?transport=udp"], username: "1765386400:iPhone", credential: "c2lnbmVk")
+        // No servers: gathering completes on its own, in milliseconds.
+        #expect(!ScreenPeer.isReadyToSend(gatheringComplete: false, gathered: [.host], servers: []))
+        #expect(ScreenPeer.isReadyToSend(gatheringComplete: true, gathered: [.host], servers: []))
+        // TURN: the relayed address.
+        #expect(!ScreenPeer.isReadyToSend(gatheringComplete: false, gathered: [.host, .reflexive], servers: [stun, turn]))
+        #expect(ScreenPeer.isReadyToSend(gatheringComplete: false, gathered: [.host, .reflexive, .relay], servers: [stun, turn]))
+        // STUN alone: the public address.
+        #expect(!ScreenPeer.isReadyToSend(gatheringComplete: false, gathered: [.host], servers: [stun]))
+        #expect(ScreenPeer.isReadyToSend(gatheringComplete: false, gathered: [.host, .reflexive], servers: [stun]))
+        // Servers that never answer: whatever WebRTC ends up with.
+        #expect(ScreenPeer.isReadyToSend(gatheringComplete: true, gathered: [.host], servers: [stun, turn]))
+
+        #expect(ScreenCandidateKind.kinds(in: "a=candidate:1 1 udp 2122260223 192.168.1.20 61000 typ host generation 0\r\n"
+            + "a=candidate:2 1 udp 41885439 203.0.113.7 49170 typ relay raddr 198.51.100.4 rport 5000 generation 0\r\n") == [.host, .relay])
+    }
+
+    /// Phase 3: a viewer on another network gets the relay's STUN and TURN with the Mac's status
+    /// and, when nothing direct works (mobile data), reaches the Mac through TURN alone. A second
+    /// relay address that never answers (192.0.2.1 is reserved for examples) stands for the
+    /// network interface that can't reach the relay: it must not hold the connection up. Needs a
+    /// coturn to go through, so it runs when one is named in the environment:
+    /// `HAPPIER_TEST_TURN_URL` (`turn:192.168.1.10:3478?transport=udp`) and `HAPPIER_TEST_TURN_SECRET`.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HAPPIER_TEST_TURN_URL"] != nil))
+    func theViewerReachesTheMacThroughTheRelayAlone() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let config = RemoteScreenIceConfig(turn: .init(urls: [try #require(environment["HAPPIER_TEST_TURN_URL"]), "turn:192.0.2.1:3478?transport=udp"],
+                                                       secret: try #require(environment["HAPPIER_TEST_TURN_SECRET"])))
+        let rig = Rig(display: Self.ultrawide, iceServers: { config.servers(label: "loopback") })
+        let viewer = await rig.viewer(named: "iPhone")
+        let status = try RemoteScreenRPC.decodeResult(RemoteScreenStatus.self, from: await rig.host.handle(.status, params: [:]))
+        #expect(status.iceServers.first?.username != nil)
+
+        let started = ContinuousClock.now
+        let response = try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 390, h: 844, scale: 3),
+                                                        iceServers: status.iceServers, relayOnly: true, through: rig.connect)
+        try await until("the link opens through the relay") { viewer.session.state == .connected }
+        // Waiting out the silent address would take `gatheringLimit` at each end.
+        #expect(ContinuousClock.now - started < ScreenPeer.gatheringLimit)
+        try await until("frames arrive through the relay") { viewer.session.framesReceived >= 3 }
+        viewer.session.send(.button(.left, down: true, at: CGPoint(x: 0.5, y: 0.5), clicks: 1, modifiers: []))
+        try await until("a click arrives through the relay") { rig.input.events.contains(.button(.left, down: true, at: CGPoint(x: 1720, y: 720), clicks: 1)) }
+
+        viewer.session.close()
+        try await rig.host.handle(.disconnect, params: JSONValue.from(RemoteScreenDisconnectRequest(sessionId: response.sessionId)))
+            .expectOK()
+    }
 }
 
 // MARK: - Rig
@@ -177,7 +229,8 @@ private final class Rig: @unchecked Sendable {
     var viewerChanges: [ScreenHostService.Viewer?] { lock.withLock { _viewerChanges } }
     var restartsAsked: Int { lock.withLock { _restarts } }
 
-    init(display: RemoteScreenDisplay, permissions: RemoteScreenPermissions = .init(screen: true, accessibility: true)) {
+    init(display: RemoteScreenDisplay, permissions: RemoteScreenPermissions = .init(screen: true, accessibility: true),
+         iceServers: @escaping @Sendable () -> [RemoteScreenIceServer] = { [] }) {
         let box = WeakRig()
         let input = RecordingInput()
         self.input = input
@@ -191,6 +244,7 @@ private final class Rig: @unchecked Sendable {
                 return source
             },
             input: input,
+            iceServers: iceServers,
             viewerChanged: { viewer in box.rig?.lock.withLock { box.rig?._viewerChanges.append(viewer) } },
             screenPermissionMissing: { box.rig?.lock.withLock { box.rig?._restarts += 1 } }))
         box.rig = self

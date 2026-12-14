@@ -81,11 +81,14 @@ public final class ScreenViewerSession: @unchecked Sendable {
     public func attach(_ renderer: ScreenVideoRenderer?) { relay.attach(renderer) }
 
     /// Offers over the relay and opens the direct link. Throws the Mac's refusal
-    /// (`RemoteScreenError`) or a relay error; the session has then ended.
+    /// (`RemoteScreenError`) or a relay error; the session has then ended. `iceServers` come from
+    /// the Mac's status (none: both devices must share a network or Tailscale); `relayOnly` sends
+    /// everything through TURN, to check that path from the Mac's own network.
     @discardableResult
     public func connect(clientId: String, idiom: RemoteScreenIdiom, viewport: RemoteScreenViewport,
+                        iceServers: [RemoteScreenIceServer] = [], relayOnly: Bool = false,
                         through connect: Connect) async throws -> RemoteScreenConnectResponse {
-        let peer = try ScreenPeer(renderer: relay, handlers: .init(
+        let peer = try ScreenPeer(renderer: relay, iceServers: iceServers, relayOnly: relayOnly, handlers: .init(
             control: { [weak self] data in self?.received(data) },
             state: { [weak self] state in self?.peerChanged(state) },
             channelsOpen: { [weak self] in self?.channelsOpened() },

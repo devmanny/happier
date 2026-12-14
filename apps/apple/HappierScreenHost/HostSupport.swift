@@ -58,6 +58,22 @@ enum HostPermissions {
     }
 }
 
+/// The relay's STUN and TURN for viewers on other networks, when the CLI's folder has them
+/// (`RemoteScreenIceConfig`). Read each time: the file can appear or change while the helper runs.
+enum HostIce {
+    static func servers() -> [RemoteScreenIceServer] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".happier")
+        guard let settings = try? Data(contentsOf: home.appending(path: "settings.json")),
+              let active = try? RemoteScreenHostCredentials.activeServer(settings: settings),
+              let data = try? Data(contentsOf: RemoteScreenIceConfig.path(home: home, serverId: active.serverId)) else { return [] }
+        guard let config = try? JSONDecoder().decode(RemoteScreenIceConfig.self, from: data) else {
+            HostLog.shared("\(RemoteScreenIceConfig.fileName) can't be read as STUN and TURN settings; viewers reach this Mac on the same network or Tailscale only")
+            return []
+        }
+        return config.servers(label: "happier-screen")
+    }
+}
+
 /// The Mac's displays, with no permission needed (Core Graphics, not ScreenCaptureKit).
 enum HostDisplays {
     nonisolated(unsafe) private static var names: [CGDirectDisplayID: String] = [:]

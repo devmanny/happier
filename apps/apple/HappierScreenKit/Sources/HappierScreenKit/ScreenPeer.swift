@@ -50,11 +50,25 @@ private final class HighLevelDecoderFactory: NSObject, RTCVideoDecoderFactory, @
 /// Either end of a remote-screen link (plan §3–5): a one-round negotiation (each side gathers all
 /// its ICE candidates, 2 s at most, then sends a complete SDP through the relay), the screen's
 /// video track, and the `control` and `puntero` data channels. The viewer offers and opens the
-/// channels; the Mac answers and sends video. No STUN or TURN yet (Phase 3): the devices reach each
-/// other on the same network or over Tailscale.
+/// channels; the Mac answers and sends video. Without ICE servers the devices reach each other on
+/// the same network or over Tailscale; with the relay's STUN and TURN (Phase 3) from anywhere.
 ///
 /// WebRTC calls back on its own threads; the mutable state here is guarded by `lock`, and the
 /// handlers must be quick and thread-safe.
+///
+/// How far an ICE candidate reaches: the device's own addresses, the public address a STUN server
+/// saw, or an address on the TURN relay.
+enum ScreenCandidateKind: String, CaseIterable, Sendable {
+    case host
+    case reflexive = "srflx"
+    case relay
+
+    /// The kinds among the candidates of a description (or of one candidate line), nearest first.
+    static func kinds(in sdp: String) -> [ScreenCandidateKind] {
+        allCases.filter { sdp.contains(" typ \($0.rawValue)") }
+    }
+}
+
 final class ScreenPeer: NSObject, @unchecked Sendable {
     struct Handlers: Sendable {
         var control: @Sendable (Data) -> Void = { _ in }
@@ -68,6 +82,17 @@ final class ScreenPeer: NSObject, @unchecked Sendable {
 
     static let gatheringLimit: Duration = .seconds(2)
 
+    /// Whether a local description can be sent. WebRTC calls gathering complete only once every
+    /// network interface has heard from every server or given up, about 40 s later, and an
+    /// interface that can't reach them is common (a VPN's, a phone's mobile data while on Wi-Fi).
+    /// So with servers set up the description goes out as soon as it carries a candidate of the
+    /// furthest-reaching kind they give: a relayed one with TURN, the public address with STUN alone.
+    static func isReadyToSend(gatheringComplete: Bool, gathered: Set<ScreenCandidateKind>, servers: [RemoteScreenIceServer]) -> Bool {
+        if gatheringComplete { return true }
+        if servers.contains(where: \.isRelay) { return gathered.contains(.relay) }
+        return !servers.isEmpty && gathered.contains(.reflexive)
+    }
+
     private let lock = NSLock()
     private let handlers: Handlers
     private let renderer: (any RTCVideoRenderer)?
@@ -75,19 +100,25 @@ final class ScreenPeer: NSObject, @unchecked Sendable {
     private var connection: RTCPeerConnection?
     private var channels: [String: RTCDataChannel] = [:]
     private var gathering: RTCIceGatheringState = .new
+    private var gathered: Set<ScreenCandidateKind> = []
+    private let iceServers: [RemoteScreenIceServer]
     private var announcedOpen = false
     /// `RTCRtpReceiver.track` makes a new wrapper on each call, and a wrapper takes its renderers
     /// with it when released (Phase 0): the first one is kept for the whole session.
     private var remoteVideo: RTCVideoTrack?
 
-    /// `renderer` gets the remote video (viewer side).
-    init(renderer: (any RTCVideoRenderer)? = nil, handlers: Handlers) throws {
+    /// `renderer` gets the remote video (viewer side). `relayOnly` sends everything through TURN,
+    /// to check that path between two peers that could also reach each other directly.
+    init(renderer: (any RTCVideoRenderer)? = nil, iceServers: [RemoteScreenIceServer] = [], relayOnly: Bool = false,
+         handlers: Handlers) throws {
         self.handlers = handlers
         self.renderer = renderer
+        self.iceServers = iceServers
         super.init()
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
-        config.iceServers = []
+        config.iceServers = iceServers.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) }
+        if relayOnly { config.iceTransportPolicy = .relay }
         config.bundlePolicy = .maxBundle
         config.rtcpMuxPolicy = .require
         config.continualGatheringPolicy = .gatherOnce
@@ -197,10 +228,11 @@ final class ScreenPeer: NSObject, @unchecked Sendable {
         connection?.close()
     }
 
-    /// The local description once gathering completes (or after 2 s, with what was found).
+    /// The local description once it can be sent (`isReadyToSend`), or after 2 s with what was found.
     private func completeLocalDescription() async throws -> String {
         let deadline = ContinuousClock.now + Self.gatheringLimit
-        while ContinuousClock.now < deadline, lock.withLock({ gathering }) != .complete {
+        while ContinuousClock.now < deadline,
+              !lock.withLock({ Self.isReadyToSend(gatheringComplete: gathering == .complete, gathered: gathered, servers: iceServers) }) {
             try await Task.sleep(for: .milliseconds(20))
         }
         guard let sdp = try pc.localDescription?.sdp else { throw ScreenPeerError("No local description") }
@@ -249,7 +281,10 @@ extension ScreenPeer: RTCPeerConnectionDelegate {
     func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
     func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
-    func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
+        guard let kind = ScreenCandidateKind.kinds(in: candidate.sdp).first else { return }
+        lock.withLock { _ = gathered.insert(kind) }
+    }
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
