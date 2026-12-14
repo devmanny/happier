@@ -527,4 +527,54 @@ import Testing
         #expect(!RemoteScreenAgent.State(status: .notRegistered, answering: nil, problem: nil).isOn)
         #expect(!RemoteScreenAgent.State(status: .notFound, answering: nil, problem: "Operation not permitted").isOn)
     }
+
+    // MARK: - Whether macOS still vouches for the running helper
+
+    #if os(macOS)
+    private static func run(_ tool: String, _ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(filePath: tool)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0, "\(tool) \(arguments.joined(separator: " "))")
+    }
+
+    /// A cleaner thinned the installed app's universal binaries while the helper ran (CleanMyMac,
+    /// 13 Dec 2026): the process kept running, macOS stopped vouching for it and then dropped every
+    /// click it posted. Here a universal program is started and thinned the same way.
+    @Test func aProgramThinnedWhileItRunsIsNoLongerTrusted() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "happier-host-program-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "program.c")
+        try Data("#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n".utf8).write(to: source)
+        let program = folder.appending(path: "program")
+        try Self.run("/usr/bin/xcrun", ["clang", "-arch", "arm64", "-arch", "x86_64", "-o", program.path, source.path])
+
+        let running = Process()
+        running.executableURL = program
+        try running.run()
+        defer { running.terminate() }
+        #expect(RemoteScreenHostProgram.isStillTrusted(pid: running.processIdentifier))
+
+        // Only this Mac's architecture left, in a new file moved over the old one.
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "x86_64"
+        #endif
+        let thin = folder.appending(path: "thin")
+        try Self.run("/usr/bin/lipo", [program.path, "-thin", architecture, "-output", thin.path])
+        try #require(rename(thin.path, program.path) == 0)
+        #expect(!RemoteScreenHostProgram.isStillTrusted(pid: running.processIdentifier))
+    }
+
+    /// A wrong "no" about a healthy process would restart the helper on every heartbeat.
+    @Test func aProcessRunningFromItsOwnFileIsTrusted() {
+        #expect(RemoteScreenHostProgram.isStillTrusted())
+    }
+    #endif
 }

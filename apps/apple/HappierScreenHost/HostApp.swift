@@ -58,11 +58,18 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
     private var heartbeat: Timer?
     private var permissions = HostPermissions.current()
     private let launchedAt = Date()
+    /// Whether macOS vouched for this process when it started. If it didn't, the installed copy is
+    /// the problem and a restart can't help.
+    private let trustedAtLaunch = RemoteScreenHostProgram.isStillTrusted()
+    private var restarting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         HostDisplays.refreshNames()
         status = HostStatusWriter(version: HostInfo.version)
         log("Happier Screen \(HostInfo.version) started from \(Bundle.main.bundlePath); screen recording \(permissions.screen ? "on" : "off"), accessibility \(permissions.accessibility ? "on" : "off")")
+        if !trustedAtLaunch {
+            log("macOS doesn't vouch for this copy of Happier Screen (its signature doesn't check out); it may ignore the input a viewer sends until the app is installed again")
+        }
 
         let log = log
         let awake = awake
@@ -119,6 +126,14 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
 
     /// Permissions as they are now; Accessibility changes apply to the running session.
     private func tick() {
+        // The program file changed under this process (an update, a cleaner thinning it): macOS
+        // will drop the input it posts while still reporting Accessibility as granted
+        // (`RemoteScreenHostProgram`). A viewer connected now would lose control without a word, so
+        // this doesn't wait for it to leave.
+        if trustedAtLaunch, !RemoteScreenHostProgram.isStillTrusted() {
+            restart(because: "Happier Screen's program file changed on disk and macOS no longer vouches for this copy; restarting from the file that is there now")
+            return
+        }
         let now = HostPermissions.current()
         if now != permissions {
             log("permissions changed: screen recording \(now.screen ? "on" : "off"), accessibility \(now.accessibility ? "on" : "off")")
@@ -134,14 +149,22 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         if !permissions.screen { restartForScreenRecording(reason: "the Happier app asked to check again", spacing: Self.recheckRestartSpacing) }
     }
 
-    /// A Screen Recording grant reaches only a new process: exit, and launchd starts a fresh one
-    /// (KeepAlive). Spaced out so a missing permission never turns into a restart loop.
+    /// A Screen Recording grant reaches only a new process. Spaced out so a missing permission
+    /// never turns into a restart loop.
     private func restartForScreenRecording(reason: String, spacing: TimeInterval) {
         guard Date().timeIntervalSince(launchedAt) >= spacing else {
             log("screen recording still missing (\(reason)); started \(Int(spacing)) s ago at most, not restarting yet")
             return
         }
-        log("screen recording missing (\(reason)); restarting so a new grant takes effect")
+        restart(because: "screen recording missing (\(reason)); restarting so a new grant takes effect")
+    }
+
+    /// Exits, and launchd starts a fresh helper (KeepAlive): what macOS grants a program, or
+    /// stops granting it, only takes effect in a new process.
+    private func restart(because reason: String) {
+        guard !restarting else { return }
+        restarting = true
+        log(reason)
         relay.stop()
         Task { @MainActor in
             await service.stop(reason: "restarting")
@@ -204,6 +227,7 @@ enum SelfTest {
         let permissions = HostPermissions.current()
         line("screen recording: \(permissions.screen ? "granted" : "not granted")")
         line("accessibility: \(permissions.accessibility ? "granted" : "not granted")")
+        line("signature: \(RemoteScreenHostProgram.isStillTrusted() ? "checks out" : "doesn't check out (macOS may ignore the input this copy posts)")")
         let displays = HostDisplays.all()
         for display in displays {
             line("display \(display.id)\(display.main ? " (main)" : ""): \(Int(display.width))×\(Int(display.height)) pt @\(display.scale)x")

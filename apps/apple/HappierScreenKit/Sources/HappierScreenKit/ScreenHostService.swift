@@ -83,10 +83,15 @@ public final class ScreenHostService: @unchecked Sendable {
         var missing: [RemoteScreenPermission]
         var pressed = RemoteScreenPressedInputs()
         var linked = false
+        /// For the log line when the session ends: whether a picture went out and input came in.
+        let startedAt: Date
+        var pointerMessages = 0
+        var inputMessages = 0
 
         init(viewer: Viewer, peer: ScreenPeer, sink: ScreenFrameSink, source: any ScreenFrameSource, display: RemoteScreenDisplay,
-             bounds: CGRect, canControl: Bool, missing: [RemoteScreenPermission]) {
+             bounds: CGRect, canControl: Bool, missing: [RemoteScreenPermission], startedAt: Date) {
             self.viewer = viewer
+            self.startedAt = startedAt
             self.peer = peer
             self.sink = sink
             self.source = source
@@ -230,7 +235,7 @@ public final class ScreenHostService: @unchecked Sendable {
         }
         let missing = current.permissions.missing
         let session = Session(viewer: viewer, peer: peer, sink: sink, source: source, display: display, bounds: bounds,
-                              canControl: current.permissions.accessibility, missing: missing)
+                              canControl: current.permissions.accessibility, missing: missing, startedAt: now)
         lock.withLock { self.session = session }
         env.log("\(viewer.clientName) (\(viewer.idiom.rawValue)) watching display \(display.id) \(Int(display.width))×\(Int(display.height))")
         env.viewerChanged(viewer)
@@ -262,7 +267,7 @@ public final class ScreenHostService: @unchecked Sendable {
         }
         guard let ended else { return }
         // Nothing stays pressed on the Mac after a viewer leaves, however it left.
-        let source = await withCheckedContinuation { (done: CheckedContinuation<any ScreenFrameSource, Never>) in
+        let (source, pointerMessages, inputMessages) = await withCheckedContinuation { (done: CheckedContinuation<(any ScreenFrameSource, Int, Int), Never>) in
             queue.async { [env] in
                 let held = ended.pressed.releaseAll()
                 for code in held.keys { env.input.key(code, down: false, modifiers: []) }
@@ -272,13 +277,14 @@ public final class ScreenHostService: @unchecked Sendable {
                 if !held.keys.isEmpty || !held.buttons.isEmpty {
                     env.log("released \(held.keys.count) keys and \(held.buttons.count) buttons left held")
                 }
-                done.resume(returning: ended.source)
+                done.resume(returning: (ended.source, ended.pointerMessages, ended.inputMessages))
             }
         }
         if reason != "lost" { ended.peer.send(RemoteScreenControlMessage.bye(reason: reason).encoded(), on: RemoteScreenChannel.control) }
         await source.stop()
         ended.peer.close()
-        env.log("\(ended.viewer.clientName) stopped watching (\(reason))")
+        let seconds = Int(env.now().timeIntervalSince(ended.startedAt).rounded())
+        env.log("\(ended.viewer.clientName) stopped watching (\(reason)) after \(seconds) s: \(ended.sink.framesPushed) frames sent, \(pointerMessages) pointer and \(inputMessages) key or click messages received")
         if viewer == nil { env.viewerChanged(nil) }
     }
 
@@ -312,6 +318,7 @@ public final class ScreenHostService: @unchecked Sendable {
         case .selectDisplay(let displayId):
             switchDisplay(to: displayId, session: session)
         case .key, .text, .button, .clipboard:
+            session.inputMessages += 1
             guard session.canControl else {
                 reply(.notice(code: "control_unavailable", message: "This Mac hasn't allowed Happier Screen to control it (Accessibility)."), session)
                 return
@@ -343,7 +350,9 @@ public final class ScreenHostService: @unchecked Sendable {
 
     /// On `queue`.
     private func pointer(_ data: Data, session id: String) {
-        guard let session = current(id), session.canControl, let message = try? RemoteScreenPointerMessage(data: data) else { return }
+        guard let session = current(id), let message = try? RemoteScreenPointerMessage(data: data) else { return }
+        session.pointerMessages += 1
+        guard session.canControl else { return }
         switch message {
         case .move(let point):
             env.input.move(to: RemoteScreenGeometry.displayPoint(point, in: session.bounds), dragging: session.pressed.heldButton)
