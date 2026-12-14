@@ -20,6 +20,9 @@ struct RemoteScreenView: View {
             Color.black.ignoresSafeArea()
             if let model {
                 RemoteScreenCanvasView(model: model)
+                    #if os(iOS)
+                    .overlay { RemoteScreenPointerMarker(point: model.pointerMarker) }
+                    #endif
                     .ignoresSafeArea(edges: .bottom)
                     .opacity(model.phase == .connected || model.phase == .interrupted ? 1 : 0)
                 RemoteScreenStatusOverlay(model: model, tryAgain: { Task { await model.start(store: store) } }, close: close)
@@ -60,6 +63,27 @@ struct RemoteScreenView: View {
         dismiss()
     }
 }
+
+#if os(iOS)
+/// This device's marker for the Mac's pointer (`RemoteScreenModel.pointerMarker`): a ring centred
+/// on the point, so what is under the pointer stays visible.
+private struct RemoteScreenPointerMarker: View {
+    let point: CGPoint?
+
+    var body: some View {
+        if let point {
+            Circle()
+                .fill(.white.opacity(0.25))
+                .strokeBorder(.white, lineWidth: 2)
+                .frame(width: 20, height: 20)
+                .shadow(color: .black.opacity(0.7), radius: 1.5)
+                .position(point)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+#endif
 
 /// Connecting, a dropped link, or why it ended and what to do about it.
 private struct RemoteScreenStatusOverlay: View {

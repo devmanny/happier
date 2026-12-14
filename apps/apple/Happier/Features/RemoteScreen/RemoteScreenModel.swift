@@ -136,6 +136,15 @@ final class RemoteScreenModel {
         }
     }
 
+    /// Where this device draws its own marker for the Mac's pointer, in the canvas's points. In
+    /// trackpad mode the finger isn't on the pointer, and on a phone the pointer in the picture is a
+    /// couple of points tall (a 3440-point-wide display in 390): without a marker nothing shows where
+    /// it is. It marks where the pointer was last sent, so it moves ahead of the picture.
+    var pointerMarker: CGPoint? {
+        guard mode == .trackpad, canControl, phase == .connected || phase == .interrupted else { return nil }
+        return geometry.viewPoint(interpreter.cursor)
+    }
+
     // MARK: - Session
 
     /// Unlocks if asked to, then connects. Safe to call again after an ending (Try Again).
