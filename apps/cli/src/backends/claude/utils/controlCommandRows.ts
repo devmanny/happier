@@ -76,6 +76,14 @@ export function isClaudeSlashCommandPrompt(promptText: string): boolean {
   return /^\/[^\s/]+(?:\s|$)/u.test(promptText.trimStart());
 }
 
+/**
+ * Whether Claude runs this prompt in its shell: a leading `!` flips the composer into bash mode,
+ * and the whole prompt, every line, becomes the command (a `<bash-input>` row).
+ */
+export function isClaudeShellCommandPrompt(promptText: string): boolean {
+  return promptText.startsWith('!');
+}
+
 // Claude writes the command tags in either order (`<command-name>` first for built-ins,
 // `<command-message>` first for skill commands), and a local command's output as stdout or stderr.
 const COMMAND_ROW_PREFIXES = ['<command-name>', '<command-message>', '<command-args>'] as const;

@@ -66,4 +66,21 @@ describe('resolveClaudeQueuedPromptForDispatch', () => {
       seedApplied: true,
     });
   });
+
+  it('sends a `!` shell command verbatim: Claude runs the whole prompt in its shell', async () => {
+    const res = await resolveClaudeQueuedPromptForDispatch({
+      sessionClient: {
+        getMetadataSnapshot: () => ({
+          replaySeedV1: { v: 1, seedText: 'SEED', sourceSessionId: 'parent', sourceCutoffSeqInclusive: 3, createdAtMs: 123 },
+        }),
+        updateMetadata: async () => {},
+      },
+      batch: { message: '! echo hola', mode: { localId: 'local-1', replaySeedAllowed: true } },
+      didBootstrap: true,
+    });
+
+    // Text appended after it (the seed, an agent's thread context) became shell input: on 22 nov
+    // 2026 a `! …` sent from the phone failed with "(eval):20: parse error" from that context.
+    expect(res).toMatchObject({ message: '! echo hola', seedApplied: false });
+  });
 });

@@ -1,4 +1,5 @@
 import type { TerminalPromptSubmitVerificationPolicy } from '@/integrations/terminalHost/promptSubmitVerification';
+import { isClaudeShellCommandPrompt } from '@/backends/claude/utils/controlCommandRows';
 import { isExactClaudePastedTextMarker, setAsideClaudeImageAttachments } from './claudePastedTextMarker';
 import { isClaudeUnifiedComposerTextMatch } from './promptIdentity';
 import {
@@ -90,7 +91,7 @@ function isPromptInComposer(params: Readonly<{
   // A prompt that starts with `!` flips Claude into bash mode on paste and shows up on the bash-mode
   // prompt line, which is not a message composer and so never appears in `composerContent`.
   if ((state.composerContent !== null && matches(state.composerContent))
-    || (params.promptText.startsWith('!')
+    || (isClaudeShellCommandPrompt(params.promptText)
       && state.shellComposerContent !== null
       && matches(state.shellComposerContent))) {
     params.observeStaging?.('prompt_visible');
