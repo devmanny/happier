@@ -954,9 +954,10 @@ class Configuration {
     this.replaySeedMaxTranscriptRequests = resolveIntEnvWithBounds('HAPPIER_REPLAY_SEED_MAX_TRANSCRIPT_REQUESTS', {
       min: 1, max: 24, default: 8,
     });
-    // Default: 15s for the whole walk. The per-request timeout is 10s, so an
-    // unbounded walk could sit for 80s in a path that runs AFTER the source
-    // runtime was stopped and while the user is waiting for the switch.
+    // Default: 15s for the whole walk, which runs AFTER the source runtime was
+    // stopped and while the user is waiting for the switch. It is the walk's only
+    // clock: each page request waits at most what is left of it, so a slow first
+    // page of a large Session is not abandoned early and the walk never overruns.
     this.replaySeedTranscriptDeadlineMs = resolveIntEnvWithBounds('HAPPIER_REPLAY_SEED_TRANSCRIPT_DEADLINE_MS', {
       min: 1_000, max: 120_000, default: 15_000,
     });

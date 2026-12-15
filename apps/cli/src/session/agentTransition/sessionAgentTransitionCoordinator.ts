@@ -780,6 +780,10 @@ export async function runSessionAgentTransition(params: Readonly<{
     sessionId: request.sessionId,
   }).catch((error: unknown) => {
     if (isAuthenticationError(error)) throw error;
+    logger.warnFile('[AGENT TRANSITION] The stopped Session could not be read again', {
+      sessionId: request.sessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
     return null;
   });
   // The stop is CONFIRMED and nothing has been written, so a failed read here is
@@ -802,7 +806,12 @@ export async function runSessionAgentTransition(params: Readonly<{
   }));
   // Same depth as the failed read above: bounded source read failure, nothing
   // written, source still the source Agent.
-  if (!stoppedMetadata) return stopped.sourceStopped('context_unavailable');
+  if (!stoppedMetadata) {
+    logger.warnFile('[AGENT TRANSITION] The stopped Session\'s metadata could not be decrypted', {
+      sessionId: request.sessionId,
+    });
+    return stopped.sourceStopped('context_unavailable');
+  }
   // Reading the current bytes is what makes the version meaningful, so the
   // current-Agent check has to move with it: adopting this row's version means
   // the CAS can no longer refuse a transition that committed its own cutover
@@ -863,6 +872,12 @@ export async function runSessionAgentTransition(params: Readonly<{
   // is the trivially satisfiable case, and used to stop the source and then
   // fail the switch with `context_unavailable`.
   if (seed.status === 'unavailable') {
+    // The cause (a page that failed or timed out) is logged where the transcript was read.
+    logger.warnFile('[AGENT TRANSITION] The conversation could not be read for the incoming Agent', {
+      sessionId: request.sessionId,
+      targetAgentId,
+      transcriptHeadSeq,
+    });
     return stopped.sourceStopped('context_unavailable');
   }
 

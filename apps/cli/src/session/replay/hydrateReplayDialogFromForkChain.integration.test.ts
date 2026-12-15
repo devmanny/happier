@@ -888,6 +888,42 @@ describe('hydrateReplayDialogFromForkChain (integration)', () => {
   });
 
   /**
+   * The walk has one time budget for the whole read (`replaySeedTranscriptDeadlineMs`). A page
+   * request that gave up on a shorter clock of its own threw away a page the walk still had time
+   * to wait for. On a 20.8k-row Session (15 Dec 2026) the server took 6–10 s for the first page,
+   * the request quit at 10 s, and the Agent switch stopped the source and then failed with
+   * `context_unavailable`.
+   */
+  it('waits for a slow first page for as long as the walk deadline allows', async () => {
+    const result = await hydrateAgainst((url, res) => {
+      if (/^\/v2\/sessions\/sess_empty_source$/u.test(url.pathname)) {
+        res.statusCode = 200;
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ session: EMPTY_SOURCE_SESSION }));
+        return;
+      }
+      if (url.pathname === '/v1/sessions/sess_empty_source/messages') {
+        if (respondTranscriptMessagesQueryRejection(url.searchParams, res)) return;
+        setTimeout(() => {
+          res.statusCode = 200;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({
+            hasMore: false,
+            messages: [
+              { seq: 1, createdAt: 1, content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'readable' } } } },
+            ],
+          }));
+        }, 10_500);
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+
+    expect(result?.dialog.map((item) => item.text)).toEqual(['readable']);
+  }, 20_000);
+
+  /**
    * A legacy-secret Account has no per-Session data key: the Account secret IS
    * the content key, and `resolveSessionEncryptionContextFromCredentials` is the
    * one owner that already knows that. This hydrator asked only for `dataKey`

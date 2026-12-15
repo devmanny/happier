@@ -5,6 +5,7 @@ import { measureHappierReplayDialogLineChars } from '@happier-dev/agents';
 import { isAuthenticationError } from '@/api/client/httpStatusError';
 import { findTranscriptEncryptedMessageByLocalId } from '@/api/session/transcriptMessageLookup';
 import { configuration } from '@/configuration';
+import { logger } from '@/ui/logger';
 import { fetchSessionByIdCompat } from '@/session/transport/http/sessionsHttp';
 import {
   resolveSessionEncryptionContextFromCredentials,
@@ -460,20 +461,38 @@ export async function hydrateReplayDialogFromForkChain(params: Readonly<{
 
     while (!segmentExhausted) {
       if (requestsUsed >= maxRequests || Date.now() >= deadlineAtMs) {
+        logger.debug('[REPLAY] Transcript walk stopped on its bound', {
+          sessionId: segment.sessionId,
+          bound: requestsUsed >= maxRequests ? 'request_ceiling' : 'deadline',
+          requestsUsed,
+          acceptedItems: accepted.length,
+        });
         stoppedOnBound = true;
         everySegmentExhausted = false;
         break walk;
       }
       requestsUsed += 1;
 
+      const pageStartedAtMs = Date.now();
       const page = await fetchEncryptedTranscriptMessagesPage({
         token: params.credentials.token,
         sessionId: segment.sessionId,
         limit: pageSize,
         beforeSeq: cursor,
         roles: REPLAY_DIALOG_MESSAGE_ROLES,
+        // The walk's deadline is the only clock: a large Session's first page can take most of
+        // it (6–10 s observed for 20.8k rows), and a shorter per-request limit gave that page up
+        // while the walk could still wait for it.
+        timeoutMs: Math.max(1, deadlineAtMs - pageStartedAtMs),
       }).catch((error) => {
         if (isAuthenticationError(error)) throw error;
+        logger.warnFile('[REPLAY] Transcript page could not be read', {
+          sessionId: segment.sessionId,
+          beforeSeq: cursor,
+          firstPage,
+          elapsedMs: Date.now() - pageStartedAtMs,
+          error: error instanceof Error ? error.message : String(error),
+        });
         return null;
       });
       if (!page) {
