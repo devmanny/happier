@@ -90,7 +90,7 @@ struct AgentProfileRow: View {
                 .glassEffect(.regular, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(profile.name).foregroundStyle(.primary)
-                Text(AgentProfileText.engine(profile, sessions: Array(store.sessions.values)))
+                Text(AgentProfileText.engine(profile, models: store.offeredModels(agentId: profile.providerId, machineId: nil)))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Text(AgentProfileText.account(profile))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -106,17 +106,16 @@ struct AgentProfileRow: View {
 @MainActor
 enum AgentProfileText {
     /// "Claude Code · Opus 5.5 · Medium".
-    static func engine(_ profile: AgentProfile, sessions: [Session]) -> String {
+    static func engine(_ profile: AgentProfile, models: [ModelChoice]) -> String {
         var parts = [Agent.displayNames[profile.providerId] ?? profile.providerId]
-        parts.append(contentsOf: modelAndEffort(profile, sessions: sessions))
+        parts.append(contentsOf: modelAndEffort(profile, models: models))
         return parts.joined(separator: " · ")
     }
 
     /// "Opus 5.5 · Medium", without the provider.
-    static func modelAndEffort(_ profile: AgentProfile, sessions: [Session]) -> [String] {
+    static func modelAndEffort(_ profile: AgentProfile, models: [ModelChoice]) -> [String] {
         var parts: [String] = []
         if let modelId = profile.modelId, modelId != "default" {
-            let models = SessionControls.newSessionModels(agentId: profile.providerId, sessions: sessions)
             parts.append(models.first { $0.id == modelId }?.name ?? modelId)
         }
         if let effort = profile.effort { parts.append(EffortSlider.name(effort)) }
@@ -154,7 +153,7 @@ struct AgentEditor: View {
     }
 
     private var models: [ModelChoice] {
-        SessionControls.newSessionModels(agentId: profile.providerId, sessions: Array(store.sessions.values))
+        store.offeredModels(agentId: profile.providerId, machineId: nil)
     }
 
     private var effortLevels: [String] {

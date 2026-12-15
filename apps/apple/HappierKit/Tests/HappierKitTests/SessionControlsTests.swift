@@ -31,6 +31,38 @@ import Testing
         // Claude falls back to its catalog; an agent never run here has nothing to offer yet.
         #expect(SessionControls.newSessionModels(agentId: "claude", sessions: sessions).first?.id == "claude-fable-5-2")
         #expect(SessionControls.newSessionModels(agentId: "opencode", sessions: sessions).isEmpty)
+        // What the machine lists now wins over a session's older report (a model released since).
+        let listed = [ModelChoice(id: "gpt-6.3-astra", name: "GPT 6.3 Astra", description: nil, effortLevels: [], defaultEffort: nil, supportsUltracode: false)]
+        #expect(SessionControls.newSessionModels(agentId: "codex", sessions: sessions, listedByMachine: listed).map(\.id) == ["gpt-6.3-astra"])
+    }
+
+    @Test func readsTheModelsAMachineListsForAnAgent() {
+        // `capabilities.invoke` → `cli.codex` `probeModels`, as the daemon answers it (`agentModelsProbe.ts`).
+        let answer: JSONValue = ["ok": true, "result": [
+            "provider": "codex", "source": "dynamic", "supportsFreeform": false, "observedAt": 1_765_000_000_000,
+            "availableModels": [
+                ["id": "default", "name": "Default"],
+                ["id": "gpt-6.3-astra", "name": "GPT 6.3 Astra", "description": "Frontier model for complex coding.", "modelOptions": [
+                    ["id": "reasoning_effort", "name": "Reasoning", "type": "select", "currentValue": "medium",
+                     "options": [["value": "low", "name": "Low"], ["value": "medium", "name": "Medium"], ["value": "high", "name": "High"]]],
+                ]],
+                ["id": "gpt-6.2-sol", "name": "GPT 6.2 Sol"],
+            ],
+        ]]
+        let models = SessionControls.listedModels(fromProbe: answer, agentId: "codex")
+        // "Default" is the picker's own "Use CLI Settings" row, not a model of the list.
+        #expect(models?.map(\.id) == ["gpt-6.3-astra", "gpt-6.2-sol"])
+        #expect(models?.first?.description == "Frontier model for complex coding.")
+        #expect(models?.first?.effortLevels == ["low", "medium", "high"])
+        #expect(models?.first?.defaultEffort == "medium")
+        // A list the agent kept from before a failed refresh is still what it last said.
+        let retained: JSONValue = ["ok": true, "result": ["source": "dynamic", "refreshError": true, "availableModels": [["id": "gpt-6.2-sol", "name": "GPT 6.2 Sol"]]]]
+        #expect(SessionControls.listedModels(fromProbe: retained, agentId: "codex")?.map(\.id) == ["gpt-6.2-sol"])
+        // The CLI's built-in fallback (it couldn't ask the agent) and errors tell nothing new.
+        let builtIn: JSONValue = ["ok": true, "result": ["source": "static", "availableModels": [["id": "gpt-5", "name": "GPT-5"]]]]
+        #expect(SessionControls.listedModels(fromProbe: builtIn, agentId: "codex") == nil)
+        #expect(SessionControls.listedModels(fromProbe: ["ok": false, "error": ["code": "preflight-catalog-unavailable", "message": "x"]], agentId: "codex") == nil)
+        #expect(SessionControls.listedModels(fromProbe: ["ok": true, "result": ["source": "dynamic", "availableModels": [["id": "default", "name": "Default"]]]], agentId: "codex") == nil)
     }
 
     @Test func effortShowsEvenWhenTheRunningModelIsMissingFromTheReportedList() {

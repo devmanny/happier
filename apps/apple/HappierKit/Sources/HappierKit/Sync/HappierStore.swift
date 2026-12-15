@@ -3071,6 +3071,51 @@ public final class HappierStore {
 
     @ObservationIgnored private var installedAgentsByMachine: [String: (agents: Set<String>, at: Date)] = [:]
 
+    // MARK: - The models a machine lists for an agent
+
+    /// Models to offer for starting a session of `agentId`, or switching one to it, on `machineId`
+    /// (`SessionControls.newSessionModels`). Without a machine (an agent's own settings), the
+    /// newest list any machine gave.
+    public func offeredModels(agentId: String, machineId: String?) -> [ModelChoice] {
+        let key = machineId.map { ListedModelsKey(machineId: $0, agentId: agentId) }
+            ?? listedModelsAt.filter { $0.key.agentId == agentId }.max { $0.value < $1.value }?.key
+        return SessionControls.newSessionModels(agentId: agentId, sessions: Array(sessions.values),
+                                                listedByMachine: key.flatMap { listedModels[$0] })
+    }
+
+    /// Asks the machine which models `agentId` offers now, as the web's picker does, so a model
+    /// released since your last session with that agent shows up. Asked again at most every few
+    /// minutes like the installed agents, with one question in flight per agent; a machine that
+    /// can't say keeps the list from before.
+    public func refreshModels(agentId: String, on machineId: String) async {
+        let key = ListedModelsKey(machineId: machineId, agentId: agentId)
+        if let at = listedModelsAt[key], Date.now.timeIntervalSince(at) < 300 { return }
+        let asking = modelListings[key] ?? Task { [weak self] in
+            guard let self else { return }
+            defer { self.modelListings[key] = nil }
+            do {
+                let response = try await machineRPC(machineId, method: "capabilities.invoke",
+                                                    params: SessionControls.listModelsRequest(agentId: agentId))
+                guard let models = SessionControls.listedModels(fromProbe: response, agentId: agentId) else {
+                    log.error("models of \(agentId, privacy: .public): the machine couldn't list them")
+                    return
+                }
+                // The picker redraws only when the list itself changed.
+                if listedModels[key] != models { listedModels[key] = models }
+                listedModelsAt[key] = .now
+            } catch {
+                log.error("models of \(agentId, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
+        }
+        modelListings[key] = asking
+        await asking.value
+    }
+
+    private struct ListedModelsKey: Hashable { let machineId: String; let agentId: String }
+    private var listedModels: [ListedModelsKey: [ModelChoice]] = [:]
+    @ObservationIgnored private var listedModelsAt: [ListedModelsKey: Date] = [:]
+    @ObservationIgnored private var modelListings: [ListedModelsKey: Task<Void, Never>] = [:]
+
     /// Whether each machine's daemon takes an agent identity in a switch, as last read (the picker
     /// shows agents as unavailable where it doesn't); absent until read.
     public private(set) var agentIdentitySwitchSupport: [String: Bool] = [:]

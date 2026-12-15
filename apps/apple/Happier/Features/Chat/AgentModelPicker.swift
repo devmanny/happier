@@ -22,6 +22,9 @@ struct AgentModelPicker: View {
     @Binding var choice: AgentModelChoice
     /// The models each agent offers, from the same catalogs the composer reads.
     let models: (String) -> [ModelChoice]
+    /// Asks the machine for an agent's current models while the picker shows that agent; `models`
+    /// then offers them (`HappierStore.refreshModels`).
+    var refreshModels: ((String) async -> Void)?
     /// The model whose effort levels apply when the caller knows it better than the selection does:
     /// a live session's runtime reports the model behind "Use CLI Settings".
     var effortModel: ModelChoice?
@@ -82,6 +85,7 @@ struct AgentModelPicker: View {
             }
         }
         .animation(.smooth(duration: 0.2), value: choice)
+        .task(id: choice.agentId) { await refreshModels?(choice.agentId) }
     }
 
     /// Your agents (when offered), then the providers.
@@ -214,7 +218,7 @@ struct SessionModelPicker: View {
     var body: some View {
         if let controls = store.controls(for: sessionId), let current = session?.agentId {
             let armed = allowsAgentSwitch ? store.armedAgents[sessionId] : nil
-            let sessions = Array(store.sessions.values)
+            let machineId = session?.machineId
             let identity = session?.agentIdentity
             let identitySupport = session?.machineId.flatMap { store.agentIdentitySwitchSupport[$0] }
             AgentModelPicker(
@@ -229,8 +233,14 @@ struct SessionModelPicker: View {
                         return AgentModelChoice(agentId: current, modelId: controls.selectedModelId, effort: controls.effort, profileId: identity?.id)
                     },
                     set: { next in apply(next, controls: controls, current: current, currentProfileId: identity?.id, wasArmed: armed != nil) }),
+                // The session's own agent offers what its runtime reported; another agent, what
+                // the machine lists for it now.
                 models: { agent in
-                    agent == current ? controls.models : SessionControls.newSessionModels(agentId: agent, sessions: sessions)
+                    agent == current ? controls.models : store.offeredModels(agentId: agent, machineId: machineId)
+                },
+                refreshModels: { agent in
+                    guard agent != current, let machineId else { return }
+                    await store.refreshModels(agentId: agent, on: machineId)
                 },
                 effortModel: armed == nil ? controls.effortModel : nil,
                 cliSettingsDetail: armed == nil ? controls.appliedModelId.map { String(localized: "Running: \(controls.modelName($0))") } : nil,
@@ -275,10 +285,10 @@ struct SessionModelPicker: View {
 
     /// "Codex · GPT-6 · High" (or the agent's name for the provider) for the composer's model pill
     /// while a switch is armed.
-    static func label(_ selection: HappierStore.AgentSelection, sessions: [Session]) -> String {
+    static func label(_ selection: HappierStore.AgentSelection, models: [ModelChoice]) -> String {
         let agent = selection.profile?.name ?? Agent.displayNames[selection.agentId] ?? selection.agentId
         guard let id = selection.modelId, id != "default",
-              let model = SessionControls.newSessionModels(agentId: selection.agentId, sessions: sessions).first(where: { $0.id == id })
+              let model = models.first(where: { $0.id == id })
         else { return agent }
         return [agent, model.name, model.effortLevels.isEmpty ? nil : EffortSlider.name(selection.effort ?? model.defaultEffort ?? model.effortLevels[0])]
             .compactMap { $0 }.joined(separator: " · ")

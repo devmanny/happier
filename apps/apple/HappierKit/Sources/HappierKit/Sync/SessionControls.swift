@@ -137,16 +137,37 @@ public struct SessionControls: Equatable, Sendable {
         return effort ?? model.defaultEffort
     }
 
-    /// Models to offer when starting a new session of `agentId`: what that agent last reported in
-    /// your most recent session with it (the list is only known once a runtime has started), else
-    /// the built-in catalog (Claude).
-    public static func newSessionModels(agentId: String, sessions: [Session]) -> [ModelChoice] {
+    /// Models to offer when starting a new session of `agentId` (or switching one to it): what the
+    /// machine listed when last asked (`HappierStore.refreshModels`), else what that agent last
+    /// reported in your most recent session with it, else the built-in catalog (Claude).
+    public static func newSessionModels(agentId: String, sessions: [Session], listedByMachine: [ModelChoice]? = nil) -> [ModelChoice] {
+        if let listedByMachine { return listedByMachine }
         let latest = sessions.filter { $0.agentId == agentId }.sorted { $0.sortDate > $1.sortDate }
         for session in latest {
             let models = SessionControls(metadata: session.metadata, agentId: agentId).models
             if !models.isEmpty { return models }
         }
         return SessionControls(metadata: .object([:]), agentId: agentId).models
+    }
+
+    /// The `capabilities.invoke` question for the models `agentId` offers now (`modelDiscovery.ts`),
+    /// past the daemon's day-long cache: whoever asks has a picker open and wants the current list.
+    public static func listModelsRequest(agentId: String) -> JSONValue {
+        ["id": .string("cli.\(agentId)"), "method": "probeModels",
+         "params": ["backendTarget": ["kind": "builtInAgent", "agentId": .string(agentId)], "bypassCache": true]]
+    }
+
+    /// The models a machine's daemon lists for `agentId` (`capabilities.invoke` → `cli.<agent>`
+    /// `probeModels`, read as `parsePreflightModelListFromProbeModelsResult.ts` does), without its
+    /// "Default" row (the picker's "Use CLI Settings"). Nil when that says nothing new: an error,
+    /// or only the CLI's built-in list because it couldn't ask the agent (`source: "static"`).
+    public static func listedModels(fromProbe response: JSONValue, agentId: String) -> [ModelChoice]? {
+        guard response["ok"]?.boolValue == true, let result = response["result"],
+              result["source"]?.stringValue != "static" else { return nil }
+        let models = (result["availableModels"]?.arrayValue ?? [])
+            .filter { $0["id"]?.stringValue != "default" }
+            .compactMap { dynamicModel($0, agentId: agentId) }
+        return models.isEmpty ? nil : models
     }
 
     /// Fields merged into the outgoing user message `meta` (`outgoingUserMessage.ts`,

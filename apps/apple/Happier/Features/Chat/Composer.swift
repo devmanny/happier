@@ -457,7 +457,8 @@ struct Composer: View {
                 if let armed = store.armedAgents[sessionId] {
                     // The next message switches the session to this agent.
                     Image(systemName: "arrow.triangle.swap").foregroundStyle(Color.userBubble)
-                    Text(SessionModelPicker.label(armed, sessions: Array(store.sessions.values))).lineLimit(1)
+                    Text(SessionModelPicker.label(armed, models: store.offeredModels(agentId: armed.agentId, machineId: session?.machineId)))
+                        .lineLimit(1)
                 } else {
                     Text(controls.displayModelName).lineLimit(1)
                     if let effort = controls.displayEffort {

@@ -179,7 +179,7 @@ struct AgentProfileView: View {
                     .lineLimit(2)
                     .padding(.top, 6)
                     .accessibilityAddTraits(.isHeader)
-                Text(AgentProfileText.engine(profile, sessions: store.sessionList))
+                Text(AgentProfileText.engine(profile, models: store.offeredModels(agentId: profile.providerId, machineId: nil)))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Text(AgentProfileText.account(profile))

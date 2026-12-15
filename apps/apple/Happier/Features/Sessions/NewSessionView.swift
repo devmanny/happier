@@ -88,7 +88,7 @@ struct NewSessionView: View {
     /// What the chosen machine has installed (nil until it answers).
     @State private var installed: Set<String>?
 
-    private var models: [ModelChoice] { SessionControls.newSessionModels(agentId: agentId, sessions: Array(store.sessions.values)) }
+    private var models: [ModelChoice] { store.offeredModels(agentId: agentId, machineId: machineId) }
     private var effortLevels: [String] { models.first { $0.id == modelId }?.effortLevels ?? [] }
 
     var body: some View {
@@ -266,7 +266,11 @@ struct NewSessionView: View {
                             modelId = next.modelId
                             effort = next.effort
                         }),
-                    models: { agent in SessionControls.newSessionModels(agentId: agent, sessions: Array(store.sessions.values)) },
+                    models: { agent in store.offeredModels(agentId: agent, machineId: machineId) },
+                    refreshModels: { agent in
+                        guard let machineId else { return }
+                        await store.refreshModels(agentId: agent, on: machineId)
+                    },
                     footer: workAgent == nil
                         ? String(localized: "The conversation starts with this agent and model.")
                         : String(localized: "Changes apply to this session only; the agent keeps its own settings."),
