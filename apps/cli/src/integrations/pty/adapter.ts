@@ -17,6 +17,7 @@ import type {
   TerminalPromptWriteBoundaryV1,
 } from '../terminalHost/_types';
 import { buildTerminalControlCapture } from '../terminalHost/controlCapture';
+import { createTerminalPromptSubmitSections } from '../terminalHost/promptSubmitSections';
 import { TERMINAL_SHIFT_TAB_SEQUENCE } from '../terminalHost/controlTypes';
 import {
   createTerminalHostDeadline,
@@ -124,6 +125,7 @@ export function createPtyTerminalHostAdapter(params?: Readonly<{
   const inputStabilityDelayMs = Math.max(0, Math.trunc(params?.inputStabilityDelayMs ?? INPUT_STABILITY_DELAY_MS));
   const postWriteLivenessDelayMs = Math.max(0, Math.trunc(params?.postWriteLivenessDelayMs ?? POST_WRITE_LIVENESS_DELAY_MS));
   const promptSubmitVerification = params?.promptSubmitVerification;
+  const promptSubmitSections = createTerminalPromptSubmitSections();
   const now = params?.now ?? (() => Date.now());
   const sessions = new Map<string, PtyTerminalHostSession>();
 
@@ -332,53 +334,61 @@ export function createPtyTerminalHostAdapter(params?: Readonly<{
       }
       const shouldStagePrompt = promptSubmitVerification?.shouldVerifyAfterSubmit(input.text) === true;
       const textToWrite = input.multiline && shouldStagePrompt ? wrapBracketedPaste(input.text) : input.text;
-      if (!writeToSession(session, textToWrite)) {
-        return failedInjectionResult({
-          reason: 'host_unreachable',
-          phase: 'during_write',
-          duplicateRisk: 'possible',
-          recoverable: true,
+      const submitSection = promptSubmitSections.open(handle.sessionName);
+      try {
+        if (!writeToSession(session, textToWrite)) {
+          return failedInjectionResult({
+            reason: 'host_unreachable',
+            phase: 'during_write',
+            duplicateRisk: 'possible',
+            recoverable: true,
+          });
+        }
+        // Writing and submitting are independent PTY operations. Preserve the bounded timeout for
+        // each phase instead of letting a slow successful write exhaust staging/Enter verification.
+        const submissionDeadline = createTerminalHostDeadline(
+          input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
+        );
+        const submission = await runTerminalPromptSubmission({
+          promptText: input.text,
+          signal: input.signal,
+          resolveDeliveryState: input.resolveDeliveryState,
+          ...(shouldStagePrompt
+            ? {
+              verifyStagedBeforeSubmit: async ({ promptText }) => promptSubmitVerification.isPromptStagedBeforeSubmit({
+                promptText,
+                screenText: session.screen.capture().text,
+              }),
+              verifyAfterSubmit: async ({ promptText }) => promptSubmitVerification.isPromptStillPendingAfterSubmit({
+                promptText,
+                screenText: session.screen.capture().text,
+              }),
+            }
+            : {}),
+          submitEnter: async ({ remainingTimeoutMs }) => {
+            if (remainingTimeoutMs === 0) return 'timeout';
+            if (!writeToSession(session, '\r')) return 'failed';
+            return await waitForPostWriteLiveness(session) ? 'success' : 'failed';
+          },
+          onSubmitWritten: submitSection.close,
+          interruptRequested: submitSection.interruptRequested,
+          remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
         });
+        if (!submission.success) {
+          return failedInjectionResult({
+            reason: resolveTerminalPromptSubmissionFailureReason(submission.reason),
+            phase: submission.phase,
+            duplicateRisk: submission.duplicateRisk,
+            recoverable: true,
+          });
+        }
+        return { status: 'injected', at: now(), bytesWritten: Buffer.byteLength(input.text) };
+      } finally {
+        submitSection.close();
       }
-      // Writing and submitting are independent PTY operations. Preserve the bounded timeout for
-      // each phase instead of letting a slow successful write exhaust staging/Enter verification.
-      const submissionDeadline = createTerminalHostDeadline(
-        input.scheduling.timeoutMs ?? resolveTerminalPromptWriteTimeoutMs(input.text),
-      );
-      const submission = await runTerminalPromptSubmission({
-        promptText: input.text,
-        signal: input.signal,
-        resolveDeliveryState: input.resolveDeliveryState,
-        ...(shouldStagePrompt
-          ? {
-            verifyStagedBeforeSubmit: async ({ promptText }) => promptSubmitVerification.isPromptStagedBeforeSubmit({
-              promptText,
-              screenText: session.screen.capture().text,
-            }),
-            verifyAfterSubmit: async ({ promptText }) => promptSubmitVerification.isPromptStillPendingAfterSubmit({
-              promptText,
-              screenText: session.screen.capture().text,
-            }),
-          }
-          : {}),
-        submitEnter: async ({ remainingTimeoutMs }) => {
-          if (remainingTimeoutMs === 0) return 'timeout';
-          if (!writeToSession(session, '\r')) return 'failed';
-          return await waitForPostWriteLiveness(session) ? 'success' : 'failed';
-        },
-        remainingTimeoutMs: () => remainingTerminalHostDeadlineMs(submissionDeadline),
-      });
-      if (!submission.success) {
-        return failedInjectionResult({
-          reason: resolveTerminalPromptSubmissionFailureReason(submission.reason),
-          phase: submission.phase,
-          duplicateRisk: submission.duplicateRisk,
-          recoverable: true,
-        });
-      }
-      return { status: 'injected', at: now(), bytesWritten: Buffer.byteLength(input.text) };
     },
     async interruptTurn(handle) {
+      await promptSubmitSections.requestInterrupt(handle.sessionName);
       const session = readSession(handle);
       if (!session || !writeToSession(session, '\u001b')) {
         throw new Error('Failed to interrupt PTY terminal host');

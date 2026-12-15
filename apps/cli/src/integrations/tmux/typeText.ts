@@ -141,6 +141,9 @@ export async function pasteTextViaTmuxBuffer(params: Readonly<{
   authorizeBeforeWrite?: (() => boolean | Promise<boolean>) | undefined;
   signal?: AbortSignal | undefined;
   resolveDeliveryState?: TerminalPromptInput['resolveDeliveryState'];
+  /** Called once the Enter command has returned (see `runTerminalPromptSubmission`). */
+  onSubmitWritten?: (() => void) | undefined;
+  interruptRequested?: (() => boolean) | undefined;
 }>): Promise<TmuxNativePasteTextResult> {
   const progress: TmuxNativePasteProgress = {
     bufferLoaded: false,
@@ -258,6 +261,8 @@ export async function pasteTextViaTmuxBuffer(params: Readonly<{
       }
       : {}),
     submitEnter: sendSubmitEnter,
+    onSubmitWritten: params.onSubmitWritten,
+    interruptRequested: params.interruptRequested,
     ...(params.verifyAfterSubmit
       ? {
         verifyAfterSubmit: async ({ promptText, remainingTimeoutMs }) => params.verifyAfterSubmit?.({

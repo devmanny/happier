@@ -169,6 +169,54 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
     }
   });
 
+  it('accepts the transcript row of a prompt whose post-submit screen check outlasted the echo window (incident cmvxboooo00r1ko0191208wlt)', async () => {
+    // Claude records the prompt right after Enter, but the injector keeps polling the screen until the
+    // composer clears. Under memory pressure that took longer than the echo window, and anchoring the
+    // window to the injection's END left the only acceptance evidence permanently outside it.
+    let nowMs = 2_000;
+    const prompt = 'a replayed handoff prompt';
+    const row = {
+      type: 'user', uuid: 'slow-verification-row', sessionId: 'claude-session', timestamp: new Date(2_200).toISOString(),
+      message: { role: 'user', content: prompt },
+    } satisfies RawJSONLines;
+    const accepted: string[] = [];
+    const remembered: unknown[] = [];
+    const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({ acceptedPromptWindowMs: 30_000, nowMs: () => nowMs });
+    const arbiter = createClaudeUnifiedInputArbiter({
+      nowMs: () => nowMs, quietPeriodMs: 0,
+      injectPrompt: async (batch) => {
+        // The row arrives while the injection still owns the attempt: nothing is correlated yet.
+        if (!discovery.findMatchingTranscript([row])) remembered.push(row);
+        nowMs = 45_000;
+        return { status: 'injected', at: nowMs, bytesWritten: batch.message.length };
+      },
+      onProviderAcceptancePending: (batch, _acceptance, observedAtMs) => {
+        discovery.recordAcceptedPrompt({
+          message: batch.message,
+          ...(observedAtMs === undefined ? {} : { acceptedAtMs: observedAtMs }),
+          deliveryIdentity: { localIds: batch.userMessageLocalIds ?? [] },
+          suppressTranscriptEcho: true,
+        });
+      },
+      onPromptAccepted: (batch) => { accepted.push(...(batch.userMessageLocalIds ?? [])); },
+    });
+    try {
+      arbiter.observeLifecycle({ type: 'output', observedAtMs: 2_000 });
+      await arbiter.enqueueUiMessage({ message: prompt, origin: { kind: 'ui_pending' }, userMessageLocalIds: ['slow-local-id'] });
+      await arbiter.drainWhenSafe();
+      expect(remembered).toEqual([row]);
+      // The runtime replays remembered rows once the attempt is correlated.
+      const match = discovery.findMatchingTranscript(remembered);
+      expect(match).not.toBeNull();
+      expect(await arbiter.confirmPromptAcceptedByProviderIf((batch) => (
+        Boolean(match && doesClaudeUnifiedPromptBatchMatchAcceptedTranscript({ batch, match }))
+      ))).toBe(true);
+      expect(accepted).toEqual(['slow-local-id']);
+    } finally {
+      await arbiter.dispose();
+    }
+  });
+
   it.each(['before_output', 'after_output'] as const)('retains a long-running local slash command accepted %s', (acceptanceTiming) => {
     let nowMs = 2_000;
     const completed: string[] = [];

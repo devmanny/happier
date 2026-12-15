@@ -208,6 +208,8 @@ export interface QueryOptions {
     strictMcpConfig?: boolean
     /** Include Claude hook lifecycle records in the stream-json output. */
     includeHookEvents?: boolean
+    /** Include `stream_event` partial assistant messages (text deltas) in the stream-json output. */
+    includePartialMessages?: boolean
     canCallTool?: CanCallToolCallback
     /** Path to a settings JSON file to pass to Claude via --settings */
     settingsPath?: string

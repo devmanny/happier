@@ -218,6 +218,7 @@ describe('runClaudeUnifiedTerminalSession resumed hook activation', () => {
     let compactPromptSubmitted = false;
     const onPromptAcceptedByProvider = vi.fn();
     const onTerminalPromptInjected = vi.fn();
+    const onPromptSubmittedToProvider = vi.fn();
     const handle: TerminalHostHandle = {
       kind: 'tmux',
       sessionName: 'happier-claude-resume-summary-compaction-test',
@@ -314,6 +315,7 @@ describe('runClaudeUnifiedTerminalSession resumed hook activation', () => {
       },
       onPromptAcceptedByProvider,
       onTerminalPromptInjected,
+      onPromptSubmittedToProvider,
       resolveHostAdapter: async () => ({ status: 'resolved', adapter, reason: 'test' }),
       buildSpawn: async () => ({ spawnArgv: ['/bin/claude'], spawnEnv: {} }),
       createSessionName: () => 'happier-claude-resume-summary-compaction-test',
@@ -369,6 +371,11 @@ describe('runClaudeUnifiedTerminalSession resumed hook activation', () => {
       await waitUntil(() => injectUserPrompt.mock.calls.length === 1);
       await waitUntil(() => onTerminalPromptInjected.mock.calls.length === 1);
       expect(onPromptAcceptedByProvider).not.toHaveBeenCalled();
+      // Written and submitted: the provider holds it before acceptance settles (incident
+      // cmwyimjvw4buyqh01nx3pp1oh), so a close in this window must not call it undelivered.
+      expect(onPromptSubmittedToProvider).toHaveBeenCalledWith({
+        userMessageLocalIds: ['resume-summary-pending-local-id'],
+      });
       await appendFile(transcriptPath, `${JSON.stringify({
         type: 'user',
         uuid: 'resume-summary-pending-accepted-row',
@@ -398,7 +405,7 @@ describe('runClaudeUnifiedTerminalSession resumed hook activation', () => {
     }
   });
 
-  it('settles an after-write timeout from the exact resumed-session JSONL prompt after the native continuation hook', async () => {
+  it('settles an after-write timeout from the exact prompt hook of a resumed session, once (incident cmvxboooo00r1ko0191208wlt)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'happier-claude-late-exact-acceptance-'));
     tempDirs.push(dir);
     const workspaceDir = join(dir, 'workspace');
@@ -514,7 +521,8 @@ describe('runClaudeUnifiedTerminalSession resumed hook activation', () => {
         prompt_id: 'late-exact-prompt-id',
         prompt,
       });
-      expect(onPromptAcceptedByProvider).not.toHaveBeenCalled();
+      // The first prompt hook after a resume names the exact prompt Happier wrote: it is acceptance.
+      await waitUntil(() => onPromptAcceptedByProvider.mock.calls.length === 1);
 
       const acceptedTimestamp = new Date().toISOString();
       await appendFile(transcriptPath, `${JSON.stringify({
@@ -526,14 +534,9 @@ describe('runClaudeUnifiedTerminalSession resumed hook activation', () => {
         isSidechain: false,
         message: { role: 'user', content: prompt },
       })}\n`);
-      await waitUntil(() => onPromptAcceptedByProvider.mock.calls.length === 1);
       await waitUntil(() => injectUserPrompt.mock.calls.length === 2);
-      expect(onTerminalInjectionFailure).toHaveBeenCalledOnce();
-      expect(onTerminalInjectionFailure).toHaveBeenCalledWith(expect.objectContaining({
-        failureState: 'failed_ambiguous',
-        phase: 'after_write_before_enter',
-        userMessageLocalIds: ['late-exact-pending-local'],
-      }));
+      // Its JSONL echo is the same submission, never a second acceptance.
+      expect(onPromptAcceptedByProvider).toHaveBeenCalledOnce();
       expect(onPromptAcceptedByProvider).toHaveBeenCalledWith({
         message: prompt,
         maxUserMessageSeq: null,

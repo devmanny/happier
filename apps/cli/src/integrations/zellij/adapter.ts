@@ -42,6 +42,7 @@ import {
   runTerminalPromptSubmission,
   type TerminalPromptSubmitVerificationPolicy,
 } from '../terminalHost/promptSubmitVerification';
+import { createTerminalPromptSubmitSections } from '../terminalHost/promptSubmitSections';
 import { resolveTerminalPromptWriteTimeoutMs } from '@/agent/runtime/terminal/injection/promptWriteTimeout';
 
 const DEFAULT_INPUT_STABILITY_DELAY_MS = 50;
@@ -935,6 +936,10 @@ async function waitForAddressableZellijSession(params: Readonly<{
   }
 }
 
+function zellijPromptSubmitSectionKey(handle: TerminalHostHandle): string {
+  return `${handle.sessionName}:${handle.paneId ?? ''}`;
+}
+
 export function createZellijTerminalHostAdapter(params: Readonly<{
   zellijBinary: string;
   happyHomeDir: string;
@@ -951,6 +956,7 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
   inspectSocketPresence?: InspectZellijSessionSocketPresence | undefined;
 }>): TerminalHostAdapter {
   const actions = params.actions ?? defaultZellijActions;
+  const promptSubmitSections = createTerminalPromptSubmitSections();
   const prepareSocketDir = params.prepareSocketDir ?? prepareZellijSocketDir;
   const inspectSocketPresence = params.inspectSocketPresence ?? inspectZellijSessionSocketPresence;
   const actionTimeoutMs = Math.max(1, Math.trunc(params.actionTimeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS));
@@ -1508,6 +1514,7 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
           });
         }
       }
+      const submitSection = promptSubmitSections.open(zellijPromptSubmitSectionKey(handle));
       try {
         const paneEnv = sessionEnv(env, handle.sessionName);
         const writeBytes = () => actions.writeBytesChunked({
@@ -1572,6 +1579,8 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
             });
             return 'success';
           },
+          onSubmitWritten: submitSection.close,
+          interruptRequested: submitSection.interruptRequested,
           ...(promptSubmitVerification?.shouldVerifyAfterSubmit(textToWrite)
             ? {
               verifyAfterSubmit: async ({ promptText, remainingTimeoutMs }) => {
@@ -1609,12 +1618,15 @@ export function createZellijTerminalHostAdapter(params: Readonly<{
           duplicateRisk,
           recoverable: true,
         });
+      } finally {
+        submitSection.close();
       }
     },
     async interruptTurn(handle: TerminalHostHandle): Promise<void> {
       if (!handle.paneId) {
         throw new Error('Cannot interrupt zellij terminal host without a pane id');
       }
+      await promptSubmitSections.requestInterrupt(zellijPromptSubmitSectionKey(handle));
       const inspection = await inspectLiveness(handle);
       if (!inspection.liveness.paneAlive || !inspection.targetPaneId) {
         throw new Error('Cannot interrupt zellij terminal host because the pane is not alive');

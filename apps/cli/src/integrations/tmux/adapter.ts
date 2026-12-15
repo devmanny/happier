@@ -16,10 +16,12 @@ import { logger } from '@/ui/logger';
 import { TerminalHostCreationError } from '@/integrations/terminalHost/errors';
 
 import { createTmuxTerminalControlPort } from './control';
+import { auditTmuxEscapeKeySent } from './escapeKeyAudit';
 import { resolveTmuxPromptSubmitDelayMs } from './env';
 import { evaluateTmuxPaneLiveness } from './paneLiveness';
 import { TmuxUtilities } from './TmuxUtilities';
 import { pasteTextViaTmuxBuffer } from './typeText';
+import { createTerminalPromptSubmitSections } from '../terminalHost/promptSubmitSections';
 import {
   resolveTerminalPromptSubmissionFailureReason,
   type TerminalPromptSubmitVerificationPolicy,
@@ -89,6 +91,7 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
 }>): TerminalHostAdapter {
   const tmux = params?.tmux ?? new TmuxUtilities();
   const promptSubmitVerification = params?.promptSubmitVerification;
+  const promptSubmitSections = createTerminalPromptSubmitSections();
   const tmuxForHandle = (handle: TerminalHostHandle): TmuxUtilities => {
     if (params?.tmux) return params.tmux;
     const environment = resolveTmuxCommandEnvironmentForHostHandle(handle);
@@ -225,9 +228,12 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
         }
       }
       let writeAuthorized = false;
+      const submitSection = promptSubmitSections.open(targetFromHandle(handle));
       const result = await pasteTextViaTmuxBuffer({
         target: targetFromHandle(handle),
         text: input.text,
+        onSubmitWritten: submitSection.close,
+        interruptRequested: submitSection.interruptRequested,
         signal: input.signal,
         resolveDeliveryState: input.resolveDeliveryState,
         bufferName: createTmuxPromptBufferName(),
@@ -264,7 +270,7 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
           options?.stdin,
           options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : undefined,
         ),
-      });
+      }).finally(submitSection.close);
       if (!result.success) {
         if (result.reason === 'write_not_authorized') {
           return failedInjectionResult({
@@ -284,6 +290,8 @@ export function createTmuxTerminalHostAdapter(params?: Readonly<{
       return { status: 'injected', at: Date.now(), bytesWritten: Buffer.byteLength(input.text) };
     },
     async interruptTurn(handle: TerminalHostHandle): Promise<void> {
+      await promptSubmitSections.requestInterrupt(targetFromHandle(handle));
+      auditTmuxEscapeKeySent('interrupt_turn');
       const success = await tmuxForHandle(handle).sendKeys('Escape', targetFromHandle(handle));
       if (!success) {
         throw new Error('Failed to interrupt tmux terminal host');
