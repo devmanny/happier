@@ -2153,6 +2153,13 @@ public final class HappierStore {
                 // Nothing changed and nothing was sent: the switch stays armed for another try.
                 failure = String(localized: "The agent couldn't be switched (\(result["code"]?.stringValue ?? "rejected")). The session wasn't changed.")
                 returnsMessage = true
+            case "partially_applied" where result["applied"]?.stringValue == "source_stopped":
+                // The session was stopped and nothing else happened: it is still the old agent and
+                // the message wasn't taken, so it comes back and the switch stays armed for a retry.
+                failure = result["code"]?.stringValue == "context_unavailable"
+                    ? String(localized: "The agent wasn't switched: the conversation couldn't be read to hand it over. The session was stopped and your message is back in the box; send it again to retry.")
+                    : String(localized: "The agent wasn't switched (\(result["code"]?.stringValue ?? "source_stopped")). The session was stopped and your message is back in the box; send it again to retry.")
+                returnsMessage = true
             case "partially_applied":
                 failure = String(localized: "The switch didn't finish (\(result["code"]?.stringValue ?? "partial")). Send again to retry.")
             default:
@@ -2163,8 +2170,8 @@ public final class HappierStore {
         }
         transcripts[id]?.removePending(localId: localId)
         lastError = failure
-        // Only where the daemon proves the message wasn't taken: after a partial switch or no
-        // answer it may already be queued, and sending it again would duplicate it.
+        // Only where the daemon proves the message wasn't taken: once the new agent is committed,
+        // or with no answer, it may already be queued, and sending it again would duplicate it.
         if returnsMessage { returnToComposer(text, in: id) }
         return false
     }
