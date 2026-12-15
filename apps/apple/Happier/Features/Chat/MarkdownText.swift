@@ -9,6 +9,7 @@ struct MarkdownText: View {
     let segments: [MarkdownSegments.Segment]
     /// Off unless the message's "Select Text" is on (the Mac selected by default, unasked).
     @Environment(\.messageTextSelectable) private var selectable
+    @Environment(\.runCommand) private var runCommand
 
     init(_ source: String) {
         segments = MarkdownSegments.cached(source)
@@ -26,6 +27,8 @@ struct MarkdownText: View {
                     ProseView(text: text)
                 case .code(let code, let language):
                     CodeBlockView(code: code, language: language)
+                case .command(let command):
+                    CodeBlockView(code: command, run: runCommand.map { run in { run(command) } })
                 case .table(let table):
                     MarkdownTableView(table: table)
                 case .quote(let inner):
@@ -294,13 +297,24 @@ private struct ProseView: View {
     private static let blockCache = TextCache<[Block]>()
 }
 
+extension EnvironmentValues {
+    /// Sends a `!` command the agent offered as the user's message, which runs it in the session's
+    /// shell (`MarkdownSegments.Segment.command`). Set where a message belongs to a session the user
+    /// can write to; elsewhere a command shows as plain code.
+    @Entry var runCommand: ((String) -> Void)? = nil
+}
+
 /// A fenced code block: highlighted for its language (a diff in its colours), scrolling sideways
 /// when wide, with a copy button in its corner that turns into a check for a moment once copied.
+/// A `!` command also gets a play button that sends it; it turns into a check once sent and stays
+/// so, so a second tap doesn't run it twice.
 private struct CodeBlockView: View {
     let code: String
     var language: String? = nil
+    var run: (() -> Void)? = nil
     @Environment(\.messageTextSelectable) private var selectable
     @State private var copied = false
+    @State private var ran = false
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -315,33 +329,52 @@ private struct CodeBlockView: View {
                     .textSelectable(selectable)
             }
             .padding(10)
-            // Room for the copy button over the first line.
-            .padding(.trailing, 28)
+            // Room for the buttons over the first line.
+            .padding(.trailing, run == nil ? 28 : 60)
         }
         .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(alignment: .topTrailing) {
-            Button {
-                MessageClipboard.copy(code)
-                withAnimation(.smooth(duration: 0.2)) { copied = true }
-                Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    withAnimation(.smooth(duration: 0.2)) { copied = false }
+            HStack(spacing: 4) {
+                if let run {
+                    Button {
+                        AppHaptics.confirm()
+                        withAnimation(.smooth(duration: 0.2)) { ran = true }
+                        run()
+                    } label: {
+                        cornerIcon(ran ? "checkmark" : "play.fill", tint: ran ? Color.green : Color.accentColor)
+                    }
+                    .buttonStyle(.pressable)
+                    .focusEffectDisabled()
+                    .disabled(ran)
+                    .accessibilityLabel(ran ? Text("Sent") : Text("Run command"))
                 }
-            } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(copied ? Color.green : Color.primary.opacity(0.75))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 28, height: 28)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .contentShape(Rectangle())
+                Button {
+                    MessageClipboard.copy(code)
+                    withAnimation(.smooth(duration: 0.2)) { copied = true }
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        withAnimation(.smooth(duration: 0.2)) { copied = false }
+                    }
+                } label: {
+                    cornerIcon(copied ? "checkmark" : "doc.on.doc", tint: copied ? Color.green : Color.primary.opacity(0.75))
+                }
+                .buttonStyle(.pressable)
+                .focusEffectDisabled()
+                .sensoryFeedback(.success, trigger: copied) { _, now in now }
+                .accessibilityLabel(copied ? Text("Copied") : Text("Copy code"))
             }
-            .buttonStyle(.pressable)
-            .focusEffectDisabled()
             .padding(5)
-            .sensoryFeedback(.success, trigger: copied) { _, now in now }
-            .accessibilityLabel(copied ? Text("Copied") : Text("Copy code"))
         }
+    }
+
+    private func cornerIcon(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 28, height: 28)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
     }
 }
 

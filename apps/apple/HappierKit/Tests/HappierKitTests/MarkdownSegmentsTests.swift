@@ -27,6 +27,39 @@ import Testing
         #expect(MarkdownSegments.parse(text) == [.code("<options>\n<option>A</option>\n</options>", language: "xml")])
     }
 
+    /// Claude Code tells its agent to offer the user `! <command>` to run something themselves; the
+    /// CLI runs a message that starts with `!` in Claude's shell, so the app can send it with one tap.
+    @Test func aLineThatIsOnlyABangCommandIsACommand() {
+        let text = """
+        Send it from here:
+
+          `! python3 -I /tmp/send.py /tmp/link.txt`
+
+        - `! echo hola`
+        Expires at 11:01.
+        """
+        #expect(MarkdownSegments.parse(text) == [
+            .prose("Send it from here:"),
+            .command("! python3 -I /tmp/send.py /tmp/link.txt"),
+            .command("! echo hola"),
+            .prose("Expires at 11:01."),
+        ])
+    }
+
+    @Test func aFencedBangCommandIsACommandAndOtherCodeStaysCode() {
+        #expect(MarkdownSegments.parse("```\n! gcloud auth login\n```") == [.command("! gcloud auth login")])
+        #expect(MarkdownSegments.parse("```bash\n!ls -la\n```") == [.command("!ls -la")])
+        #expect(MarkdownSegments.parse("```swift\n!flag\n```") == [.code("!flag", language: "swift")])
+        #expect(MarkdownSegments.parse("```\necho hola\n```") == [.code("echo hola", language: nil)])
+    }
+
+    @Test func aBangCommandInsideASentenceOrOtherCodeStaysProse() {
+        #expect(MarkdownSegments.parse("Type `! gcloud auth login` and wait.") == [.prose("Type `! gcloud auth login` and wait.")])
+        #expect(MarkdownSegments.parse("`echo hola`") == [.prose("`echo hola`")])
+        #expect(MarkdownSegments.parse("`!` alone") == [.prose("`!` alone")])
+        #expect(MarkdownSegments.parse("`! one` `! two`") == [.prose("`! one` `! two`")])
+    }
+
     @Test func emptyOptionsBlockIsDropped() {
         #expect(MarkdownSegments.parse("Hi\n<options>\n</options>") == [.prose("Hi")])
     }

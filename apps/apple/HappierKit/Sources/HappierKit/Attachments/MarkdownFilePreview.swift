@@ -47,7 +47,7 @@ public enum MarkdownFilePreview {
         segments.map { segment in
             switch segment {
             case .prose(let source): prose(source)
-            case .code(let source, _): "<pre><code>\(escape(source))</code></pre>"
+            case .code(let source, _), .command(let source): "<pre><code>\(escape(source))</code></pre>"
             case .quote(let children): "<blockquote>\(render(children))</blockquote>"
             case .options(let items): "<ul>" + items.map { "<li>\(inline($0))</li>" }.joined() + "</ul>"
             case .sessions(let ids): "<ul>" + ids.map { "<li><code>\(escape($0))</code></li>" }.joined() + "</ul>"

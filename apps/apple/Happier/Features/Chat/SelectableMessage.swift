@@ -143,7 +143,7 @@ private struct SelectableMessageText: UIViewRepresentable {
             switch segment {
             case .prose(let text):
                 paragraph(inline(text, color: color))
-            case .code(let code, _):
+            case .code(let code, _), .command(let code):
                 paragraph(NSAttributedString(string: code, attributes: [
                     .font: UIFont.monospacedSystemFont(ofSize: body.pointSize * 0.9, weight: .regular), .foregroundColor: color,
                 ]))

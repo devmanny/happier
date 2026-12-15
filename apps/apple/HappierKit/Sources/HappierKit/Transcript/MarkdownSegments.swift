@@ -24,6 +24,11 @@ public enum MarkdownSegments {
         case prose(String)
         /// A fenced block and the language its fence names (```` ```swift ````), if any.
         case code(String, language: String? = nil)
+        /// A `!` command the agent offers the user to run: a line that is only `` `! …` `` (a list
+        /// item too), or a fenced block with no language or a shell one whose code starts with `!`.
+        /// Claude Code tells its agent to offer `! <command>`, and the CLI runs a message that starts
+        /// with `!` in Claude's shell, so the app sends it as the user's message with one tap.
+        case command(String)
         case table(MarkdownTable)
         case options([String])
         /// A `>` block; its content is Markdown of its own (another quote included).
@@ -68,7 +73,20 @@ public enum MarkdownSegments {
                     index += 1
                 }
                 index += 1
-                segments.append(.code(code.joined(separator: "\n"), language: info.flatMap { $0.isEmpty ? nil : $0 }))
+                let source = code.joined(separator: "\n")
+                let language = info.flatMap { $0.isEmpty ? nil : $0 }
+                let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+                if language.map({ shellLanguages.contains($0.lowercased()) }) ?? true, isCommand(trimmedSource) {
+                    segments.append(.command(trimmedSource))
+                } else {
+                    segments.append(.code(source, language: language))
+                }
+                continue
+            }
+
+            if let command = commandLine(trimmed) {
+                flushProse()
+                segments.append(.command(command))
                 continue
             }
 
@@ -129,6 +147,23 @@ public enum MarkdownSegments {
         }
         flushProse()
         return segments
+    }
+
+    private static let shellLanguages: Set<String> = ["bash", "sh", "shell", "zsh", "console"]
+
+    /// A `!` and something to run after it.
+    private static func isCommand(_ text: String) -> Bool {
+        text.hasPrefix("!") && !text.dropFirst().allSatisfy(\.isWhitespace)
+    }
+
+    /// The command of a line that is only `` `! …` ``, after a list marker if it has one.
+    private static func commandLine(_ trimmed: String) -> String? {
+        let line = trimmed.replacing(/^(?:[-*+]|\d+\.)\s+/, with: "", maxReplacements: 1)
+        guard line.count > 2, line.first == "`", line.last == "`" else { return nil }
+        let code = line.dropFirst().dropLast()
+        guard !code.contains("`") else { return nil }
+        let command = code.trimmingCharacters(in: .whitespaces)
+        return isCommand(command) ? command : nil
     }
 
     /// A quote line without its `>` marker and the one space after it.
