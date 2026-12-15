@@ -2088,6 +2088,7 @@ public final class HappierStore {
     private func switchAgent(_ id: String, to selection: AgentSelection, text: String) async -> Bool {
         guard let session = sessions[id], let machineId = session.machineId, let current = session.agentId else {
             lastError = String(localized: "This session's machine or agent isn't known.")
+            returnToComposer(text, in: id)
             return false
         }
         // A daemon that takes the identity in the switch sets it (an agent) or clears it (a bare
@@ -2097,6 +2098,7 @@ public final class HappierStore {
         let carriesIdentity = await supportsAgentIdentitySwitch(on: machineId)
         if selection.profile != nil, !carriesIdentity {
             lastError = String(localized: "This machine's Happier can't switch a session to an agent yet. Update Happier on it, or pick a provider.")
+            returnToComposer(text, in: id)
             return false
         }
         if !carriesIdentity, session.metadata["agentIdentityV1"].map({ !$0.isNull }) == true {
@@ -2105,17 +2107,17 @@ public final class HappierStore {
                 object["agentIdentityV1"] = nil
                 return .object(object)
             }
-            guard sessions[id]?.metadata["agentIdentityV1"].map({ $0.isNull }) ?? true else { return false }
+            guard sessions[id]?.metadata["agentIdentityV1"].map({ $0.isNull }) ?? true else {
+                returnToComposer(text, in: id)
+                return false
+            }
         }
         // The same provider, bare, on such a daemon: a switch would be refused as the same agent.
         // Leaving the identity is all there is to do (the running agent keeps its prompt until it
         // restarts, accepted until the machine's Happier carries identities); the message goes as
         // any other, with the model and effort picked.
         if !carriesIdentity, selection.profile == nil, selection.agentId == current {
-            armedAgents[id] = nil
-            if let model = selection.modelId, model != controls(for: id)?.selectedModelId { await setModel(model, in: id) }
-            if let effort = selection.effort, effort != controls(for: id)?.effort { await setEffort(effort, in: id) }
-            return await send(text, to: id)
+            return await sendWithOwnAgent(id, selection: selection, text: text)
         }
         let localId = UUID().uuidString.lowercased()
         if transcripts[id] == nil { transcripts[id] = Transcript() }
@@ -2130,6 +2132,7 @@ public final class HappierStore {
         let params = AgentTransitionRequest.params(sessionId: id, currentAgentId: current, selection: selection,
                                                    text: text, localId: localId, meta: meta, carriesIdentity: carriesIdentity)
         let failure: String
+        var returnsMessage = false
         switchSendsInFlight.insert(localId)
         defer { switchSendsInFlight.remove(localId) }
         do {
@@ -2140,8 +2143,16 @@ public final class HappierStore {
                 await refreshSessions()
                 refreshPending(id)
                 return true
+            case "rejected" where result["code"]?.stringValue == "same_target":
+                // The session already works as that agent (switched from another device, or picked
+                // from an older view, or only its model or effort differs): there is nothing to
+                // switch, and the message goes as any other.
+                transcripts[id]?.removePending(localId: localId)
+                return await sendWithOwnAgent(id, selection: selection, text: text)
             case "rejected":
+                // Nothing changed and nothing was sent: the switch stays armed for another try.
                 failure = String(localized: "The agent couldn't be switched (\(result["code"]?.stringValue ?? "rejected")). The session wasn't changed.")
+                returnsMessage = true
             case "partially_applied":
                 failure = String(localized: "The switch didn't finish (\(result["code"]?.stringValue ?? "partial")). Send again to retry.")
             default:
@@ -2152,7 +2163,26 @@ public final class HappierStore {
         }
         transcripts[id]?.removePending(localId: localId)
         lastError = failure
+        // Only where the daemon proves the message wasn't taken: after a partial switch or no
+        // answer it may already be queued, and sending it again would duplicate it.
+        if returnsMessage { returnToComposer(text, in: id) }
         return false
+    }
+
+    /// The armed agent is the one the session already runs: no switch, just its model and effort
+    /// as picked, and the message as any other.
+    private func sendWithOwnAgent(_ id: String, selection: AgentSelection, text: String) async -> Bool {
+        armedAgents[id] = nil
+        if let model = selection.modelId, model != controls(for: id)?.selectedModelId { await setModel(model, in: id) }
+        if let effort = selection.effort, effort != controls(for: id)?.effort { await setEffort(effort, in: id) }
+        return await send(text, to: id)
+    }
+
+    /// A message that didn't leave goes back to the composer, which emptied itself on send, after
+    /// anything typed there since.
+    private func returnToComposer(_ text: String, in id: String) {
+        let typed = localDraft(id) ?? ""
+        draftSeeds[id] = typed.isEmpty ? text : typed + "\n\n" + text
     }
 
     /// Sends a message as typed in the conversation; false when it couldn't be (the error is reported).
@@ -2167,6 +2197,7 @@ public final class HappierStore {
         if let armed = armedAgents[id] {
             guard attachments.isEmpty else {
                 lastError = String(localized: "Send the switch to the new agent as text first; attachments can follow.")
+                returnToComposer(text, in: id)
                 return false
             }
             return await switchAgent(id, to: armed, text: text)

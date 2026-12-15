@@ -455,6 +455,49 @@ import Testing
         #expect(relay.agentTransitionCall == nil && relay.writtenMetadata == nil)
         #expect(store.armedAgents["s1"]?.profile == Self.ludo)
         #expect(store.transcripts["s1"]?.isEmpty ?? true)
+        // The composer was emptied on send: the message goes back to it, not into thin air.
+        #expect(store.draftSeeds["s1"] == "hola")
+    }
+
+    @Test func aSwitchToTheAgentTheSessionAlreadyIsSendsTheMessageAsAnyOther() async throws {
+        let relay = Relay()
+        relay.supportsAgentIdentity = true
+        // The daemon finds the session already working as Ludo (the pick came from an older view,
+        // or only the effort differs): nothing to switch.
+        relay.transitionResult = ["type": "rejected", "code": "same_target", "sourceEffect": "none"]
+        let store = relay.store()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2, metadata: ["flavor": "claude", "agentIdentityV1": Self.ludo.identityJSON])]
+        await store.refreshSessions()
+        store.armAgent(.init(profile: Self.ludo, modelId: nil, effort: "max"), for: "s1")
+        #expect(store.armedAgents["s1"] != nil)
+
+        #expect(await store.send("mándale el resumen", to: "s1"))
+
+        // The message is delivered to the agent it already runs, at the effort picked, and the
+        // switch is no longer armed.
+        #expect(store.lastError == nil)
+        #expect(store.armedAgents["s1"] == nil)
+        #expect(relay.log.values.contains("send"))
+        #expect(relay.writtenMetadata.map { "\($0)".contains("max") } == true)
+        #expect(store.draftSeeds["s1"] == nil)
+    }
+
+    @Test func aRefusedSwitchPutsTheMessageBackInTheComposer() async throws {
+        let relay = Relay()
+        relay.supportsAgentIdentity = true
+        relay.transitionResult = ["type": "rejected", "code": "source_not_idle", "sourceEffect": "none"]
+        let store = relay.store()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
+        await store.refreshSessions()
+        store.armAgent(.init(profile: Self.ludo), for: "s1")
+
+        #expect(await store.send("hola", to: "s1") == false)
+
+        // Nothing changed and nothing was sent: the switch stays armed and the text comes back.
+        #expect(store.lastError != nil)
+        #expect(!relay.log.values.contains("send"))
+        #expect(store.armedAgents["s1"]?.profile == Self.ludo)
+        #expect(store.draftSeeds["s1"] == "hola")
     }
 
     @Test func pickingTheSessionsOwnAgentAgainCancelsTheSwitch() async throws {
@@ -738,7 +781,8 @@ private final class Relay: @unchecked Sendable {
                          writtenTask: AgentTask?.none, writtenTitle: String?.none, agentTransitionCall: JSONValue?.none,
                          writtenMetadata: JSONValue?.none, supportsAgentIdentity: false, pendingRows: [JSONValue](),
                          machinesWithSearchOn: Set<String>(), machinesOnline: true, switchRequests: [JSONValue](),
-                         servesMachineList: false, terminalResponse: JSONValue?.none, agentReply: JSONValue?.none)
+                         servesMachineList: false, terminalResponse: JSONValue?.none, agentReply: JSONValue?.none,
+                         transitionResult: ["type": "accepted"] as JSONValue)
 
     var sessionRows: [JSONValue] {
         get { lock.withLock { state.sessionRows } }
@@ -779,6 +823,11 @@ private final class Relay: @unchecked Sendable {
     var writtenTitle: String? { lock.withLock { state.writtenTitle } }
     var agentTransitionCall: JSONValue? { lock.withLock { state.agentTransitionCall } }
     var writtenMetadata: JSONValue? { lock.withLock { state.writtenMetadata } }
+    /// What the daemon answers a switch (`SessionAgentTransitionResultV1`).
+    var transitionResult: JSONValue {
+        get { lock.withLock { state.transitionResult } }
+        set { lock.withLock { state.transitionResult = newValue } }
+    }
     /// Whether the machine's daemon takes an agent identity in a switch; false is an older daemon.
     var supportsAgentIdentity: Bool {
         get { lock.withLock { state.supportsAgentIdentity } }
@@ -879,7 +928,7 @@ private final class Relay: @unchecked Sendable {
             log.add("transition")
             lock.withLock { state.agentTransitionCall = payload }
             guard payload["authorization"]?["kind"] == "session.write" else { return [["ok": false, "error": "Forbidden", "errorCode": "RPC_FORBIDDEN"]] }
-            return [["ok": true, "result": ["type": "accepted"]]]
+            return [["ok": true, "result": transitionResult]]
         case "update-metadata":
             let ciphertext = payload["metadata"]?.stringValue ?? ""
             let written = try? cipher.decryptBase64(ciphertext)

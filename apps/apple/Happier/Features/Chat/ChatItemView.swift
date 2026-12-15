@@ -176,6 +176,10 @@ private struct AgentBubble: View {
             if !content.isEmpty {
                 HStack {
                     MarkdownText(segments: summary.map { MarkdownSegments.cached($0) } ?? content)
+                        // A `!` command it offers runs from its play button, sent like an option.
+                        .environment(\.runCommand) { command in
+                            Task { await store.send(command, to: borrowedInto ?? sessionId) }
+                        }
                         .bubblePadding(fromUser: false)
                         .background(Color.agentBubble, in: BubbleShape(fromUser: false, tail: tail && options.isEmpty))
                         .messageActions(text: text, spoken: summary, date: date, shape: BubbleShape(fromUser: false, tail: tail && options.isEmpty), selectionId: itemId,
