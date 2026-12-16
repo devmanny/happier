@@ -39,7 +39,8 @@ enum AttachmentLoader {
         } else if !screened.accepted.isEmpty {
             AppHaptics.success()
         }
-        withAnimation(.smooth) { attachments.wrappedValue += screened.accepted }
+        let added = screened.accepted.map(AttachmentPreviews.claim)
+        withAnimation(.smooth) { attachments.wrappedValue += added }
     }
 
     private static var stamp: String {
@@ -289,20 +290,34 @@ struct AttachmentPreview: Sendable {
     let fileURL: URL?
 }
 
-/// Previews for this device's attachments, keyed by file name (names are timestamped, so unique),
-/// so sent bubbles can show the same thumbnails the composer showed.
+/// Previews for this device's attachments, keyed by file name, so sent bubbles can show the same
+/// thumbnails the composer showed. Every attachment enters through `claim`, which gives it a name
+/// of its own here.
 @MainActor
 enum AttachmentPreviews {
     private static var cache: [String: AttachmentPreview] = [:]
+    private static var names = AttachmentNames()
 
     static func cached(_ name: String) -> AttachmentPreview? { cache[name] }
+
+    /// The attachment under a name no other one on this device has, kept copies from earlier
+    /// launches included: two screenshots of the same web page come with the same name, and the
+    /// second showed and opened as the first.
+    static func claim(_ draft: AttachmentDraft) -> AttachmentDraft {
+        names.claim(draft) { FileManager.default.fileExists(atPath: kept($0).path) }
+    }
 
     /// The attachment changed (marked up): its preview and kept copy are made again from the new image.
     static func forget(_ name: String) {
         cache[name] = nil
-        let kept = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Happier/Attachments").appending(path: name)
-        try? FileManager.default.removeItem(at: kept)
+        try? FileManager.default.removeItem(at: kept(name))
     }
+
+    private static var keptFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Happier/Attachments")
+    }
+
+    private static func kept(_ name: String) -> URL { keptFolder.appending(path: name) }
 
     static func preview(for draft: AttachmentDraft) async -> AttachmentPreview? {
         if let hit = cache[draft.name] { return hit }
@@ -318,12 +333,11 @@ enum AttachmentPreviews {
         return made
     }
 
-    /// The attachment as a file in Caches, under its own (timestamped, unique) name.
+    /// The attachment as a file in Caches, under its own (claimed, unique) name.
     private static func keep(_ draft: AttachmentDraft) -> URL? {
-        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Happier/Attachments")
-        let url = directory.appending(path: draft.name)
+        let url = kept(draft.name)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: keptFolder, withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: url.path) { try draft.data.write(to: url) }
             return url
         } catch {

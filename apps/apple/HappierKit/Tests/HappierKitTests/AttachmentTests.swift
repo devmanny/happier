@@ -68,6 +68,28 @@ import Testing
         #expect(screened.tooLarge == ["movie.mov"])
     }
 
+    /// Two screenshots of the same web page arrive with the page's title as their name. This device
+    /// finds an attachment's preview and kept copy by name, so the second one showed (and opened as)
+    /// the first.
+    @Test func everyAttachmentOnThisDeviceGoesByItsOwnName() {
+        var names = AttachmentNames()
+        let page = "CertifiedRx · Selección de fotografía.heic"
+        let first = names.claim(AttachmentDraft(name: page, mimeType: "image/heic", data: Data([1])))
+        let second = names.claim(AttachmentDraft(name: page, mimeType: "image/heic", data: Data([2])))
+        let third = names.claim(AttachmentDraft(name: page, mimeType: "image/heic", data: Data([3])))
+        #expect(first.name == page)
+        #expect(second.name == "CertifiedRx · Selección de fotografía 2.heic")
+        #expect(third.name == "CertifiedRx · Selección de fotografía 3.heic")
+        #expect([first, second, third].map(\.data) == [Data([1]), Data([2]), Data([3])])
+        #expect(second.mimeType == "image/heic")
+
+        // A name an earlier launch left a copy under is taken too; one without an extension still numbers.
+        let kept = names.claim(AttachmentDraft(name: "notes.pdf", mimeType: "application/pdf", data: Data([4]))) { $0 == "notes.pdf" }
+        #expect(kept.name == "notes 2.pdf")
+        #expect(names.claim(AttachmentDraft(name: "README", mimeType: nil, data: Data([5]))).name == "README")
+        #expect(names.claim(AttachmentDraft(name: "README", mimeType: nil, data: Data([6]))).name == "README 2")
+    }
+
     @Test func uploadProgressCountsBytesAcrossAllAttachments() {
         var progress = UploadProgress(totalBytes: 1000)
         #expect(progress.fraction == 0)

@@ -64,6 +64,32 @@ public struct AttachmentDraft: Identifiable, Sendable, Equatable {
     public var isImage: Bool { mimeType?.lowercased().hasPrefix("image/") ?? false }
 }
 
+/// The names this device's attachments go by. A device finds an attachment's preview and kept copy
+/// by name, and different files can come with the same one: every screenshot of a web page is
+/// named after the page. So each attachment claims a name of its own.
+public struct AttachmentNames: Sendable {
+    private var claimed: Set<String> = []
+
+    public init() {}
+
+    /// `draft` under a name no other attachment here has: its own, or else "name 2.ext",
+    /// "name 3.ext"… `onDisk` says which names an earlier launch left a copy under.
+    public mutating func claim(_ draft: AttachmentDraft, onDisk: (String) -> Bool = { _ in false }) -> AttachmentDraft {
+        var name = draft.name
+        if claimed.contains(name) || onDisk(name) {
+            let ext = (draft.name as NSString).pathExtension
+            let base = ext.isEmpty ? draft.name : (draft.name as NSString).deletingPathExtension
+            var number = 2
+            repeat {
+                name = ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)"
+                number += 1
+            } while claimed.contains(name) || onDisk(name)
+        }
+        claimed.insert(name)
+        return name == draft.name ? draft : AttachmentDraft(name: name, mimeType: draft.mimeType, data: draft.data)
+    }
+}
+
 /// A file the daemon stored for a message (`daemon.bulkTransfer.upload.finalize`).
 public struct UploadedAttachment: Sendable, Equatable {
     public let name: String
