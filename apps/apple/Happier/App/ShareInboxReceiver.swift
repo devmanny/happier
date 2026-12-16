@@ -26,7 +26,8 @@ struct ShareInboxReceiver: View {
         for delivery in outbox.pending() {
             let drafts = delivery.files.compactMap { url -> AttachmentDraft? in
                 guard let data = try? Data(contentsOf: url) else { return nil }
-                return AttachmentDraft(name: url.lastPathComponent, mimeType: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType, data: data)
+                return AttachmentPreviews.claim(AttachmentDraft(name: url.lastPathComponent,
+                                                                mimeType: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType, data: data))
             }
             // Taken before sending: a failed send stays in the conversation with Retry and Delete,
             // never sent twice from here.
