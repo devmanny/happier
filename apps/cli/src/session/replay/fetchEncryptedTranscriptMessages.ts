@@ -30,6 +30,12 @@ export async function fetchEncryptedTranscriptMessagesPage(params: Readonly<{
   sidechainId?: string | null;
   role?: 'user' | 'agent' | 'event' | 'unknown';
   roles?: readonly ('user' | 'agent' | 'event' | 'unknown')[];
+  /**
+   * How long this one request may wait. A caller that owns a time budget for a whole read
+   * passes what is left of it, so a slow page is never abandoned while that budget still allows
+   * waiting for it, nor waited for past it.
+   */
+  timeoutMs?: number;
 }>): Promise<FetchEncryptedTranscriptMessagesPageResult> {
   const serverUrl = resolveServerHttpBaseUrl();
   const beforeSeq = typeof params.beforeSeq === 'number' && Number.isFinite(params.beforeSeq)
@@ -50,7 +56,7 @@ export async function fetchEncryptedTranscriptMessagesPage(params: Readonly<{
       ...(params.role ? { role: params.role } : {}),
       ...(params.roles && params.roles.length > 0 ? { roles: params.roles.join(',') } : {}),
     },
-    timeout: 10_000,
+    timeout: params.timeoutMs ?? 10_000,
     validateStatus: () => true,
   });
 

@@ -500,6 +500,43 @@ import Testing
         #expect(store.draftSeeds["s1"] == "hola")
     }
 
+    /// 15 Dec 2026: the daemon stopped the session and then couldn't read its conversation for the
+    /// new agent (`source_stopped` / `context_unavailable`). Nothing was committed and the message
+    /// wasn't taken, yet the app dropped it and told Manny to "send again".
+    @Test func aSwitchThatOnlyStoppedTheSessionPutsTheMessageBackInTheComposer() async throws {
+        let relay = Relay()
+        relay.supportsAgentIdentity = true
+        relay.transitionResult = ["type": "partially_applied", "localId": "l1", "applied": "source_stopped", "code": "context_unavailable"]
+        let store = relay.store()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
+        await store.refreshSessions()
+        store.armAgent(.init(profile: Self.ludo), for: "s1")
+
+        #expect(await store.send("hola", to: "s1") == false)
+
+        #expect(store.lastError != nil)
+        #expect(!relay.log.values.contains("send"))
+        #expect(store.armedAgents["s1"]?.profile == Self.ludo)
+        #expect(store.draftSeeds["s1"] == "hola")
+    }
+
+    /// Past the cutover the message may already be queued for the new agent (`target_start_failed`
+    /// delivers it when the session resumes), so it must not come back to be sent twice.
+    @Test func aSwitchThatCommittedTheNewAgentDoesNotHandTheMessageBack() async throws {
+        let relay = Relay()
+        relay.supportsAgentIdentity = true
+        relay.transitionResult = ["type": "partially_applied", "localId": "l1", "applied": "current_view_committed", "code": "target_start_failed"]
+        let store = relay.store()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
+        await store.refreshSessions()
+        store.armAgent(.init(profile: Self.ludo), for: "s1")
+
+        #expect(await store.send("hola", to: "s1") == false)
+
+        #expect(store.lastError != nil)
+        #expect(store.draftSeeds["s1"] == nil)
+    }
+
     @Test func pickingTheSessionsOwnAgentAgainCancelsTheSwitch() async throws {
         let relay = Relay()
         let store = relay.store()

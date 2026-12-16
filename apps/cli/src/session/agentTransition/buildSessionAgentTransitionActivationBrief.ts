@@ -19,6 +19,7 @@ import {
 } from '@/agent/tools/happierTools/runtime/buildSessionTranscriptRetrievalInvocation';
 import { isAuthenticationError } from '@/api/client/httpStatusError';
 import { configuration } from '@/configuration';
+import { logger } from '@/ui/logger';
 import type { Credentials } from '@/persistence';
 import { resolveReplaySeedDraft, type ReplaySeedDraftResolution } from '@/session/replay/resolveReplaySeedDraft';
 import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
@@ -241,6 +242,10 @@ export async function buildSessionAgentTransitionActivationBrief(params: Readonl
     retrieval,
   }).catch((error: unknown): ReplaySeedDraftResolution => {
     if (isAuthenticationError(error)) throw error;
+    logger.warnFile('[AGENT TRANSITION] Building the incoming Agent\'s brief failed', {
+      sessionId: params.sessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
     return { status: 'unavailable' };
   });
 }
