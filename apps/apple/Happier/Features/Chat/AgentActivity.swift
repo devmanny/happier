@@ -51,6 +51,7 @@ struct AgentActivitySheet: View {
     private var commands: [BackgroundCommand] { store.backgroundCommands[sessionId] ?? [] }
     private var workflows: [WorkflowRun] { store.workflowRuns[sessionId] ?? [] }
     private var runs: [DelegatedRun] { store.delegatedRuns[sessionId] ?? [] }
+    private var nested: [Session] { store.nestedSessions(sessionId) }
 
     var body: some View {
         NavigationStack {
@@ -79,6 +80,22 @@ struct AgentActivitySheet: View {
                             }
                         }
                     }
+                    if !nested.isEmpty {
+                        // Delegate to New Session puts them here (and anything moved under it).
+                        Section("Sessions") {
+                            ForEach(nested) { child in
+                                Button {
+                                    AppHaptics.light()
+                                    store.openRequest = child.id
+                                    dismiss()
+                                } label: {
+                                    NestedSessionRow(session: child)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Opens the session")
+                            }
+                        }
+                    }
                     if !commands.isEmpty {
                         Section("Background Commands") {
                             ForEach(commands) { task in
@@ -88,9 +105,9 @@ struct AgentActivitySheet: View {
                     }
                 }
                 .overlay {
-                    if subagents.isEmpty, workflows.isEmpty, runs.isEmpty, commands.isEmpty {
+                    if subagents.isEmpty, workflows.isEmpty, runs.isEmpty, nested.isEmpty, commands.isEmpty {
                         ContentUnavailableView("Nothing in the Background", systemImage: "moon.zzz",
-                                               description: Text("Subagents, workflows, delegated runs and commands the agent starts show up here."))
+                                               description: Text("Subagents, workflows, delegated runs, sessions started from here and commands the agent starts show up here."))
                     }
                 }
             }
@@ -144,6 +161,41 @@ private struct SubagentRow: View {
             StatusBadge(status: subagent.status, since: subagent.startedAt, until: subagent.status == .running ? now : subagent.lastActivityAt)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// A session nested under this one: what it is, when it last did something, and whether it is
+/// working now.
+private struct NestedSessionRow: View {
+    let session: Session
+    @Environment(\.userBubbleColor) private var accent
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "plus.bubble")
+                .foregroundStyle(session.thinking ? accent : .secondary)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.title).lineLimit(2)
+                Text(session.sortDate, format: .relative(presentation: .named))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if session.thinking {
+                Text("Working")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
 

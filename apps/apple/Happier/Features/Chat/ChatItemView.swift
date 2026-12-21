@@ -190,24 +190,50 @@ private struct AgentBubble: View {
                 }
             }
             if !options.isEmpty {
-                ReplyOptions(options: options) { option in
-                    // In a branch, its last borrowed reply's options continue the branch.
-                    Task { await store.send(option, to: borrowedInto ?? sessionId) }
+                // In a branch, its last borrowed reply's options continue the branch.
+                let live = borrowedInto ?? sessionId
+                ReplyOptions(options: options, elsewhere: ReplyElsewhere(
+                    delegate: { option in await store.delegateOption(option, reply: text, in: live) },
+                    newSession: { option in await store.delegateOptionToNewSession(option, reply: text, from: live) },
+                    // As Fork from Here on this reply, with the option in the branch's composer.
+                    fork: seq.map { seq in { option in Task { await store.fork(sessionId, upToSeq: seq, restoring: option) } } },
+                    forking: store.forkingSessions.contains(sessionId)
+                )) { option in
+                    Task { await store.send(option, to: live) }
                 }
             }
         }
     }
 }
 
+/// Where else a reply suggestion can go from its long press besides this conversation, lightest
+/// first: a subagent of the session, a new session like it that you can carry on in, or a branch
+/// of the conversation, the heaviest (it carries all of it).
+struct ReplyElsewhere {
+    /// Delegate to Subagent; whether it started.
+    let delegate: (String) async -> Bool
+    /// Delegate to New Session; whether it started.
+    let newSession: (String) async -> Bool
+    /// Fork with This…: a branch at the reply, opened with the option in its composer; nil while
+    /// the reply isn't saved yet.
+    let fork: ((String) -> Void)?
+    /// A branch of this conversation is already being made.
+    let forking: Bool
+}
+
 /// `<options>` reply suggestions: tap sends the text as your message; drag one into the composer
-/// (or pick "Edit before sending") to change it first; long-press also copies it. In a room, the
-/// one already picked (`chosen`) is marked and the rest can't be picked again.
+/// (or pick "Edit before sending") to change it first; long-press also copies it and, in a
+/// session, sends it elsewhere (`ReplyElsewhere`). In a room, the one already picked (`chosen`) is
+/// marked and the rest can't be picked again.
 struct ReplyOptions: View {
     let options: [String]
     var chosen: String? = nil
+    var elsewhere: ReplyElsewhere? = nil
     let onSelect: (String) -> Void
     @Environment(\.chatRowActions) private var rowActions
     @Environment(\.userBubbleColor) private var accent
+    /// Options on their way to a subagent or a new session (a session takes a few seconds).
+    @State private var handingOff: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -219,6 +245,8 @@ struct ReplyOptions: View {
                     Group {
                         if option == chosen {
                             Label { pill(option) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(accent) }
+                        } else if handingOff.contains(option) {
+                            Label { pill(option) } icon: { ProgressView().controlSize(.mini) }
                         } else {
                             pill(option)
                         }
@@ -229,7 +257,7 @@ struct ReplyOptions: View {
                     .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(accent.opacity(0.55), lineWidth: 1) }
                     .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .disabled(chosen != nil)
+                .disabled(chosen != nil || handingOff.contains(option))
                 .opacity(chosen != nil && option != chosen ? 0.45 : 1)
                 // Drawn by hand in the conversation's color under plain text: the Mac's glass shows
                 // no tint, and colored text on it was too faint to read.
@@ -244,15 +272,41 @@ struct ReplyOptions: View {
                         .background(.regularMaterial, in: Capsule())
                 }
                 .contextMenu {
-                    if let rowActions {
-                        Button("Edit before Sending", systemImage: "pencil") { AppHaptics.light(); rowActions.editInComposer(option) }
+                    Section {
+                        if let rowActions {
+                            Button("Edit before Sending", systemImage: "pencil") { AppHaptics.light(); rowActions.editInComposer(option) }
+                        }
+                        Button("Copy", systemImage: "doc.on.doc") { MessageClipboard.copy(option); AppHaptics.success() }
                     }
-                    Button("Copy", systemImage: "doc.on.doc") { MessageClipboard.copy(option); AppHaptics.success() }
+                    // From the lightest to the heaviest: the branch carries the whole conversation.
+                    if let elsewhere, chosen == nil {
+                        Section {
+                            Button("Send Here", systemImage: "paperplane") { AppHaptics.confirm(); onSelect(option) }
+                            Button("Delegate to Subagent", systemImage: "square.stack.3d.down.right") { handOff(option, elsewhere.delegate) }
+                            Button("Delegate to New Session", systemImage: "plus.bubble") { handOff(option, elsewhere.newSession) }
+                            if let fork = elsewhere.fork {
+                                Button("Fork with This…", systemImage: "arrow.triangle.branch") { AppHaptics.confirm(); fork(option) }
+                                    .disabled(elsewhere.forking)
+                            }
+                        }
+                        .disabled(handingOff.contains(option))
+                    }
                 }
                 .accessibilityHint("Sends this reply")
             }
         }
         .padding(.leading, 4)
+    }
+
+    /// Starts the option elsewhere, showing it on its way until it has started.
+    private func handOff(_ option: String, _ start: @escaping (String) async -> Bool) {
+        AppHaptics.confirm()
+        handingOff.insert(option)
+        Task {
+            let started = await start(option)
+            handingOff.remove(option)
+            if started { AppHaptics.success() }
+        }
     }
 
     private func pill(_ option: String) -> some View {
