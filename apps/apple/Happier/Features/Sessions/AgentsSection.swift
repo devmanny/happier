@@ -3,10 +3,8 @@ import SwiftUI
 
 /// "Agents" atop the session list: one circle per agent in a row that scrolls sideways, like
 /// stories. The ring around each one is the weekly usage of its account, and under its name is
-/// what it waits on you for (Approve or Reply, which opens where you answer it), else what it is
-/// doing or when it last did something. Nothing here turns red (Manny, Dec 2026): the ring keeps
-/// its blue however much is used (no usage ring or bar turns red near the limit any more) and the
-/// button is blue too.
+/// what it is doing or when it last did something. Usage never turns red (Manny, Dec 2026): the
+/// ring keeps its blue however much is used, as every usage ring and bar does; red is for errors.
 /// Tapping one opens its chat the way a session opens (selected in the sidebar, the chat in the
 /// detail; full screen on the iPhone). Agents that wait on you come first; the rest keep the
 /// account's order (`AccountSettings.agentOrder`), which rising never changes: Edit lays them out
@@ -134,10 +132,11 @@ private struct AgentStrip: View {
 }
 
 /// One agent's circle: its avatar inside the ring of its account's weekly usage, its name, and
-/// under it what it waits on you for (Approve or Reply, a button that opens where you answer it;
-/// the count of sessions that need you was a badge on the circle until Manny asked to drop it,
-/// Dec 2026, and VoiceOver still reads it), else "Working", "Error" when its
-/// newest turn failed, or how long ago it last did something. Asleep (quiet for a day), it fades.
+/// under it "Working", "Error" when its newest turn failed, or how long ago it last did something.
+/// Asleep (quiet for a day), it fades. What it waits on you for shows only in where it stands in
+/// the row (first) and in what VoiceOver reads ("3 need you"): the count badge on the circle and
+/// the Approve/Reply button under the name went in Dec 2026, when Manny found neither told him
+/// enough to use; it is to be designed again.
 private struct AgentBubble: View {
     let profile: AgentProfile
     let summary: AgentSummary
@@ -148,52 +147,39 @@ private struct AgentBubble: View {
     @State private var dropTargeted = false
 
     private static let size: CGFloat = 52
-    /// Wider than the circle, so a name of about eight letters (and the Approve button) fits under
-    /// it; it grows with the text size while the circle keeps its own.
+    /// Wider than the circle, so a name of about eight letters fits under it; it grows with the
+    /// text size while the circle keeps its own.
     @ScaledMetric(relativeTo: .caption2) private var width: CGFloat = 66
 
     var body: some View {
-        VStack(spacing: 2) {
-            // The circle opens its chat; what it waits on you for is its own button, under it.
-            Button {
-                AppHaptics.selection()
-                open(AgentProfile.selection(id: profile.id))
-            } label: {
-                VStack(spacing: 2) {
-                    ZStack {
-                        // The disc is 82 % of the avatar; the ring sits just outside it.
-                        AgentProfileAvatar(profile: profile, size: Self.size)
-                        AgentUsageRing(meter: summary.weekly, size: .photo, tint: .userBubble)
-                    }
-                    .frame(width: Self.size, height: Self.size)
-                    // Room for the ring's day dots, about 6 pt outside the circle, above and below.
-                    .padding(.vertical, 6)
-                    Text(profile.name)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(selected ? Color.userBubble : Color.primary)
-                        .lineLimit(1)
-                    if summary.ask == nil {
-                        activity
-                            .font(.caption2)
-                            .lineLimit(1)
-                    }
+        // The circle opens its chat.
+        Button {
+            AppHaptics.selection()
+            open(AgentProfile.selection(id: profile.id))
+        } label: {
+            VStack(spacing: 2) {
+                ZStack {
+                    // The disc is 82 % of the avatar; the ring sits just outside it.
+                    AgentProfileAvatar(profile: profile, size: Self.size)
+                    AgentUsageRing(meter: summary.weekly, size: .photo, tint: .userBubble)
                 }
-                .contentShape(Rectangle())
+                .frame(width: Self.size, height: Self.size)
+                // Room for the ring's day dots, about 6 pt outside the circle, above and below.
+                .padding(.vertical, 6)
+                Text(profile.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(selected ? Color.userBubble : Color.primary)
+                    .lineLimit(1)
+                activity
+                    .font(.caption2)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(summary.needsYou > 0 ? Text("\(summary.needsYou) need you") : Text(verbatim: ""))
-            .accessibilityActions {
-                if let ask = summary.ask {
-                    Button(askTitle(ask)) { answer(ask) }
-                }
-            }
-            .accessibilityIdentifier("agent-row-\(profile.id)")
-            if let ask = summary.ask {
-                askButton(ask)
-                    .transition(.opacity)
-            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(summary.needsYou > 0 ? Text("\(summary.needsYou) need you") : Text(verbatim: ""))
+        .accessibilityIdentifier("agent-row-\(profile.id)")
         .frame(width: width)
         .opacity(summary.state == .asleep && !selected ? 0.5 : 1)
         // A task dropped on it is assigned to the agent (nothing starts).
@@ -204,40 +190,6 @@ private struct AgentBubble: View {
         .contextMenu {
             Button("New Session with \(profile.name)", systemImage: "plus") { newSession(profile) }
         }
-    }
-
-    private func askTitle(_ ask: AgentSummary.Ask) -> LocalizedStringKey {
-        switch ask.action {
-        case .approve: "Approve"
-        case .reply: "Reply"
-        }
-    }
-
-    private func answer(_ ask: AgentSummary.Ask) {
-        AppHaptics.selection()
-        open(ask.selection)
-    }
-
-    /// "Approve" (a request, on its session) or "Reply" (its chat or room, else the session that
-    /// asks), in the app's blue.
-    private func askButton(_ ask: AgentSummary.Ask) -> some View {
-        Button {
-            answer(ask)
-        } label: {
-            Text(askTitle(ask))
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 2)
-                .background(Color.userBubble, in: Capsule())
-                // A taller target than the capsule draws.
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(ask.action == .approve ? Text("Approve \(profile.name)'s request") : Text("Reply to \(profile.name)"))
-        .accessibilityIdentifier("agent-ask-\(profile.id)")
     }
 
     @ViewBuilder
