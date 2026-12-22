@@ -327,7 +327,7 @@ struct AgentProfileView: View {
                             .monospacedDigit()
                     }
                 }
-                ProgressView(value: (weekly?.usedPercent ?? 0) / 100).tint(weekly?.isNearLimit == true ? .red : Color.userBubble)
+                ProgressView(value: (weekly?.usedPercent ?? 0) / 100).tint(Color.userBubble)
                 Group {
                     if let reset = weekly?.resetsAt {
                         Text("Resets \(reset.formatted(.dateTime.weekday(.wide))) at \(reset.formatted(date: .omitted, time: .shortened))")
