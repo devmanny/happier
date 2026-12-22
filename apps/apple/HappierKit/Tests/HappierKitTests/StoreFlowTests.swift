@@ -3,6 +3,9 @@ import Observation
 import Testing
 @testable import HappierKit
 
+/// The window the conversations of these tests are shown in.
+private let window = UUID()
+
 /// `HappierStore` flows with the network simulated at its boundaries: HTTP to the relay through a
 /// `URLProtocol`, the socket's acknowledged emits through a closure. Everything above stays real.
 @MainActor @Suite(.serialized) struct StoreFlowTests {
@@ -185,10 +188,10 @@ import Testing
         let store = relay.store()
         relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
         await store.refreshSessions()
-        store.open("s1")
+        store.show("s1", in: window)
         try await until { store.transcripts["s1"]?.isLoaded == true && !store.loadingTranscripts.contains("s1") }
         #expect(userTexts(store, "s1") == ["hola", "adios"])
-        store.close("s1")
+        store.show(nil, in: window)
 
         // Edited elsewhere; the lean relay only says so for a session not open here.
         relay.messageTexts["m1"] = "hola editado"
@@ -196,7 +199,7 @@ import Testing
         #expect(userTexts(store, "s1") == ["hola", "adios"])
 
         relay.log.clear()
-        store.open("s1")
+        store.show("s1", in: window)
         // Shown from the cache at once, not reloaded from empty.
         #expect(userTexts(store, "s1") == ["hola", "adios"])
         try await until { userTexts(store, "s1") == ["hola editado", "adios"] }
@@ -214,23 +217,23 @@ import Testing
         relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 3)]
         relay.agentReply = Self.codexReply(Self.codexReplyText.prefix(40), state: "streaming", updatedAtMs: 1_000)
         await store.refreshSessions()
-        store.open("s1")
+        store.show("s1", in: window)
         try await until { store.transcripts["s1"]?.isLoaded == true && !store.loadingTranscripts.contains("s1") }
         #expect(agentTexts(store, "s1") == [String(Self.codexReplyText.prefix(40))])
 
         // The rest streamed while the link was down: no `message-updated` reached this device.
         relay.agentReply = Self.codexReply(Self.codexReplyText[...], state: "complete", updatedAtMs: 9_000)
         relay.log.clear()
-        store.close("s1")
-        store.open("s1")
+        store.show(nil, in: window)
+        store.show("s1", in: window)
         try await until { agentTexts(store, "s1") == [Self.codexReplyText] }
         try await until { !store.loadingTranscripts.contains("s1") }
         #expect(relay.log.values.filter { $0.hasPrefix("messages") } == ["messages after=3", "messages after=2 limit=1"])
 
         // Whole now: the next catch-up only reads what's new.
         relay.log.clear()
-        store.close("s1")
-        store.open("s1")
+        store.show(nil, in: window)
+        store.show("s1", in: window)
         try await until { relay.log.values.contains("messages after=3") }
         try await Task.sleep(for: .milliseconds(200))
         #expect(relay.log.values.filter { $0.hasPrefix("messages") } == ["messages after=3"])
@@ -245,15 +248,15 @@ import Testing
         relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 3)]
         relay.agentReply = Self.codexReply(Self.codexReplyText.prefix(40), state: "streaming", updatedAtMs: 1_000)
         await store.refreshSessions()
-        store.open("s1")
+        store.show("s1", in: window)
         try await until { store.transcripts["s1"]?.isLoaded == true && !store.loadingTranscripts.contains("s1") }
-        store.close("s1")
+        store.show(nil, in: window)
         try await Task.sleep(for: .milliseconds(100))
 
         let notified = Flag()
         withObservationTracking { _ = store.transcripts["s1"] } onChange: { notified.set() }
         relay.log.clear()
-        store.open("s1")
+        store.show("s1", in: window)
         try await until { relay.log.values.contains("messages after=2 limit=1") }
         try await Task.sleep(for: .milliseconds(200))
         #expect(!notified.value, "an unchanged copy of the streaming reply rewrote the transcript")
@@ -303,7 +306,7 @@ import Testing
         try await until { relay.log.values.contains("messages after=2") }
 
         // Not for a conversation that isn't on screen: it reads when opened.
-        store.close("s1")
+        store.show(nil, in: window)
         relay.log.clear()
         await store.handleUpdate(["t": "new-message", "sid": "s1", "message": ["id": "m4", "seq": 4, "createdAt": 4000, "contentOmitted": true]])
         try await Task.sleep(for: .milliseconds(200))
@@ -751,13 +754,37 @@ import Testing
         } == true)
     }
 
+    /// A window says what it shows from its selection and may say it again. That must not hold the
+    /// conversation open twice: once the window leaves it, it is closed (nothing read for it, and
+    /// nothing marked read behind the list).
+    @Test func aConversationAWindowShowedTwiceClosesWhenThatWindowLeavesIt() async throws {
+        let (relay, store) = try await openSession()
+        store.show("s1", in: window)
+        store.show(nil, in: window)
+        relay.log.clear()
+        await store.handleUpdate(["t": "new-message", "sid": "s1", "message": ["id": "m3", "seq": 3, "createdAt": 3000, "contentOmitted": true]])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!relay.log.values.contains { $0.hasPrefix("messages") })
+    }
+
+    /// The same conversation in two windows (Mac, iPad): one leaving it doesn't stop the other's.
+    @Test func aConversationInTwoWindowsStaysLiveUntilBothLeaveIt() async throws {
+        let (relay, store) = try await openSession()
+        let second = UUID()
+        store.show("s1", in: second)
+        store.show(nil, in: window)
+        relay.log.clear()
+        await store.handleUpdate(["t": "new-message", "sid": "s1", "message": ["id": "m3", "seq": 3, "createdAt": 3000, "contentOmitted": true]])
+        try await until { relay.log.values.contains("messages after=2") }
+    }
+
     @MainActor private func openSession(pending: [JSONValue] = []) async throws -> (Relay, HappierStore) {
         let relay = Relay()
         let store = relay.store()
         relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
         relay.pendingRows = pending
         await store.refreshSessions()
-        store.open("s1")
+        store.show("s1", in: window)
         try await until { store.transcripts["s1"]?.isLoaded == true && !store.loadingTranscripts.contains("s1") }
         try await until { store.pendingQueues["s1"]?.count == pending.count && !store.loadingTranscripts.contains("s1") }
         try await Task.sleep(for: .milliseconds(200))

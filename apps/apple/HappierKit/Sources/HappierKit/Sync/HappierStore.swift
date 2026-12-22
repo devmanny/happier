@@ -1844,14 +1844,26 @@ public final class HappierStore {
 
     // MARK: - Transcript
 
-    /// Starts loading a transcript. The load is owned by the store, not by the calling view, so a
-    /// view that SwiftUI recreates or dismisses mid-flight cannot leave the transcript half-loaded.
-    public func open(_ id: String) {
-        let wasOpen = openSessionIds.contains(id)
-        openSessionIds.open(id)
-        if !wasOpen { Task { await declareOpenSessions() } }
+    /// The conversation a window shows now (nil: none). It loads and stays live (the relay's full
+    /// messages, read marks, the pending queue) until every window showing it shows something
+    /// else. The load is owned by the store, not by the calling view, so a view that SwiftUI
+    /// recreates or dismisses mid-flight cannot leave the transcript half-loaded.
+    /// The window says it from what is selected in it, and may say it again. The conversation's view
+    /// used to say it as it appeared and disappeared, and those calls were counted: one
+    /// `onDisappear` SwiftUI doesn't pair with an `onAppear` leaves a conversation on screen that
+    /// gets no new messages until it's closed and reopened.
+    public func show(_ id: String?, in window: UUID) {
+        let before = Set(openSessionIds)
+        guard openSessionIds.show(id, in: window) else { return }
+        if Set(openSessionIds) != before { Task { await declareOpenSessions() } }
+        guard let id else { return }
         refreshRunnerStatus(id)
         Task { await loadDraft(id) }
+        startLoading(id)
+    }
+
+    /// Reads a transcript again after it failed to load.
+    public func retryLoading(_ id: String) {
         startLoading(id)
     }
 
@@ -1905,11 +1917,6 @@ public final class HappierStore {
         }
         refreshPending(id)
         markRead(id)
-    }
-
-    public func close(_ id: String) {
-        openSessionIds.close(id)
-        if !openSessionIds.contains(id) { Task { await declareOpenSessions() } }
     }
 
     /// Tells the relay which sessions are open here (`client-open-sessions`): with lean updates it

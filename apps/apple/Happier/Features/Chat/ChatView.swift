@@ -457,7 +457,7 @@ private struct ChatConversationContent: View, Equatable {
                     } description: {
                         Text(error)
                     } actions: {
-                        Button("Try Again") { store.open(sessionId) }
+                        Button("Try Again") { store.retryLoading(sessionId) }
                             .buttonStyle(.glassProminent)
                             .glassHover()
                     }
@@ -506,7 +506,6 @@ private struct ChatConversationContent: View, Equatable {
         .modifier(SessionFilePreview(sessionId: sessionId))
         .onAppear {
             connectRowActions()
-            store.open(sessionId)
             // What you were typing here before switching away, synced or not.
             if draft.isEmpty, let local = store.localDraft(sessionId) { draft = local }
         }
@@ -527,7 +526,6 @@ private struct ChatConversationContent: View, Equatable {
             draft = seed
             store.draftSeeds[sessionId] = nil
         }
-        .onDisappear { store.close(sessionId) }
     }
 
     /// One transcript row with its date separator above and its time below, as its neighbours call for.

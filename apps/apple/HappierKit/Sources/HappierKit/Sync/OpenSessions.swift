@@ -1,22 +1,23 @@
-/// The conversations on screen, counted per window: the same one can be open in several windows
-/// (Mac, iPad), and it stays open until the last of them closes it.
+import Foundation
+
+/// The conversation each window shows, as the window says it: one at a time, and saying it again
+/// changes nothing. The same one can be on screen in several windows (Mac, iPad), and it stays
+/// open until the last of them shows something else.
 struct OpenSessions: Sequence {
-    private var counts: [String: Int] = [:]
+    private var shown: [UUID: String] = [:]
 
-    mutating func open(_ id: String) {
-        counts[id, default: 0] += 1
-    }
-
-    mutating func close(_ id: String) {
-        guard let count = counts[id] else { return }
-        counts[id] = count > 1 ? count - 1 : nil
+    /// The conversation `window` shows now (nil: none). False when that is what it already showed.
+    mutating func show(_ id: String?, in window: UUID) -> Bool {
+        guard shown[window] != id else { return false }
+        shown[window] = id
+        return true
     }
 
     func contains(_ id: String) -> Bool {
-        counts[id] != nil
+        shown.values.contains(id)
     }
 
-    func makeIterator() -> Dictionary<String, Int>.Keys.Iterator {
-        counts.keys.makeIterator()
+    func makeIterator() -> Set<String>.Iterator {
+        Set(shown.values).makeIterator()
     }
 }

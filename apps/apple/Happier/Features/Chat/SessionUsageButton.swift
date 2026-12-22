@@ -17,10 +17,6 @@ struct SessionUsageButton: View {
         guard let context, let window, window > 0 else { return nil }
         return min(max(Double(context.usedTokens) / Double(window), 0), 1)
     }
-    /// The one rule every usage ring and bar draws (`isNearLimit`): red from 80 % used.
-    private func quotaTint(_ meter: ProviderUsage.Meter) -> Color {
-        meter.isNearLimit ? .red : .primary
-    }
 
     var body: some View {
         Button {
@@ -30,7 +26,7 @@ struct SessionUsageButton: View {
             ZStack {
                 ring(fraction: contextFraction, tint: .primary, diameter: 20)
                 ring(fraction: weekly.map { $0.usedPercent / 100 },
-                     tint: weekly.map(quotaTint) ?? .secondary, diameter: 11)
+                     tint: weekly == nil ? .secondary : .primary, diameter: 11)
             }
             .frame(width: 24, height: 24)
         }
@@ -122,7 +118,7 @@ struct SessionUsageButton: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("\(Int(meter.usedPercent.rounded()))% used")
                 .monospacedDigit()
-            ProgressView(value: meter.usedPercent, total: 100).tint(quotaTint(meter))
+            ProgressView(value: meter.usedPercent, total: 100).tint(.primary)
             if let reset = meter.resetsAt {
                 Text("Resets \(reset.formatted(.dateTime.weekday(.wide))) at \(reset.formatted(date: .omitted, time: .shortened))")
                     .font(.caption)

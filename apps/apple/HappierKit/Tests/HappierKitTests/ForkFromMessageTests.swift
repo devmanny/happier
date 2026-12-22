@@ -2,6 +2,9 @@ import Foundation
 import Testing
 @testable import HappierKit
 
+/// The window the conversations of these tests are shown in.
+private let window = UUID()
+
 /// Going back to a message, as in a Claude chat: the session forks on its machine
 /// (`session.fork`), the branch opens with the message back in the composer to edit, and it shows
 /// the conversation up to that message.
@@ -61,7 +64,7 @@ struct ForkFromMessageTests {
         let store = try relay.store()
         store.sessions["p"] = nil
         store.sessions["c"] = try Session(row: relay.child(requestId: nil), keys: nil)
-        store.open("c")
+        store.show("c", in: window)
         for _ in 0..<300 where store.conversationItems("c").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         let borrowed = try #require(store.conversationItems("c").first)
         #expect(store.forkContextSession(ofItem: borrowed.id, in: "c") == "p")
@@ -75,7 +78,7 @@ struct ForkFromMessageTests {
         let store = try relay.store()
         store.sessions["p"] = nil
         store.sessions["c"] = try Session(row: relay.child(requestId: nil), keys: nil)
-        store.open("c")
+        store.show("c", in: window)
         for _ in 0..<300 where store.hasOlderForkContext("c") { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!store.hasOlderForkContext("c"))
         #expect(store.conversationItems("c").isEmpty)
@@ -123,7 +126,7 @@ struct ForkFromMessageTests {
     @Test func aBranchWhoseOriginalIsGoneStopsAskingForIt() async throws {
         let relay = ForkRelay(branches: ["c": .init(messages: [("user", "Arregla el registro")])])
         let store = try relay.store()
-        store.open("c")
+        store.show("c", in: window)
         for _ in 0..<300 where store.conversationItems("c").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         // Deleted elsewhere after the branch showed it: the list just loses it.
         store.sessions["p"] = nil
@@ -231,7 +234,7 @@ struct ForkFromMessageTests {
         let relay = ForkRelay()
         let store = try relay.store()
         await store.fork("p", upToSeq: 3, restoring: "Arregla el login")
-        store.open("c")
+        store.show("c", in: window)
         for _ in 0..<300 where store.conversationItems("c").count < 3 { try await Task.sleep(for: .milliseconds(10)) }
 
         let items = store.conversationItems("c")

@@ -2,9 +2,11 @@ import HappierKit
 import SwiftUI
 
 /// "Agents" atop the session list: one circle per agent in a row that scrolls sideways, like
-/// stories. The ring around each one is the weekly usage of its account, the count on it the
-/// sessions that need you, and under its name what it waits on you for (Approve or Reply, which
-/// opens where you answer it), else what it is doing or when it last did something.
+/// stories. The ring around each one is the weekly usage of its account, and under its name is
+/// what it waits on you for (Approve or Reply, which opens where you answer it), else what it is
+/// doing or when it last did something. Nothing here turns red (Manny, Dec 2026): the ring keeps
+/// its blue however much is used (no usage ring or bar turns red near the limit any more) and the
+/// button is blue too.
 /// Tapping one opens its chat the way a session opens (selected in the sidebar, the chat in the
 /// detail; full screen on the iPhone). Agents that wait on you come first; the rest keep the
 /// account's order (`AccountSettings.agentOrder`), which rising never changes: Edit lays them out
@@ -131,9 +133,10 @@ private struct AgentStrip: View {
     }
 }
 
-/// One agent's circle: its avatar inside the ring of its account's weekly usage, a count of the
-/// sessions that need you (only when some do), its name, and under it what it waits on you for
-/// (Approve or Reply, a button that opens where you answer it), else "Working", "Error" when its
+/// One agent's circle: its avatar inside the ring of its account's weekly usage, its name, and
+/// under it what it waits on you for (Approve or Reply, a button that opens where you answer it;
+/// the count of sessions that need you was a badge on the circle until Manny asked to drop it,
+/// Dec 2026, and VoiceOver still reads it), else "Working", "Error" when its
 /// newest turn failed, or how long ago it last did something. Asleep (quiet for a day), it fades.
 private struct AgentBubble: View {
     let profile: AgentProfile
@@ -148,8 +151,6 @@ private struct AgentBubble: View {
     /// Wider than the circle, so a name of about eight letters (and the Approve button) fits under
     /// it; it grows with the text size while the circle keeps its own.
     @ScaledMetric(relativeTo: .caption2) private var width: CGFloat = 66
-    /// The sessions-need-you count and what it waits on you for: the app's alert orange-red.
-    private static let waiting = Color(red: 0xC2 / 255, green: 0x41 / 255, blue: 0x0C / 255)
 
     var body: some View {
         VStack(spacing: 2) {
@@ -165,18 +166,6 @@ private struct AgentBubble: View {
                         AgentUsageRing(meter: summary.weekly, size: .photo, tint: .userBubble)
                     }
                     .frame(width: Self.size, height: Self.size)
-                    .overlay(alignment: .topTrailing) {
-                        if summary.needsYou > 0 {
-                            Text(summary.needsYou, format: .number)
-                                .font(.caption2.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .frame(minWidth: 19, minHeight: 19)
-                                .background(Self.waiting, in: Capsule())
-                                .offset(x: 4, y: -2)
-                        }
-                    }
                     // Room for the ring's day dots, about 6 pt outside the circle, above and below.
                     .padding(.vertical, 6)
                     Text(profile.name)
@@ -230,7 +219,7 @@ private struct AgentBubble: View {
     }
 
     /// "Approve" (a request, on its session) or "Reply" (its chat or room, else the session that
-    /// asks), in the count's orange-red.
+    /// asks), in the app's blue.
     private func askButton(_ ask: AgentSummary.Ask) -> some View {
         Button {
             answer(ask)
@@ -241,7 +230,7 @@ private struct AgentBubble: View {
                 .lineLimit(1)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 2)
-                .background(Self.waiting, in: Capsule())
+                .background(Color.userBubble, in: Capsule())
                 // A taller target than the capsule draws.
                 .padding(.vertical, 3)
                 .contentShape(Rectangle())
@@ -441,9 +430,9 @@ private struct AgentEmoji: View {
 
 /// The account's weekly usage and how far into its week it is (the ring Manny chose, Dec 2026, to see
 /// whether the usage runs ahead of the week). From the reset, a gray shade fills the track as the week
-/// goes by; the usage is a line of color along it, primary (or the tint), red from 80 % used
-/// (`isNearLimit`, the rule every usage ring and bar draws); seven dots outside mark where each day
-/// starts, solid once it has. Without a reset there's no week to draw, only the usage ring; an empty
+/// goes by; the usage is a line of color along it, primary (or the tint) however much is used
+/// (it turned red from 80 % until Manny asked for no red, Dec 2026); seven dots outside mark where each
+/// day starts, solid once it has. Without a reset there's no week to draw, only the usage ring; an empty
 /// track without a reading.
 private struct AgentUsageRing: View {
     enum Size {
@@ -465,12 +454,11 @@ private struct AgentUsageRing: View {
 
     let meter: ProviderUsage.Meter?
     var size: Size = .row
-    /// The used part's color while it isn't near the limit.
+    /// The used part's color.
     var tint: Color = .primary
     @Environment(\.colorScheme) private var colorScheme
 
     private var fraction: Double? { meter.map { $0.usedPercent / 100 } }
-    private var usage: Color { meter?.isNearLimit == true ? .red : tint }
     /// The week's gray: darker than its track, so the time gone by stands out from the time left.
     private var weekGray: Color {
         colorScheme == .dark ? Color(red: 0.64, green: 0.64, blue: 0.67) : Color(red: 0.5, green: 0.5, blue: 0.53)
@@ -503,7 +491,7 @@ private struct AgentUsageRing: View {
                 .rotationEffect(.degrees(-90))
             Circle()
                 .trim(from: 0, to: max(0.02, min(fraction, 1)))
-                .stroke(usage, style: StrokeStyle(lineWidth: size.line, lineCap: .round))
+                .stroke(tint, style: StrokeStyle(lineWidth: size.line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size.track, height: size.track)
@@ -525,7 +513,7 @@ private struct AgentUsageRing: View {
             if let fraction {
                 Circle()
                     .trim(from: 0, to: max(0.02, min(fraction, 1)))
-                    .stroke(usage, style: StrokeStyle(lineWidth: size.plain.width, lineCap: .round))
+                    .stroke(tint, style: StrokeStyle(lineWidth: size.plain.width, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
         }
