@@ -41,7 +41,7 @@ public enum PermissionMode: String, CaseIterable, Sendable {
     }
 }
 
-public struct ModelChoice: Identifiable, Equatable, Sendable {
+public struct ModelChoice: Identifiable, Equatable, Sendable, Codable {
     public let id: String
     public let name: String
     public let description: String?
@@ -77,7 +77,8 @@ public struct SessionControls: Equatable, Sendable {
     public let slashCommands: [SlashCommand]
 
     /// What a machine listed for an agent's models when it was last asked (`HappierStore.refreshModels`).
-    public struct MachineListing: Equatable, Sendable {
+    /// Kept between launches, so it is still offered while the machine can't say.
+    public struct MachineListing: Equatable, Sendable, Codable {
         public let models: [ModelChoice]
         public let at: Date
 
