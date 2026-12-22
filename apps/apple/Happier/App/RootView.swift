@@ -147,7 +147,14 @@ struct MainView: View {
     var body: some View {
         layout
             .environment(\.windowConversation, conversation)
-            .onAppear { conversation.show = { selection = $0 } }
+            .onAppear {
+                conversation.show = { selection = $0 }
+                store.show(shownSessionId, in: conversation.id)
+            }
+            // The conversation this window shows is the one selected in it, whatever SwiftUI says
+            // of its view appearing: the store keeps that one live (`HappierStore.show`).
+            .onChange(of: shownSessionId) { _, id in store.show(id, in: conversation.id) }
+            .onDisappear { store.show(nil, in: conversation.id) }
             .onChange(of: selection) { _, id in
                 // A new, unsent conversation or an agent's profile isn't one to reopen.
                 lastOpenSessionId = Self.sessionId(in: id) ?? ""
@@ -266,6 +273,12 @@ struct MainView: View {
 
     /// The conversation open in the detail, if what's selected is one.
     private var openSessionId: String? { Self.sessionId(in: selection) }
+
+    /// The conversation on screen in this window: the selected one once its session is known, which
+    /// is when it is drawn (`detail`, and the drawer's `conversation`).
+    private var shownSessionId: String? {
+        openSessionId.flatMap { store.sessions.keys.contains($0) ? $0 : nil }
+    }
 
     /// The session a sidebar selection names: not a new chat, an agent's profile or a room.
     static func sessionId(in selection: String?) -> String? {

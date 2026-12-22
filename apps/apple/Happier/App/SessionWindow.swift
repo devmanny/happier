@@ -15,6 +15,11 @@ struct SessionWindow: View {
     @Environment(HappierStore.self) private var store
     @State private var conversation = WindowConversation()
 
+    /// The conversation drawn in this window: its own, once the session is known.
+    private var shownSessionId: String? {
+        sessionId.flatMap { store.sessions.keys.contains($0) ? $0 : nil }
+    }
+
     var body: some View {
         NavigationStack {
             if let sessionId, store.sessions.keys.contains(sessionId) {
@@ -29,7 +34,12 @@ struct SessionWindow: View {
         }
         .environment(\.inSessionWindow, true)
         .environment(\.windowConversation, conversation)
-        .onAppear { conversation.show = { sessionId = $0 } }
+        .onAppear {
+            conversation.show = { sessionId = $0 }
+            store.show(shownSessionId, in: conversation.id)
+        }
+        .onChange(of: shownSessionId) { _, id in store.show(id, in: conversation.id) }
+        .onDisappear { store.show(nil, in: conversation.id) }
         // A window restored on launch without the main one still needs the store started.
         .task { store.restore() }
         .modifier(StoreAlerts())
@@ -50,8 +60,11 @@ extension EnvironmentValues {
 /// version): the main window's selection, a conversation window's own. Without it, a request
 /// would go to the main window in front (`openRequest`), not the one tapped in. One object per
 /// window, made once, so the environment stays the same across redraws (as `ChatRowActions`).
+/// It also names the window to the store, which keeps live the conversation each one shows
+/// (`HappierStore.show`).
 @MainActor
 final class WindowConversation {
+    let id = UUID()
     var show: (String) -> Void = { _ in }
 }
 
