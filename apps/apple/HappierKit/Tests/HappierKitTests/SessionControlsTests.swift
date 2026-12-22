@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import HappierKit
 
@@ -63,6 +64,41 @@ import Testing
         #expect(SessionControls.listedModels(fromProbe: builtIn, agentId: "codex") == nil)
         #expect(SessionControls.listedModels(fromProbe: ["ok": false, "error": ["code": "preflight-catalog-unavailable", "message": "x"]], agentId: "codex") == nil)
         #expect(SessionControls.listedModels(fromProbe: ["ok": true, "result": ["source": "dynamic", "availableModels": [["id": "default", "name": "Default"]]]], agentId: "codex") == nil)
+    }
+
+    @Test func aRunningSessionOffersWhatItsMachineListsNow() {
+        // A session's runtime reports its models once, when it starts (`runClaude.ts`): a model
+        // released since is missing from that report for as long as the session keeps running.
+        let metadata: JSONValue = [
+            "sessionModelsV1": ["v": 1, "provider": "claude", "updatedAt": 1_000, "currentModelId": "claude-opus-5-5", "availableModels": [
+                ["id": "claude-opus-5-5", "name": "Opus 5.5", "contextWindowTokens": 1_000_000],
+                ["id": "claude-opus-4-8", "name": "Opus 4.8"], ["id": "claude-opus-4-7", "name": "Opus 4.7"], ["id": "claude-opus-4-6", "name": "Opus 4.6"],
+            ]],
+            "modelOverrideV1": ["v": 1, "updatedAt": 3, "modelId": "claude-opus-4-8"],
+            "sessionAppliedModelV1": ["v": 1, "provider": "claude", "updatedAt": 2, "modelId": "claude-opus-4-7"],
+        ]
+        func choice(_ id: String, _ name: String) -> ModelChoice {
+            ModelChoice(id: id, name: name, description: nil, effortLevels: ["low", "high"], defaultEffort: "high", supportsUltracode: false)
+        }
+        let listed = [choice("claude-opus-5-6", "Opus 5.6"), choice("claude-opus-5-5", "Opus 5.5")]
+        let reported = ["claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6"]
+        #expect(SessionControls(metadata: metadata, agentId: "claude").models.map(\.id) == reported)
+
+        // Asked after the report (`updatedAt` is in ms): the machine's models, then the ones the
+        // session is set to and running, which stay offered though the machine doesn't list them.
+        let later = SessionControls.MachineListing(models: listed, at: Date(timeIntervalSince1970: 5))
+        let controls = SessionControls(metadata: metadata, agentId: "claude", listedByMachine: later)
+        #expect(controls.models.map(\.id) == ["claude-opus-5-6", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-7"])
+        #expect(controls.models.first?.effortLevels == ["low", "high"])
+        #expect(controls.selectedModel?.id == "claude-opus-4-8")
+        // A model both know keeps what its own runtime reported about it.
+        #expect(controls.models.first { $0.id == "claude-opus-5-5" }?.contextWindowTokens == 1_000_000)
+
+        // A report newer than the answer wins: the runtime started after the machine was asked.
+        let earlier = SessionControls.MachineListing(models: listed, at: Date(timeIntervalSince1970: 0.5))
+        #expect(SessionControls(metadata: metadata, agentId: "claude", listedByMachine: earlier).models.map(\.id) == reported)
+        // Another agent's report says nothing about this one: the machine's list as it is.
+        #expect(SessionControls(metadata: metadata, agentId: "codex", listedByMachine: earlier).models.map(\.id) == ["claude-opus-5-6", "claude-opus-5-5"])
     }
 
     @Test func effortShowsEvenWhenTheRunningModelIsMissingFromTheReportedList() {
