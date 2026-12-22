@@ -3122,7 +3122,8 @@ public final class HappierStore {
     }
 
     /// Asks the machine which models `agentId` offers now, as the web's picker does, so a model
-    /// released since your last session with that agent shows up. Asked again at most every few
+    /// released since your last session with that agent, or since a running session's runtime
+    /// reported its own (`controls(for:)`), shows up. Asked again at most every few
     /// minutes like the installed agents, with one question in flight per agent; a machine that
     /// can't say keeps the list from before.
     public func refreshModels(agentId: String, on machineId: String) async {
@@ -4733,8 +4734,16 @@ public final class HappierStore {
         }
     }
 
+    /// A session's composer controls, offering the models its machine listed for its agent since
+    /// its runtime reported them (`refreshModels`, asked while the model picker is open).
     public func controls(for sessionId: String) -> SessionControls? {
-        sessions[sessionId].map { SessionControls(metadata: $0.metadata, agentId: $0.agentId) }
+        sessions[sessionId].map { session in
+            let key = session.agentId.flatMap { agentId in session.machineId.map { ListedModelsKey(machineId: $0, agentId: agentId) } }
+            let listing = key.flatMap { key in
+                listedModels[key].flatMap { models in listedModelsAt[key].map { SessionControls.MachineListing(models: models, at: $0) } }
+            }
+            return SessionControls(metadata: session.metadata, agentId: session.agentId, listedByMachine: listing)
+        }
     }
 
     public func setModel(_ modelId: String, in sessionId: String) async {

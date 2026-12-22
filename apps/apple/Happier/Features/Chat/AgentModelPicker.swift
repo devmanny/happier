@@ -233,13 +233,13 @@ struct SessionModelPicker: View {
                         return AgentModelChoice(agentId: current, modelId: controls.selectedModelId, effort: controls.effort, profileId: identity?.id)
                     },
                     set: { next in apply(next, controls: controls, current: current, currentProfileId: identity?.id, wasArmed: armed != nil) }),
-                // The session's own agent offers what its runtime reported; another agent, what
-                // the machine lists for it now.
+                // What the machine lists for the agent now: the session's own agent through its
+                // controls, which keep the model it is set to; another agent as a new session would.
                 models: { agent in
                     agent == current ? controls.models : store.offeredModels(agentId: agent, machineId: machineId)
                 },
                 refreshModels: { agent in
-                    guard agent != current, let machineId else { return }
+                    guard let machineId else { return }
                     await store.refreshModels(agentId: agent, on: machineId)
                 },
                 effortModel: armed == nil ? controls.effortModel : nil,

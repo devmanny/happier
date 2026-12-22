@@ -61,7 +61,8 @@ public struct SlashCommand: Identifiable, Equatable, Sendable {
 /// Read model of the composer controls for one session's metadata.
 public struct SessionControls: Equatable, Sendable {
     public let agentId: String?
-    /// Selectable models, excluding the "Use CLI settings" (`default`) entry.
+    /// Selectable models, excluding the "Use CLI settings" (`default`) entry: what the session's
+    /// runtime reported, or what its machine listed since (`MachineListing`).
     public let models: [ModelChoice]
     /// `"default"` when no override is set.
     public let selectedModelId: String
@@ -75,21 +76,51 @@ public struct SessionControls: Equatable, Sendable {
     public let permissionMode: PermissionMode
     public let slashCommands: [SlashCommand]
 
-    public init(metadata: JSONValue, agentId: String?) {
+    /// What a machine listed for an agent's models when it was last asked (`HappierStore.refreshModels`).
+    public struct MachineListing: Equatable, Sendable {
+        public let models: [ModelChoice]
+        public let at: Date
+
+        public init(models: [ModelChoice], at: Date) {
+            self.models = models
+            self.at = at
+        }
+    }
+
+    public init(metadata: JSONValue, agentId: String?, listedByMachine: MachineListing? = nil) {
         self.agentId = agentId
         let provider = Self.providerMatches(agentId: agentId)
 
         let state = Self.newest(metadata, "sessionModelsV1", "acpSessionModelsV1")
             .flatMap { state in provider(state["provider"]?.stringValue) && (state["updatedAt"]?.doubleValue ?? 0) > 0 ? state : nil }
         let dynamic = state?["availableModels"]?.arrayValue?.compactMap { Self.dynamicModel($0, agentId: agentId) }
-        models = dynamic ?? (agentId == "claude" ? ClaudeCatalog.models : [])
-        currentModelId = state?["currentModelId"]?.stringValue
+        let reported = dynamic ?? (agentId == "claude" ? ClaudeCatalog.models : [])
+        let current = state?["currentModelId"]?.stringValue
+        currentModelId = current
 
         let override = metadata["modelOverrideV1"]
-        selectedModelId = override?["modelId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "default"
+        let selected = override?["modelId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "default"
+        selectedModelId = selected
 
         let applied = metadata["sessionAppliedModelV1"]
-        appliedModelId = provider(applied?["provider"]?.stringValue) ? applied?["modelId"]?.stringValue : nil
+        let appliedId = provider(applied?["provider"]?.stringValue) ? applied?["modelId"]?.stringValue : nil
+        appliedModelId = appliedId
+
+        // The runtime reports its models once, when it starts, so a model released since is missing
+        // from its report while the session keeps running. What the machine listed after that
+        // report decides which models are offered, as in the web's picker (`resolveSessionModelList`,
+        // `modelOptions.ts`). A model the runtime reported keeps what it said about it, and the ones
+        // the session is set to and running stay offered though the machine doesn't list them.
+        let reportedAt = (state?["updatedAt"]?.doubleValue ?? 0) / 1_000
+        if let listedByMachine, reportedAt <= listedByMachine.at.timeIntervalSince1970 {
+            let known = Dictionary(reported.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let listed = Set(listedByMachine.models.map(\.id))
+            let inUse = [selected, appliedId, current]
+            models = listedByMachine.models.map { known[$0.id] ?? $0 }
+                + reported.filter { inUse.contains($0.id) && !listed.contains($0.id) }
+        } else {
+            models = reported
+        }
 
         let overrides = Self.newest(metadata, "sessionConfigOptionOverridesV1", "acpConfigOptionOverridesV1")?["overrides"]
         effort = overrides?["reasoning_effort"]?["value"]?.stringValue?.lowercased()
