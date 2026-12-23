@@ -138,7 +138,21 @@ prefixes:
   of child notices can't bury one; the instruction to do so (`CHILD_REQUESTS_GUIDANCE`) follows the board
   whenever a task on it came from another session, never a child notice, so every notice keeps the grammar
   the native app shows as one compact row (HappierKit `SessionNotice`); the native app leaves sub-sessions out of its inbox, widgets
-  and watch for that reason. Each daemon checks every 5 minutes for the
+  and watch for that reason. The board only has a thread's own open tasks, so any thread looks the
+  rest up (`packages/protocol/src/tasks/agentTaskQuery.ts`): `tarea_listar` lists the account's
+  tasks, whoever they are for, by `status` (`open` by default, `closed` for done or archived,
+  `all`, or one status among those not archived), by `assignee` (`user`, `me` for what the thread
+  works, `parent`, an agent id) and by `query` (every word, case and accents ignored, over title,
+  description, comments, occurrence notes, source and its link, folder, assignee name); open tasks
+  come first in the board's order, closed ones after, the latest change first. Rows are summaries
+  (id, title, status, assignee, due date, source label, comment count). A call returns one page,
+  50 rows unless the caller passes `limit` (a listing lands whole in the calling model's context;
+  on a real account with 641 tasks the 241 open ones were 74 KB in one result): `total` counts
+  every match, `more` says how many rows follow and `nextOffset` is the `offset` of the next page.
+  `tarea_leer` returns one task as stored, with its history and the fields a newer build wrote.
+  Both write dates as ISO 8601 with the machine's UTC offset (what `tarea_crear` takes), read
+  without linking the thread to the task, and `tarea_listar` says `incomplete` when the account's
+  listing came back full. Each daemon checks every 5 minutes for the
   user's open tasks due within a day or overdue; it records `notifiedV1` with a versioned write
   before pushing, so only one machine notifies.
   A task may repeat (`recurrence`, `packages/protocol/src/tasks/agentTaskRecurrence.ts`): rules in

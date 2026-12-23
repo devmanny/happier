@@ -190,11 +190,16 @@ export function isAgentTaskWorkedBy(assignee: AgentTaskAssignee, worker: AgentTa
     || (assignee.kind === 'session' && !!worker.sessionId && assignee.sessionId === worker.sessionId);
 }
 
+/** The order open tasks are listed in: overdue and soonest due first, then the undated ones, oldest first. */
+export function compareOpenAgentTasks(a: AgentTaskV1, b: AgentTaskV1): number {
+  return (a.dueAt ?? Number.POSITIVE_INFINITY) - (b.dueAt ?? Number.POSITIVE_INFINITY) || a.createdAt - b.createdAt;
+}
+
 /** Open tasks in a few lines, overdue and soonest first, each followed by `extra` when it has one. */
 function listOpenTasks(tasks: readonly AgentTaskV1[], now: number, extra: (task: AgentTaskV1) => string | null): string {
   return tasks
     .filter(isAgentTaskOpen)
-    .sort((a, b) => (a.dueAt ?? Number.POSITIVE_INFINITY) - (b.dueAt ?? Number.POSITIVE_INFINITY) || a.createdAt - b.createdAt)
+    .sort(compareOpenAgentTasks)
     .map((task) => [task.id, task.title, STATUS_LABELS[task.status], describeTaskDue(task, now), task.directory, extra(task)]
       .filter(Boolean).join(' · '))
     .map((line) => `- ${line}`)

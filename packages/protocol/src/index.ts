@@ -3868,6 +3868,15 @@ export {
   type AgentTaskWorker,
 } from './tasks/agentTask.js';
 export {
+  AGENT_TASK_LIST_STATES,
+  describeAgentTask,
+  describeAgentTaskRow,
+  selectAgentTasks,
+  type AgentTaskListState,
+  type AgentTaskSelection,
+  type FormatTaskInstant,
+} from './tasks/agentTaskQuery.js';
+export {
   TASK_OCCURRENCE_STATUSES,
   TaskOccurrenceSchema,
   TaskRecurrenceRuleSchema,

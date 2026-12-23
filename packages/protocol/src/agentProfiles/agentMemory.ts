@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { matchEveryQueryTerm } from '../text/queryTerms.js';
+
 /**
  * An agent's memory, shared by all its threads (sessions), sealed in the account's UserKVStore
  * (kind `agent_memory`). Keys stay opaque; titles and text live only in the sealed value.
@@ -115,30 +117,20 @@ export function buildOtherThreadsSummary(params: Readonly<{
     .join('\n');
 }
 
-function fold(text: string): string {
-  return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-}
-
 function searchableText(record: AgentMemoryRecord): string {
   if (record.kind === 'note') return `${record.value.title}\n${record.value.markdown}`;
   if (record.kind === 'journal') return record.value.text;
   return [record.value.text, record.value.title, record.value.directory].filter(Boolean).join('\n');
 }
 
-/**
- * Records containing every term of `query` (case- and accent-insensitive), newest first. The
- * server can't search sealed values, so this runs where they are decrypted.
- */
+/** Records containing every term of `query` (case- and accent-insensitive), newest first. */
 export function searchAgentMemory(records: readonly AgentMemoryRecord[], query: string): AgentMemoryRecord[] {
-  const terms = fold(query).split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return [];
+  const matches = matchEveryQueryTerm(query);
+  if (!matches) return [];
   const time = (record: AgentMemoryRecord) =>
     record.kind === 'journal' ? record.value.at : record.value.updatedAt;
   return records
-    .filter((record) => {
-      const text = fold(searchableText(record));
-      return terms.every((term) => text.includes(term));
-    })
+    .filter((record) => matches(searchableText(record)))
     .sort((a, b) => time(b) - time(a));
 }
 

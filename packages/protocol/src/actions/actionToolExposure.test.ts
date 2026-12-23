@@ -38,6 +38,8 @@ describe('actionToolExposure', () => {
       'agent.threads.read': 'mis_hilos',
       'task.create': 'tarea_crear',
       'task.update': 'tarea_actualizar',
+      'task.read': 'tarea_leer',
+      'task.list': 'tarea_listar',
       'room.read': 'sala_leer',
     } as const;
     for (const [id, tool] of Object.entries(names)) {
