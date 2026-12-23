@@ -46,6 +46,8 @@ export const ACTION_IDS = [
   'agent.threads.read',
   'task.create',
   'task.update',
+  'task.read',
+  'task.list',
   'room.read',
   'session.terminalComposer.clear',
   'session.pendingInput.interruptAndRun',

@@ -549,9 +549,13 @@ describe('createActionExecutor (session control)', () => {
     const executor = createExecutor({ agentTasks });
     await executor.execute('task.create' as any, { sessionId: 's1', title: 'Comprar el cable USB-C', assignee: 'user' }, { surface: 'session_agent' as any });
     await executor.execute('task.update' as any, { sessionId: 's1', taskId: 't1', status: 'done' }, { surface: 'session_agent' as any });
+    await executor.execute('task.read' as any, { sessionId: 's1', taskId: 't1' }, { surface: 'session_agent' as any });
+    await executor.execute('task.list' as any, { sessionId: 's1', status: 'closed', assignee: 'user', query: 'cable', limit: 5 }, { surface: 'session_agent' as any });
     expect(agentTasks.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
       { sessionId: 's1', operation: 'create', input: { title: 'Comprar el cable USB-C', assignee: 'user' } },
       { sessionId: 's1', operation: 'update', input: { taskId: 't1', status: 'done' } },
+      { sessionId: 's1', operation: 'read', input: { taskId: 't1' } },
+      { sessionId: 's1', operation: 'list', input: { status: 'closed', assignee: 'user', query: 'cable', limit: 5 } },
     ]);
   });
 

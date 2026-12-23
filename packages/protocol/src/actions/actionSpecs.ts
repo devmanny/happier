@@ -36,6 +36,7 @@ import {
 } from '../sessionMetadata/sessionPermissionModes.js';
 import { AgentRuntimeDescriptorV1Schema } from '../sessionMetadata/agentRuntimeDescriptorV1.js';
 import { SessionRestReasonSchema } from '../sessionMetadata/sessionRestV1.js';
+import { AGENT_TASK_LIST_STATES } from '../tasks/agentTaskQuery.js';
 import { SessionMcpSelectionV1Schema } from '../mcpServers/sessionSelectionV1.js';
 import { ConnectedServiceBindingsV1Schema } from '../connect/connectedServiceBindings.js';
 import {
@@ -293,6 +294,20 @@ const TaskUpdateInputSchema = z.object({
   startAt: z.string().optional(),
   dueAt: z.string().optional(),
   directory: z.string().optional(),
+}).passthrough();
+
+const TaskReadInputSchema = z.object({
+  sessionId: z.string().min(1),
+  taskId: z.string().min(1),
+}).passthrough();
+
+const TaskListInputSchema = z.object({
+  sessionId: z.string().min(1),
+  status: z.enum(AGENT_TASK_LIST_STATES).optional(),
+  assignee: z.string().min(1).optional(),
+  query: z.string().min(1).optional(),
+  limit: z.number().int().positive().optional(),
+  offset: z.number().int().min(0).optional(),
 }).passthrough();
 
 const RoomReadInputSchema = z.object({
@@ -2737,6 +2752,74 @@ export const ACTION_SPECS: readonly ActionSpec[] = Object.freeze([
       ],
     },
     inputSchema: TaskUpdateInputSchema,
+  },
+  {
+    id: 'task.read',
+    title: 'Read a task',
+    description: 'Read one task whole by its id, yours or not, open or closed: what it asks, who it is for, where it came from (source, with the link to the original message), its dates, and its history (comments, status changes, each occurrence of a repeating task). Reading does not link your thread to the task.',
+    safety: 'safe',
+    sideEffectClass: 'read',
+    approval: APPROVAL_RESULT_REQUIRED,
+    contextualDefaults: { sessionId: 'current_session' },
+    toolExposure: { session_agent: 'direct' },
+    placements: [],
+    bindings: { mcpToolName: 'tarea_leer' },
+    examples: {
+      mcp: { argsExample: '{"sessionId":"{{sessionId}}","taskId":"..."}' },
+    },
+    surfaces: {
+      ui_button: false,
+      ui_slash_command: false,
+      voice_tool: false,
+      voice_action_block: false,
+      session_agent: true,
+      mcp: true,
+      cli: false,
+    },
+    inputHints: {
+      title: 'Read a task',
+      fields: [
+        { path: 'sessionId', title: 'Session id', widget: 'text', required: true },
+        { path: 'taskId', title: 'Task id', widget: 'text', required: true },
+      ],
+    },
+    inputSchema: TaskReadInputSchema,
+  },
+  {
+    id: 'task.list',
+    title: 'List tasks',
+    description: 'List the account\'s tasks, whoever they are for (the list at the start of your turns only has your own open ones). status: open (default), closed (done or archived), all, or one status (todo, in_progress, blocked, in_review, done). assignee: user, me (what this thread works), parent, or an agent id. query: words that must all appear in the title, description, comments, source or folder (case and accents ignored). Open tasks come first, overdue and soonest due first; closed ones after, the latest change first. Each row is a summary: read a whole task with tarea_leer. A call returns one page, 50 rows unless you pass limit: total counts every match, more says how many rows follow and nextOffset is the offset to pass for the next page.',
+    safety: 'safe',
+    sideEffectClass: 'read',
+    approval: APPROVAL_RESULT_REQUIRED,
+    contextualDefaults: { sessionId: 'current_session' },
+    toolExposure: { session_agent: 'direct' },
+    placements: [],
+    bindings: { mcpToolName: 'tarea_listar' },
+    examples: {
+      mcp: { argsExample: '{"sessionId":"{{sessionId}}","status":"closed","assignee":"user","query":"factura"}' },
+    },
+    surfaces: {
+      ui_button: false,
+      ui_slash_command: false,
+      voice_tool: false,
+      voice_action_block: false,
+      session_agent: true,
+      mcp: true,
+      cli: false,
+    },
+    inputHints: {
+      title: 'List tasks',
+      fields: [
+        { path: 'sessionId', title: 'Session id', widget: 'text', required: true },
+        { path: 'status', title: 'Status (open, closed, all or one status)', widget: 'text' },
+        { path: 'assignee', title: 'Assignee (user, me, parent or agent id)', widget: 'text' },
+        { path: 'query', title: 'Words to find', widget: 'text' },
+        { path: 'limit', title: 'Rows per page (50 by default)', widget: 'text' },
+        { path: 'offset', title: 'Rows to skip', widget: 'text' },
+      ],
+    },
+    inputSchema: TaskListInputSchema,
   },
   {
     id: 'room.read',

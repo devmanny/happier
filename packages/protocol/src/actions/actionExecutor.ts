@@ -309,7 +309,7 @@ export type ActionExecutorDeps = Readonly<{
   /** The task tools, run in the calling session's runner (it knows which agent is asking). */
   agentTasks?: (args: Readonly<{
     sessionId: string;
-    operation: 'create' | 'update';
+    operation: 'create' | 'update' | 'read' | 'list';
     input: Record<string, unknown>;
   }>) => Promise<unknown>;
   /** The room tools, run in the calling session's runner (it knows which agent is asking). */
@@ -2422,7 +2422,12 @@ export function createActionExecutor(deps: ActionExecutorDeps): Readonly<{
           return { ok: true, result: res };
         }
 
-        const taskOperation = ({ 'task.create': 'create', 'task.update': 'update' } as const)[actionId as 'task.create'];
+        const taskOperation = ({
+          'task.create': 'create',
+          'task.update': 'update',
+          'task.read': 'read',
+          'task.list': 'list',
+        } as const)[actionId as 'task.create'];
         if (taskOperation) {
           const { sessionId: rawSessionId, ...input } = parsed.data as Record<string, unknown>;
           const sessionId = normalizeId(rawSessionId);

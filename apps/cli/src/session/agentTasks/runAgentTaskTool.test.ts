@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { openAccountScopedBlobCiphertext, parseAgentTaskV1 } from '@happier-dev/protocol';
 
+import { ACCOUNT_KV_LIST_MAX_ROWS } from '@/api/kv/accountKvHttpTransport';
 import { createInMemoryAccountKv } from '@/api/kv/inMemoryAccountKv.testkit';
 
 import { AgentTaskStore } from './agentTaskStore';
@@ -120,6 +121,105 @@ describe('runAgentTaskTool', () => {
     const refused = await runAgentTaskTool({ store, caller: { ...mateo, sessionId: 's9' }, operation: 'update', input: { taskId: 't1', status: 'done' } });
     expect(refused).toMatchObject({ ok: false, error: expect.stringContaining('only the user') });
     expect(read('t1')?.status).toBe('in_progress');
+  });
+
+  it('reads one task whole: what it asks, where it came from and its history, with dates as the tools take them', async () => {
+    const { store, read } = setup();
+    await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: {
+      title: 'Dentista', assignee: 'user', description: 'Confirmar la cita', dueAt: '2026-11-10T18:00:00-06:00',
+      sourceKind: 'chat', sourceLabel: 'WhatsApp · Wendoline', sourceUrl: 'https://wa.me/msg/1',
+    } });
+    await runAgentTaskTool({ store, caller: mateo, operation: 'update', input: { taskId: 't1', status: 'blocked', comment: 'Falta la dirección' } });
+    const before = read('t1');
+
+    const result = await runAgentTaskTool({
+      store, caller: { agent: null, sessionId: 's7' }, operation: 'read', input: { taskId: 't1' },
+      now: () => Date.parse('2026-11-10T16:00:00-06:00'),
+    }) as { ok: boolean; task: { dueAt: string; log: Array<{ at: string }> } };
+    expect(result).toMatchObject({ ok: true, task: {
+      id: 't1', title: 'Dentista', status: 'blocked', assignee: { kind: 'user' }, description: 'Confirmar la cita', due: 'due in 2 h',
+      source: { kind: 'chat', label: 'WhatsApp · Wendoline', url: 'https://wa.me/msg/1', sessionId: 's1' },
+      log: [{ status: 'blocked', text: 'Falta la dirección', by: { kind: 'agent', agentId: 'a-mateo', sessionId: 's1' } }],
+    } });
+    expect(result.task.dueAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(Date.parse(result.task.dueAt)).toBe(Date.parse('2026-11-10T18:00:00-06:00'));
+    expect(Date.parse(result.task.log[0]!.at)).toBe(1_000);
+    // Reading changes nothing: the reader is not linked to the task.
+    expect(read('t1')).toEqual(before);
+
+    expect(await runAgentTaskTool({ store, caller: mateo, operation: 'read', input: { taskId: 'missing' } }))
+      .toEqual({ ok: false, error: 'task missing not found' });
+    expect(await runAgentTaskTool({ store, caller: mateo, operation: 'read', input: {} })).toEqual({ ok: false, error: 'taskId is required' });
+  });
+
+  it('lists tasks by state, by who has them and by what they say, closed ones included', async () => {
+    const { store } = setup();
+    const agenda = { agent: null, sessionId: 's9' };
+    await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: { title: 'Login', assignee: 'me' } });
+    await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: { title: 'Comprar el cable', assignee: 'user', description: 'USB-C de dos metros' } });
+    await runAgentTaskTool({ store, caller: agenda, operation: 'create', input: { title: 'Resumen', assignee: 'me' } });
+    await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: { title: 'Pagar la luz', assignee: 'user' } });
+    await runAgentTaskTool({ store, caller: mateo, operation: 'update', input: { taskId: 't4', status: 'done', comment: 'Pagado; el cable sigue pendiente' } });
+
+    const list = async (caller: typeof mateo | typeof agenda, input: Record<string, unknown>) =>
+      await runAgentTaskTool({ store, caller, operation: 'list', input }) as { ok: boolean; total: number; tasks: Array<{ id: string; title: string }> };
+    const titles = async (caller: typeof mateo | typeof agenda, input: Record<string, unknown>) => (await list(caller, input)).tasks.map((row) => row.title);
+
+    expect(await list(mateo, {})).toMatchObject({ ok: true, total: 3, tasks: [{ id: 't1', status: 'todo' }, { id: 't2' }, { id: 't3' }] });
+    expect(await titles(mateo, { assignee: 'user' })).toEqual(['Comprar el cable']);
+    expect(await titles(mateo, { assignee: 'me' })).toEqual(['Login']);
+    expect(await titles(agenda, { assignee: 'me' })).toEqual(['Resumen']);
+    expect(await titles(mateo, { assignee: 'a-mateo' })).toEqual(['Login']);
+    expect(await titles(mateo, { status: 'closed' })).toEqual(['Pagar la luz']);
+    expect(await titles(mateo, { status: 'done' })).toEqual(['Pagar la luz']);
+    expect(await titles(mateo, { status: 'all', query: 'CABLE' })).toEqual(['Comprar el cable', 'Pagar la luz']);
+
+    expect(await list(mateo, { status: 'pending' })).toMatchObject({ ok: false });
+  });
+
+  it('returns a listing one page at a time, saying how much follows and where to go on', async () => {
+    const { store } = setup();
+    // Due on consecutive days, so the listing's order is theirs.
+    for (let index = 1; index <= 51; index += 1) {
+      await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: {
+        title: `Pendiente ${index}`, assignee: 'user', dueAt: new Date(Date.UTC(2026, 0, index)).toISOString(),
+      } });
+    }
+    const list = async (input: Record<string, unknown>) =>
+      await runAgentTaskTool({ store, caller: mateo, operation: 'list', input }) as { ok: boolean; tasks: Array<{ title: string }> };
+    const titles = async (input: Record<string, unknown>) => (await list(input)).tasks.map((row) => row.title);
+
+    // A page is 50 rows unless the caller asks for another size: more than that is not cut silently.
+    const first = await list({});
+    expect(first).toMatchObject({ ok: true, total: 51, more: 1, nextOffset: 50 });
+    expect(first.tasks).toHaveLength(50);
+    const rest = await list({ offset: 50 });
+    expect(rest).toMatchObject({ ok: true, total: 51, tasks: [{ title: 'Pendiente 51' }] });
+    expect(rest).not.toHaveProperty('more');
+    expect(rest).not.toHaveProperty('nextOffset');
+
+    const whole = await list({ limit: 51 });
+    expect(whole.tasks).toHaveLength(51);
+    expect(whole).not.toHaveProperty('more');
+
+    expect(await list({ limit: 2, offset: 2 })).toMatchObject({ total: 51, more: 47, nextOffset: 4 });
+    expect(await titles({ limit: 2, offset: 2 })).toEqual(['Pendiente 3', 'Pendiente 4']);
+    expect(await list({ offset: 51 })).toMatchObject({ ok: true, total: 51, tasks: [] });
+
+    for (const input of [{ limit: 0 }, { limit: 1.5 }, { offset: -1 }, { offset: '2' }]) {
+      expect(await list(input)).toMatchObject({ ok: false });
+    }
+  });
+
+  it('says so when one listing could not hold every task', async () => {
+    const { kv, store } = setup();
+    await runAgentTaskTool({ store, caller: mateo, operation: 'create', input: { title: 'Login', assignee: 'me' } });
+    for (let index = 0; index < ACCOUNT_KV_LIST_MAX_ROWS; index += 1) {
+      await kv.transport.mutate([{ key: `task/zz-${index}`, value: 'unreadable', version: -1 }]);
+    }
+    expect(await runAgentTaskTool({ store, caller: mateo, operation: 'list', input: {} }))
+      .toMatchObject({ ok: true, incomplete: expect.stringContaining('some may be missing') });
+    expect(await runAgentTaskTool({ store: setup().store, caller: mateo, operation: 'list', input: {} })).not.toHaveProperty('incomplete');
   });
 
   it('builds the calling agent\'s board from its open tasks', async () => {

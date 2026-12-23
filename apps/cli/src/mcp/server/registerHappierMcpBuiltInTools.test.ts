@@ -32,6 +32,10 @@ describe('registerHappierMcpBuiltInTools', () => {
       readOnlyHint: true,
       destructiveHint: false,
     });
+    // Looking tasks up changes nothing either.
+    for (const tool of ['tarea_leer', 'tarea_listar']) {
+      expect(registrations.get(tool)?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false });
+    }
     expect(registrations.get('action_execute')).not.toHaveProperty('annotations');
   });
 
