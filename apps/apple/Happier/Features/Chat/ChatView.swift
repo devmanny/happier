@@ -34,7 +34,8 @@ struct ChatView: View {
             // Where there's no Tasks panel (iPhone), the session's own tasks are in the ⓘ menu.
             sessionTasks: tasksPanelAvailable ? nil : sessionTaskCount,
             notificationsMuted: session?.notificationsMuted == true,
-            screenMachineId: screenMachineId(of: session))
+            screenMachineId: screenMachineId(of: session),
+            hasTerminal: session?.machineId != nil)
     }
 
     /// The Mac the session runs on, when its screen can be opened from the ⓘ menu. The session
@@ -861,6 +862,7 @@ private struct SessionToolbar: ViewModifier {
     @State private var showSessionTasks = false
     @State private var showOidoListen = false
     @State private var screenMachineId: String?
+    @State private var terminalSessionId: String?
     @Binding var showActivity: Bool
     @Binding var finding: Bool
     @Binding var pinnedToEnd: Bool
@@ -913,6 +915,7 @@ private struct SessionToolbar: ViewModifier {
             }
             .modifier(RenameSessionAlert(session: $renaming))
             .remoteScreen(machineId: $screenMachineId)
+            .sessionTerminal(sessionId: $terminalSessionId)
             .sheet(isPresented: $showOidoListen) {
                 OidoListenSheet(sessionId: sessionId)
             }
@@ -970,6 +973,7 @@ private struct SessionToolbar: ViewModifier {
         case .openInWindow: openWindow(id: SessionWindow.id, value: sessionId)
         case .browser: openBrowser()
         case .viewScreen: AppHaptics.light(); screenMachineId = details.screenMachineId
+        case .terminal: AppHaptics.light(); terminalSessionId = sessionId
         case .folderColor(let color):
             AppHaptics.light()
             if let path = store.sessions[sessionId]?.path { store.setFolderColor(color, forPath: path) }
@@ -1228,10 +1232,12 @@ private struct SessionDetailsMenu: View, Equatable {
         var notificationsMuted = false
         /// The session's Mac, when its screen can be opened (Happier Screen, a Mac only).
         var screenMachineId: String? = nil
+        /// The session says its machine, so a shell can be opened there.
+        var hasTerminal = false
     }
 
     enum Action {
-        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido, viewScreen
+        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido, viewScreen, terminal
         case folderColor(AccountSettings.FolderColor?)
     }
 
@@ -1281,6 +1287,10 @@ private struct SessionDetailsMenu: View, Equatable {
                 }
                 // This session's tab in the integrated browser, where its agent browses.
                 Button("Browser", systemImage: "safari") { perform(.browser) }
+                // A shell on the session's machine, in its folder.
+                if details.hasTerminal {
+                    Button("Terminal", systemImage: "terminal") { perform(.terminal) }
+                }
                 // The screen of the Mac the session runs on.
                 if details.screenMachineId != nil {
                     Button("View Mac's Screen", systemImage: "display") { perform(.viewScreen) }

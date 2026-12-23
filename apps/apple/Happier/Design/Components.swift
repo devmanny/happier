@@ -106,11 +106,15 @@ struct AgentAvatar: View {
                     .glassEffect(interactive ? glass.interactive() : glass, in: Circle())
             }
             if let photo = photo.flatMap(AgentPhotoImage.image) {
+                let shape = onTile ? AnyShape(SessionAvatar.tile(size)) : AnyShape(Circle())
                 photo
                     .resizable()
                     .scaledToFill()
                     .frame(width: backdrop, height: backdrop)
-                    .clipShape(onTile ? AnyShape(SessionAvatar.tile(size)) : AnyShape(Circle()))
+                    .clipShape(shape)
+                    // A photo that isn't square is laid out past the avatar; what it hides it
+                    // would still take taps for (`PreviewTile`).
+                    .contentShape(shape)
             } else if let emoji, !emoji.isEmpty {
                 Text(emoji).font(.system(size: size * 0.5))
             } else if let agentId {

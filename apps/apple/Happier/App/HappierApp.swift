@@ -98,6 +98,14 @@ struct HappierApp: App {
         }
         .defaultSize(width: 1280, height: 800)
 
+        // A session's terminal, one window per session (a conversation's ⓘ menu).
+        WindowGroup("Terminal", id: SessionTerminalWindow.id, for: String.self) { $sessionId in
+            SessionTerminalWindow(sessionId: $sessionId)
+                .environment(store)
+                .modifier(FollowsAppAppearance())
+        }
+        .defaultSize(width: 760, height: 480)
+
         // Happier → Settings… (⌘,): the same settings as the sidebar's gear button.
         Settings {
             NavigationStack { SettingsView(inSheet: false) }

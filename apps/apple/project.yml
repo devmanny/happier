@@ -29,6 +29,13 @@ packages:
   ArgmaxOSS:
     url: https://github.com/argmaxinc/argmax-oss-swift
     exactVersion: 1.1.1
+  # The terminal emulator (xterm/VT100, UIKit and AppKit views) behind a session's terminal. MIT.
+  # 1.10.1: later releases compile Metal shaders (1.12 on; Xcode's Metal Toolchain is a separate
+  # download) and run a package build-tool plugin (1.19 on; command-line builds must be told to
+  # trust it). Moving up means adding both to the release builds.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.10.1
 schemes:
   Happier:
     build:
@@ -61,6 +68,7 @@ targets:
       - package: HappierScreenKit
       - package: ArgmaxOSS
         product: WhisperKit
+      - package: SwiftTerm
       # Happier Screen, the Mac's remote-screen helper (outside the sandbox), inside the app.
       - target: HappierScreenHost
         destinationFilters: [macOS]

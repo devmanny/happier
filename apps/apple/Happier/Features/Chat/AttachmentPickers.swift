@@ -368,6 +368,7 @@ struct PreviewTile: View {
     var size: CGFloat = 64
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size > 100 ? 18 : 14, style: .continuous)
         Group {
             if let image = Self.image(preview.image) {
                 image.resizable().scaledToFill()
@@ -376,7 +377,12 @@ struct PreviewTile: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size > 100 ? 18 : 14, style: .continuous))
+        .clipShape(shape)
+        // A filled image is laid out wider or taller than the tile, and clipping only hides the
+        // rest: it kept taking the taps meant for the tiles beside it, which then opened nothing
+        // (a 7:1 strip covered both of its neighbours in a message of three). The tile is what's
+        // tapped, not the image.
+        .contentShape(shape)
         .overlay {
             if preview.videoDuration != nil {
                 Image(systemName: "play.fill")
