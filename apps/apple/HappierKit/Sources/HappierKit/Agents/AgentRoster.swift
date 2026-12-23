@@ -40,6 +40,9 @@ public struct AgentSummary: Identifiable, Equatable, Sendable {
     public let latestWorking: Session?
     /// What it waits on you for (`AgentRoster.ask`); nil when nothing does.
     public let ask: Ask?
+    /// Something of its is under way: a session working, or a room's turn. True as well while
+    /// something else of its waits on you (`state` is `.needsYou` then), so its circle can say both.
+    public let isWorking: Bool
     public let state: State
 
     public var id: String { profile.id }
@@ -89,10 +92,11 @@ public enum AgentRoster {
         // Sessions come most recently active first.
         let latestWorking = open.first { $0.status(at: now) == .working }
         let ask = ask(open: open, threadSessions: threadSessions, now: now, threads: threads)
+        let isWorking = latestWorking != nil || threadSessions.contains(where: { threads[$0.id]?.inFlight == true })
         let state: AgentSummary.State
         if ask != nil {
             state = .needsYou
-        } else if latestWorking != nil || threadSessions.contains(where: { threads[$0.id]?.inFlight == true }) {
+        } else if isWorking {
             state = .working
         } else if open.first?.status(at: now) == .failed {
             state = .failed
@@ -106,7 +110,7 @@ public enum AgentRoster {
             working: open.count { $0.status(at: now) == .working },
             needsYou: open.count { context.needsAttention($0, now: now) },
             weekly: weeklyUsage(of: profile, sessions: sessions, usage: usage),
-            latestWorking: latestWorking, ask: ask, state: state)
+            latestWorking: latestWorking, ask: ask, isWorking: isWorking, state: state)
     }
 
     /// What the agent waits on you for: a request to approve, on its session; else a question

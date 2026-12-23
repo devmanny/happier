@@ -220,6 +220,7 @@ public final class HappierStore {
         credentialStore.delete(server: server)
         let snapshots = self.snapshots
         Task { await snapshots?.clear() }
+        if let listedModelsURL { try? FileManager.default.removeItem(at: listedModelsURL) }
         disconnectAccount()
     }
 
@@ -667,6 +668,8 @@ public final class HappierStore {
         self.credentials = credentials
         self.keys = keys
         snapshots = SessionSnapshotStore(directory: snapshotDirectory, scope: "test")
+        listedModelsURL = snapshotDirectory.appending(path: "models-test.json")
+        restoreListedModels()
         testSocketAck = socketAck
         phase = .ready
     }
@@ -1266,6 +1269,9 @@ public final class HappierStore {
         fileIndexListings = [:]
         snapshots = nil
         snapshotCursor = nil
+        listedModelsURL = nil
+        listedModels = [:]
+        listedModelsAt = [:]
         sessionSync?.task.cancel()
         sessionSync = nil
         relayLinkChanged(to: .offline)
@@ -1363,6 +1369,8 @@ public final class HappierStore {
         restorePendingDrafts()
         snapshots = SessionSnapshotStore(directory: Self.cacheDirectory, scope: scope)
         snapshotCursor = nil
+        listedModelsURL = Self.cacheDirectory.appending(path: "models-\(SessionSnapshotStore.fileName(for: scope)).json")
+        restoreListedModels()
         phase = .ready
         if pathMonitor == nil { watchNetworkPath(SystemNetworkPathMonitor()) }
         syncTask?.cancel()
@@ -3132,7 +3140,7 @@ public final class HappierStore {
     /// released since your last session with that agent, or since a running session's runtime
     /// reported its own (`controls(for:)`), shows up. Asked again at most every few
     /// minutes like the installed agents, with one question in flight per agent; a machine that
-    /// can't say keeps the list from before.
+    /// can't say keeps the list from before, which outlives the app (`restoreListedModels`).
     public func refreshModels(agentId: String, on machineId: String) async {
         let key = ListedModelsKey(machineId: machineId, agentId: agentId)
         if let at = listedModelsAt[key], Date.now.timeIntervalSince(at) < 300 { return }
@@ -3149,6 +3157,7 @@ public final class HappierStore {
                 // The picker redraws only when the list itself changed.
                 if listedModels[key] != models { listedModels[key] = models }
                 listedModelsAt[key] = .now
+                saveListedModels()
             } catch {
                 log.error("models of \(agentId, privacy: .public): \(String(describing: error), privacy: .public)")
             }
@@ -3161,6 +3170,44 @@ public final class HappierStore {
     private var listedModels: [ListedModelsKey: [ModelChoice]] = [:]
     @ObservationIgnored private var listedModelsAt: [ListedModelsKey: Date] = [:]
     @ObservationIgnored private var modelListings: [ListedModelsKey: Task<Void, Never>] = [:]
+    /// Where the lists are kept between launches: a file per relay and account in Caches, beside
+    /// its session list (the system may purge it; the machine is asked again).
+    @ObservationIgnored private var listedModelsURL: URL?
+
+    private struct KeptModelListing: Codable {
+        let machineId: String
+        let agentId: String
+        let listing: SessionControls.MachineListing
+    }
+
+    /// What each machine listed before the app last closed. Without it, a machine that can't say
+    /// (its daemon's probe timing out, as when it can't reach the provider) left a freshly
+    /// started app with the lists the sessions reported when they started, so a model released
+    /// since couldn't be picked.
+    private func restoreListedModels() {
+        listedModels = [:]
+        listedModelsAt = [:]
+        guard let listedModelsURL, let data = try? Data(contentsOf: listedModelsURL),
+              let kept = try? JSONDecoder().decode([KeptModelListing].self, from: data) else { return }
+        for entry in kept {
+            let key = ListedModelsKey(machineId: entry.machineId, agentId: entry.agentId)
+            listedModels[key] = entry.listing.models
+            listedModelsAt[key] = entry.listing.at
+        }
+    }
+
+    private func saveListedModels() {
+        guard let listedModelsURL else { return }
+        let kept = listedModels.compactMap { key, models in
+            listedModelsAt[key].map { KeptModelListing(machineId: key.machineId, agentId: key.agentId, listing: .init(models: models, at: $0)) }
+        }
+        do {
+            try FileManager.default.createDirectory(at: listedModelsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(kept).write(to: listedModelsURL, options: .atomic)
+        } catch {
+            log.error("models: couldn't keep the lists: \(String(describing: error), privacy: .public)")
+        }
+    }
 
     /// Whether each machine's daemon takes an agent identity in a switch, as last read (the picker
     /// shows agents as unavailable where it doesn't); absent until read.

@@ -46,8 +46,13 @@ public actor SessionSnapshotStore {
     /// The single-file list of earlier versions, removed on the first write.
     private let legacyURL: URL
 
+    /// A relay and account (`scope`) as part of a file name in the cache folder.
+    static func fileName(for scope: String) -> String {
+        String(scope.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
+    }
+
     public init(directory: URL, scope: String) {
-        let name = String(scope.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
+        let name = Self.fileName(for: scope)
         folder = directory.appending(path: "sessions-\(name)", directoryHint: .isDirectory)
         cursorURL = folder.appending(path: "cursor.json")
         legacyURL = directory.appending(path: "sessions-\(name).json")

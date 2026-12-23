@@ -192,19 +192,18 @@ private struct AgentBubble: View {
         }
     }
 
+    /// "Working" whenever something of its is under way, also while something else of its waits
+    /// on you (Manny, Dec 2026: the time of its last activity said nothing while it worked).
     @ViewBuilder
     private var activity: some View {
-        switch summary.state {
-        case .working:
+        if summary.isWorking {
             Text("Working").fontWeight(.semibold).foregroundStyle(Color.userBubble)
-        case .failed:
+        } else if summary.state == .failed {
             Text("Error").fontWeight(.semibold).foregroundStyle(.red)
-        case .needsYou, .idle, .asleep:
-            if let last = summary.lastActivity {
-                Text(last, format: .relative(presentation: .numeric, unitsStyle: .narrow)).foregroundStyle(.secondary)
-            } else {
-                Text("No sessions").foregroundStyle(.secondary)
-            }
+        } else if let last = summary.lastActivity {
+            Text(last, format: .relative(presentation: .numeric, unitsStyle: .narrow)).foregroundStyle(.secondary)
+        } else {
+            Text("No sessions").foregroundStyle(.secondary)
         }
     }
 }

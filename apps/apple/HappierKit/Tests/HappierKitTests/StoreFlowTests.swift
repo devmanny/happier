@@ -126,6 +126,31 @@ private let window = UUID()
         #expect(HappierStore(server: chosen).pendingTerminalConnect == nil)
     }
 
+    // MARK: The models a machine lists
+
+    @Test func whatAMachineListedForAnAgentIsStillOfferedAfterARelaunchWhenItCantSay() async throws {
+        let relay = Relay()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "store-flow-\(UUID().uuidString)")
+        let store = relay.store(directory: directory)
+        relay.machineModels = [["id": "default", "name": "Default"], ["id": "claude-opus-9", "name": "Opus 9"]]
+        await store.refreshModels(agentId: "claude", on: "m1")
+        #expect(store.offeredModels(agentId: "claude", machineId: "m1").map(\.id) == ["claude-opus-9"])
+
+        // The app starts again while the machine can't list its models (its daemon's probe timed
+        // out): the picker still offers what it listed last, not the app's built-in catalog.
+        relay.machineModels = nil
+        let relaunched = relay.store(directory: directory)
+        await relaunched.refreshModels(agentId: "claude", on: "m1")
+        #expect(relaunched.offeredModels(agentId: "claude", machineId: "m1").map(\.id) == ["claude-opus-9"])
+        // A running session's own picker too, though its runtime reported its models before.
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2, metadata: [
+            "flavor": "claude",
+            "sessionModelsV1": ["v": 1, "provider": "claude", "updatedAt": 1_000, "availableModels": [["id": "claude-opus-5-5", "name": "Opus 5.5"]]],
+        ])]
+        await relaunched.refreshSessions()
+        #expect(relaunched.controls(for: "s1")?.models.map(\.id) == ["claude-opus-9"])
+    }
+
     // MARK: Message search
 
     @Test func messageSearchMergesEveryOnlineMachineWithSearchOn() async throws {
@@ -846,7 +871,7 @@ private final class Relay: @unchecked Sendable {
                          writtenMetadata: JSONValue?.none, supportsAgentIdentity: false, pendingRows: [JSONValue](),
                          machinesWithSearchOn: Set<String>(), machinesOnline: true, switchRequests: [JSONValue](),
                          servesMachineList: false, terminalResponse: JSONValue?.none, agentReply: JSONValue?.none,
-                         transitionResult: ["type": "accepted"] as JSONValue)
+                         transitionResult: ["type": "accepted"] as JSONValue, machineModels: JSONValue?.none)
 
     var sessionRows: [JSONValue] {
         get { lock.withLock { state.sessionRows } }
@@ -880,6 +905,12 @@ private final class Relay: @unchecked Sendable {
         get { lock.withLock { state.agentReply } }
         set { lock.withLock { state.agentReply = newValue } }
     }
+    /// The models m1's daemon lists for an agent (`capabilities.invoke` → `probeModels`); nil: its
+    /// probe timed out, as when it can't reach the provider.
+    var machineModels: JSONValue? {
+        get { lock.withLock { state.machineModels } }
+        set { lock.withLock { state.machineModels = newValue } }
+    }
     var switchRequests: [JSONValue] { lock.withLock { state.switchRequests } }
     /// The body of the last `POST /v1/auth/response`.
     var terminalResponse: JSONValue? { lock.withLock { state.terminalResponse } }
@@ -900,13 +931,14 @@ private final class Relay: @unchecked Sendable {
     private var machineKey: Data { keys.content.secretKey }
     private var cipher: ContentCipher { .aesGCM(key: dataKey) }
 
-    @MainActor func store(networkPath: NetworkPathMonitor? = nil, credentials: Credentials? = nil) -> HappierStore {
+    /// `directory`: the device's cache folder, to start the app again on what an earlier store kept.
+    @MainActor func store(networkPath: NetworkPathMonitor? = nil, credentials: Credentials? = nil, directory: URL? = nil) -> HappierStore {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RelayURLProtocol.self]
         RelayURLProtocol.relay = self
         let api = HappierAPI(server: URL(string: "https://relay.invalid")!, token: "t", session: URLSession(configuration: configuration))
         let store = HappierStore(server: URL(string: "https://relay.invalid")!)
-        let directory = FileManager.default.temporaryDirectory.appending(path: "store-flow-\(UUID().uuidString)")
+        let directory = directory ?? FileManager.default.temporaryDirectory.appending(path: "store-flow-\(UUID().uuidString)")
         store.installForTesting(api: api, keys: keys, snapshotDirectory: directory, networkPath: networkPath,
                                 credentials: credentials) { [self] event, payload in
             try socketAck(event, payload)
@@ -987,6 +1019,12 @@ private final class Relay: @unchecked Sendable {
             return [["ok": true, "result": ["protocolVersion": 1, "results": [
                 "tool.sessionAgentTransition": ["ok": true, "checkedAt": 1, "data": .object(data)],
             ]]]]
+        case "rpc-call" where payload["method"]?.stringValue == "m1:capabilities.invoke":
+            // `capabilities.ts` (`invokeCliProbeMethod`): the list, or the probe's failure.
+            guard let models = machineModels else {
+                return [["ok": true, "result": ["ok": false, "error": ["code": "preflight-catalog-unavailable", "message": "Native catalog probe timed out"]]]]
+            }
+            return [["ok": true, "result": ["ok": true, "result": ["source": "dynamic", "availableModels": models]]]]
         case "rpc-call" where payload["method"]?.stringValue == "m1:session.agentTransition":
             // The relay's check (`rpcHandler.ts`): a session write without its proof is refused.
             log.add("transition")

@@ -307,6 +307,27 @@ import Testing
         #expect(unread.state == .needsYou)
     }
 
+    @Test func itIsWorkingWhileSomethingElseOfItsWaitsOnYou() throws {
+        let tomas = profile("tomas", "Tomás")
+        // It waits on you in one session and works in another: both are true of it.
+        let both = summary(of: tomas, [
+            try session("asks", agent: "tomas", activity: .unread, lastActiveMs: 2_000),
+            try session("busy", agent: "tomas", activity: .working, lastActiveMs: 1_000),
+        ])
+        #expect(both.state == .needsYou)
+        #expect(both.isWorking)
+        // A room's turn under way is work too.
+        let inRoom = summary(of: tomas, [
+            try session("asks", agent: "tomas", activity: .unread, lastActiveMs: 2_000),
+            try session("t1", agent: "tomas", lastActiveMs: 1_000),
+        ], threads: ["t1": AgentRoomThread(selection: AgentProfile.selection(id: "tomas"), inFlight: true)])
+        #expect(inRoom.state == .needsYou)
+        #expect(inRoom.isWorking)
+        // With nothing under way it only waits, and working alone still reads as working.
+        #expect(!summary(of: tomas, [try session("asks", agent: "tomas", activity: .unread)]).isWorking)
+        #expect(summary(of: tomas, [try session("busy", agent: "tomas", activity: .working)]).isWorking)
+    }
+
     @Test func itsCircleShowsNeedsYouThenWorkingThenFailedThenAsleep() throws {
         let tomas = profile("tomas", "Tomás")
         let needsYou = summary(of: tomas, [
