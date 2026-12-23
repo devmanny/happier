@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const relayWriteFramePrefix = '\u001eHAPPIER_PTY_WRITE ';
+const relayResizeFramePrefix = '\u001eHAPPIER_PTY_RESIZE ';
 const ptyBackendIds = ['node-pty', '@homebridge/node-pty-prebuilt-multiarch'];
 
 function describeError(error) {
@@ -135,13 +136,29 @@ function decodeRelayWriteFrame(line) {
   return Buffer.from(encoded, 'base64').toString('utf8');
 }
 
+function applyRelayFrame(line) {
+  const frame = line.endsWith('\r') ? line.slice(0, -1) : line;
+  if (!frame.startsWith(relayResizeFramePrefix)) {
+    writeToPty(decodeRelayWriteFrame(frame));
+    return;
+  }
+  const [cols, rows] = frame
+    .slice(relayResizeFramePrefix.length)
+    .split(' ')
+    .map((value) => Number.parseInt(value, 10));
+  if (!(cols > 1) || !(rows > 1)) {
+    throw new Error('node_pty_relay: invalid resize frame');
+  }
+  pty.resize(cols, rows);
+}
+
 function drainFramedInput() {
   while (true) {
     const newlineIndex = framedInputBuffer.indexOf('\n');
     if (newlineIndex === -1) return;
     const line = framedInputBuffer.slice(0, newlineIndex);
     framedInputBuffer = framedInputBuffer.slice(newlineIndex + 1);
-    writeToPty(decodeRelayWriteFrame(line));
+    applyRelayFrame(line);
   }
 }
 

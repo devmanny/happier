@@ -96,8 +96,8 @@ describe('TerminalPtySessionManager', () => {
     expect(second).toEqual({ ok: true, terminalId: first.terminalId, reused: true });
   });
 
-  it('reports resize-unavailable without recording unsupported dimensions', () => {
-    const provider = new FakePtyProvider(() => new FakePty(new Error('terminal_resize_unavailable')));
+  it('resizes the running terminal, and reports one whose PTY refuses as gone', () => {
+    const provider = new FakePtyProvider();
     const manager = createTerminalPtySessionManager({
       ptyProvider: provider,
       config: defaultConfig(),
@@ -110,17 +110,45 @@ describe('TerminalPtySessionManager', () => {
     expect(ensured.ok).toBe(true);
     if (!ensured.ok) throw new Error('expected ok');
 
-    expect(manager.resize({ terminalId: ensured.terminalId, cols: 120, rows: 40 })).toEqual({
+    expect(manager.resize({ terminalId: ensured.terminalId, cols: 120, rows: 40 })).toEqual({ ok: true });
+    expect(provider.spawned[0]?.pty.resizes).toEqual([{ cols: 120, rows: 40 }]);
+
+    const closedProvider = new FakePtyProvider(() => new FakePty(new Error('terminal_pty_input_closed')));
+    const closedManager = createTerminalPtySessionManager({
+      ptyProvider: closedProvider,
+      config: defaultConfig(),
+      now: () => 0,
+      env: { SHELL: '/bin/bash' },
+      platform: 'linux',
+    });
+    const closed = closedManager.ensure({ terminalKey: 'k-closed', cwd: '/tmp', cols: 80, rows: 24 });
+    if (!closed.ok) throw new Error('expected ok');
+
+    expect(closedManager.resize({ terminalId: closed.terminalId, cols: 120, rows: 40 })).toEqual({
       ok: false,
-      errorCode: 'terminal_resize_unavailable',
-      error: 'terminal_resize_unavailable',
+      errorCode: 'terminal_not_found',
+      error: 'terminal_not_found',
     });
-    expect(manager.ensure({ terminalKey: 'k-resize', cwd: '/tmp' })).toEqual({
-      ok: true,
-      terminalId: ensured.terminalId,
-      reused: true,
-    });
-    expect(provider.spawned[0]?.pty.resizes).toEqual([]);
+  });
+
+  it('names the terminal type for the shell whatever the daemon was started with', () => {
+    // launchd starts the daemon with no TERM, a login shell may have started it with another.
+    for (const env of [{ SHELL: '/bin/zsh' }, { SHELL: '/bin/zsh', TERM: 'dumb' }]) {
+      const provider = new FakePtyProvider();
+      const manager = createTerminalPtySessionManager({
+        ptyProvider: provider,
+        config: defaultConfig(),
+        now: () => 0,
+        env,
+        platform: 'darwin',
+      });
+
+      expect(manager.ensure({ terminalKey: 'k1', cwd: '/tmp' }).ok).toBe(true);
+
+      const options = provider.spawned[0]?.params.options;
+      expect(options?.name).toBe('xterm-256color');
+      expect(options?.env?.TERM).toBe('xterm-256color');
+    }
   });
 
   it('streams PTY output via cursor reads', () => {

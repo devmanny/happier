@@ -412,10 +412,11 @@ and closing the screen leaves it running (the daemon ends the ones nobody used f
 
 `HappierKit/Terminal/MachineTerminal.swift` asks for the shell, reads what it prints by cursor at
 the web client's pace and sends what is typed in order; `SessionTerminalView.swift` draws it with
-SwiftTerm. Two things are the daemon's to fix, not the app's: its PTY relays cannot resize a
-running shell (the screen says so when its width is another, and offers to restart the shell to
-fit), and under launchd it starts the shell without `TERM`, so prompts that ask for 256 colors
-come out uncolored.
+SwiftTerm. The shell follows the screen's size. A daemon from before its PTY relays took resizes
+(`apps/cli/src/integrations/pty/relayPtyProcess.ts`) answers `terminal_resize_unavailable`: the
+screen then says the shell keeps the width it started with and offers to restart it to fit. Under
+launchd those daemons also start the shell without `TERM`, so prompts that ask for 256 colors come
+out uncolored there.
 
 ```sh
 (cd HappierKit && swift test --filter 'MachineTerminalTests|aSessionsTerminalIsAShellOnItsMachineInItsFolder')

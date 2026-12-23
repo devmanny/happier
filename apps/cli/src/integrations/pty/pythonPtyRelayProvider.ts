@@ -1,9 +1,9 @@
 import { spawn as spawnChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
 
-import type { Disposable, PtyExitEvent, PtyProcess, PtyProvider, PtySpawnParams } from './ptyProvider';
+import type { PtyProvider, PtySpawnParams } from './ptyProvider';
+import { relayChildToPtyProcess } from './relayPtyProcess';
 
 type PythonSpawnProcess = (
   command: string,
@@ -15,10 +15,8 @@ type PythonSpawnProcess = (
   }>,
 ) => ChildProcessWithoutNullStreams;
 
-const relayKillFallbackMs = 2_000;
-
 const PYTHON_PTY_RELAY_SOURCE = String.raw`
-import fcntl, os, pty, select, signal, struct, subprocess, sys, termios
+import base64, fcntl, os, pty, select, signal, struct, subprocess, sys, termios
 
 argv = sys.argv[1:]
 if argv and argv[0] == '--':
@@ -92,6 +90,20 @@ def _terminate_child():
         except ProcessLookupError:
             pass
 
+write_frame_prefix = b'\x1eHAPPIER_PTY_WRITE '
+resize_frame_prefix = b'\x1eHAPPIER_PTY_RESIZE '
+pending_frames = b''
+
+def _apply_frame(frame):
+    if frame.startswith(write_frame_prefix):
+        data = base64.b64decode(frame[len(write_frame_prefix):], validate=True)
+        _write_all(master_fd, data)
+    elif frame.startswith(resize_frame_prefix):
+        cols, rows = (int(value) for value in frame[len(resize_frame_prefix):].split())
+        fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+    else:
+        raise ValueError('unknown frame')
+
 while True:
     watched = [master_fd]
     if child.poll() is None:
@@ -116,7 +128,15 @@ while True:
         if not data:
             _terminate_child()
             break
-        _write_all(master_fd, data)
+        pending_frames += data
+        *frames, pending_frames = pending_frames.split(b'\n')
+        try:
+            for frame in frames:
+                _apply_frame(frame)
+        except (ValueError, struct.error) as error:
+            sys.stderr.write('python_pty_relay: %s\n' % error)
+            _terminate_child()
+            break
 
     if child.poll() is not None and master_fd not in readable:
         try:
@@ -191,140 +211,6 @@ function buildPythonRelayEnv(params: Readonly<{
   return env;
 }
 
-function isRelayInputClosed(child: ChildProcessWithoutNullStreams, relayInputClosed: boolean): boolean {
-  const stdin = child.stdin;
-  return relayInputClosed ||
-    stdin.destroyed === true ||
-    stdin.writableEnded === true;
-}
-
-function assertRelayInputWritable(child: ChildProcessWithoutNullStreams, relayInputClosed: boolean): void {
-  if (isRelayInputClosed(child, relayInputClosed)) {
-    throw new Error('terminal_pty_input_closed');
-  }
-}
-
-function childToPtyProcess(child: ChildProcessWithoutNullStreams): PtyProcess {
-  const exitListeners = new Set<(event: PtyExitEvent) => void>();
-  let completedExit: PtyExitEvent | null = null;
-  let relayInputClosed = false;
-  let killFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const emitExit = (event: PtyExitEvent) => {
-    if (completedExit) return;
-    completedExit = event;
-    if (killFallbackTimer) {
-      clearTimeout(killFallbackTimer);
-      killFallbackTimer = null;
-    }
-    for (const listener of exitListeners) {
-      listener(event);
-    }
-  };
-
-  const killRelayProcess = (signal?: string) => {
-    if (typeof signal === 'string' && signal.length > 0) {
-      child.kill(signal as NodeJS.Signals);
-      return;
-    }
-    child.kill();
-  };
-
-  const requestRelayTermination = (signal?: string) => {
-    relayInputClosed = true;
-    if (child.stdin.destroyed === true || child.stdin.writableEnded === true) {
-      killRelayProcess(signal);
-      return;
-    }
-    try {
-      child.stdin.end();
-    } catch {
-      killRelayProcess(signal);
-      return;
-    }
-    if (!killFallbackTimer) {
-      killFallbackTimer = setTimeout(() => {
-        if (!completedExit) {
-          child.kill('SIGKILL');
-        }
-      }, relayKillFallbackMs);
-      killFallbackTimer.unref?.();
-    }
-  };
-
-  child.once('error', () => {
-    emitExit({ exitCode: -1 });
-  });
-  child.once('exit', () => {
-    relayInputClosed = true;
-  });
-  child.stdin.on('error', () => {
-    relayInputClosed = true;
-  });
-  child.once('close', (exitCode: number | null, signal: NodeJS.Signals | null) => {
-    const numericSignal = typeof signal === 'string' ? null : signal;
-    emitExit({
-      exitCode: typeof exitCode === 'number' ? exitCode : -1,
-      ...(typeof numericSignal === 'number' ? { signal: numericSignal } : {}),
-    } satisfies PtyExitEvent);
-  });
-
-  return {
-    write: (data) => {
-      assertRelayInputWritable(child, relayInputClosed);
-      child.stdin.write(data);
-    },
-    resize: () => {
-      throw new Error('terminal_resize_unavailable');
-    },
-    kill: requestRelayTermination,
-    onData: (listener) => {
-      const stdoutDecoder = new StringDecoder('utf8');
-      const stderrDecoder = new StringDecoder('utf8');
-      const onStdout = (chunk: string | Buffer) => {
-        const decoded = typeof chunk === 'string' ? chunk : stdoutDecoder.write(chunk);
-        if (decoded) listener(decoded);
-      };
-      const onStderr = (chunk: string | Buffer) => {
-        const decoded = typeof chunk === 'string' ? chunk : stderrDecoder.write(chunk);
-        if (decoded) listener(decoded);
-      };
-      const onStdoutEnd = () => {
-        const decoded = stdoutDecoder.end();
-        if (decoded) listener(decoded);
-      };
-      const onStderrEnd = () => {
-        const decoded = stderrDecoder.end();
-        if (decoded) listener(decoded);
-      };
-      child.stdout.on('data', onStdout);
-      child.stderr.on('data', onStderr);
-      child.stdout.on('end', onStdoutEnd);
-      child.stderr.on('end', onStderrEnd);
-      return {
-        dispose: () => {
-          child.stdout.off('data', onStdout);
-          child.stderr.off('data', onStderr);
-          child.stdout.off('end', onStdoutEnd);
-          child.stderr.off('end', onStderrEnd);
-        },
-      } satisfies Disposable;
-    },
-    onExit: (listener) => {
-      if (completedExit) {
-        listener(completedExit);
-        return { dispose: () => {} } satisfies Disposable;
-      }
-      exitListeners.add(listener);
-      return {
-        dispose: () => {
-          exitListeners.delete(listener);
-        },
-      } satisfies Disposable;
-    },
-  };
-}
-
 export function buildPythonPtyRelaySpawnCommand(params: Readonly<{
   pythonExecutable: string;
   file: string;
@@ -386,7 +272,7 @@ export function createPythonPtyRelayProvider(params?: Readonly<{
         }),
         stdio: 'pipe',
       });
-      return childToPtyProcess(child);
+      return relayChildToPtyProcess(child);
     },
   };
 }

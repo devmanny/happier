@@ -21,10 +21,10 @@ public final class MachineTerminal {
     public typealias Call = @MainActor (_ method: String, _ params: JSONValue) async throws -> JSONValue
 
     public private(set) var state: State = .opening
-    /// The shell is as wide as it started and its machine can't change that (the daemon's PTY relay
-    /// has no resize, `pythonPtyRelayProvider.ts`), while this screen is another width: long lines
-    /// wrap wrong until `restart`. Height alone isn't said: the keyboard changes it all the time and
-    /// only full-screen programs notice.
+    /// The shell is as wide as it started and its machine can't change that (a daemon from before
+    /// its PTY relays took resizes, `relayPtyProcess.ts`), while this screen is another width: long
+    /// lines wrap wrong until `restart`. Height alone isn't said: the keyboard changes it all the
+    /// time and only full-screen programs notice.
     public var keepsAnotherWidth: Bool { !canResize && shellSize?.cols != size?.cols }
     /// What the shell prints, in order, for the screen to draw.
     @ObservationIgnored public var onOutput: @MainActor (String) -> Void = { _ in }

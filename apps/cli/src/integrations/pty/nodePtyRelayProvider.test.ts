@@ -349,7 +349,7 @@ describe('createNodePtyRelayProvider', () => {
     expect(onExit).toHaveBeenCalledWith({ exitCode: 0 });
   });
 
-  it('makes unsupported resize explicit', () => {
+  it('sends resizes to the relay as frames, in order with what is typed', () => {
     const fakeChild = createFakeChildProcess();
     const provider = createNodePtyRelayProvider({
       platform: 'win32',
@@ -365,6 +365,13 @@ describe('createNodePtyRelayProvider', () => {
       options: { cwd: 'C:\\workspace', env: { PATH: 'C:\\Windows\\System32' } },
     } satisfies PtySpawnParams);
 
-    expect(() => pty.resize(120, 40)).toThrow('terminal_resize_unavailable');
+    pty.write('ls');
+    pty.resize(120, 40);
+
+    expect(fakeChild.stdin.write.mock.calls).toEqual([
+      [expectedRelayWriteFrame('ls')],
+      ['\u001eHAPPIER_PTY_RESIZE 120 40\n'],
+    ]);
+    expect(() => pty.resize(Number.NaN, 40)).toThrow('terminal_resize_invalid_size');
   });
 });

@@ -574,9 +574,12 @@ the bundled Bun 1.4.2 can return a successful spawn without working input/output
 ([upstream issue](https://github.com/oven-sh/bun/issues/25822)). Module-load success
 therefore cannot establish backend usability. Re-enable native POSIX selection
 only after the bundled runtime passes interactive input/output and cleanup checks.
-The relay requires Python 3, applies the initial window size, and reports
-`terminal_resize_unavailable` for subsequent resizes. Node-hosted and Windows
-backend selection are unchanged.
+The relay requires Python 3 and applies the initial window size. The daemon writes
+to a relay's stdin in frames, one per line (`relayPtyProcess.ts`): what is typed
+(`HAPPIER_PTY_WRITE`, base64) and later window sizes (`HAPPIER_PTY_RESIZE cols rows`),
+so a resize keeps its place among the input. The Python relay and the Windows
+`node_pty_relay.cjs` read the same frames. Node-hosted and Windows backend
+selection are unchanged.
 
 ## Internal dependency closure
 
