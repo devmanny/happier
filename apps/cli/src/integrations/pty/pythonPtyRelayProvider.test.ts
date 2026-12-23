@@ -141,6 +141,53 @@ describe('createPythonPtyRelayProvider', () => {
     expect(createPythonPtyRelayProvider({ platform: 'win32', pythonExecutable: 'python3' })).toBeNull();
   });
 
+  const realPythonExecutable = resolvePythonPtyRelayExecutable({
+    platform: process.platform,
+    env: process.env,
+  });
+  const itIfPythonRelayCanRun = realPythonExecutable ? it : it.skip;
+
+  itIfPythonRelayCanRun('resizes the running terminal and keeps delivering what is typed', async () => {
+    const childScript = [
+      'import os, signal, sys',
+      'def report(*_):',
+      '    size = os.get_terminal_size(0)',
+      '    sys.stdout.write("size=%dx%d;" % (size.columns, size.lines))',
+      '    sys.stdout.flush()',
+      'signal.signal(signal.SIGWINCH, report)',
+      'report()',
+      'sys.stdout.write("typed=" + sys.stdin.readline().strip() + ";")',
+    ].join('\n');
+    const provider = createPythonPtyRelayProvider({
+      platform: process.platform,
+      pythonExecutable: realPythonExecutable,
+    });
+    const pty = provider!.spawn({
+      file: realPythonExecutable!,
+      args: ['-c', childScript],
+      options: { env: { ...process.env, PYTHONIOENCODING: 'utf-8' }, cols: 80, rows: 24 },
+    } satisfies PtySpawnParams);
+    let output = '';
+    let exit: unknown = null;
+    pty.onData((data) => {
+      output += data;
+    });
+    pty.onExit((event) => {
+      exit = event;
+    });
+
+    try {
+      await vi.waitFor(() => expect(output).toContain('size=80x24;'), { timeout: 3_000 });
+      pty.resize(120, 40);
+      await vi.waitFor(() => expect(output).toContain('size=120x40;'), { timeout: 3_000 });
+      pty.write('h\u00e9llo\n');
+      await vi.waitFor(() => expect(output).toContain('typed=h\u00e9llo;'), { timeout: 3_000 });
+      await vi.waitFor(() => expect(exit).toEqual({ exitCode: 0 }), { timeout: 3_000 });
+    } finally {
+      pty.kill();
+    }
+  }, 15_000);
+
   it('wraps the python relay child process as a PtyProcess', () => {
     const fakeChild = createFakeChildProcess();
     const spawnProcess = vi.fn(() => fakeChild);
@@ -180,7 +227,7 @@ describe('createPythonPtyRelayProvider', () => {
         stdio: 'pipe',
       },
     );
-    expect(fakeChild.stdin.write).toHaveBeenCalledWith('hello');
+    expect(fakeChild.stdin.write).toHaveBeenCalledWith('\u001eHAPPIER_PTY_WRITE aGVsbG8=\n');
     expect(onData).toHaveBeenNthCalledWith(1, 'out');
     expect(onData).toHaveBeenNthCalledWith(2, 'err');
     expect(onData).toHaveBeenNthCalledWith(3, 'tail');

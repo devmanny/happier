@@ -1,6 +1,4 @@
-import { Buffer } from 'node:buffer';
 import { spawn as spawnChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { StringDecoder } from 'node:string_decoder';
 
 import {
   resolveWindowsCommandInvocation,
@@ -10,7 +8,8 @@ import {
 import { resolveCliRuntimeAssetPath } from '@/runtime/assets/resolveCliRuntimeAssetPath';
 import { resolveJavaScriptRuntimeExecutable } from '@/runtime/js/resolveJavaScriptRuntimeExecutable';
 
-import type { Disposable, PtyExitEvent, PtyProcess, PtyProvider, PtySpawnParams } from './ptyProvider';
+import type { PtyProvider, PtySpawnParams } from './ptyProvider';
+import { relayChildToPtyProcess } from './relayPtyProcess';
 
 type NodeRelaySpawnProcess = (
   command: string,
@@ -24,9 +23,6 @@ type NodeRelaySpawnProcess = (
   }>,
 ) => ChildProcessWithoutNullStreams;
 
-const relayWriteFramePrefix = '\u001eHAPPIER_PTY_WRITE ';
-const relayKillFallbackMs = 2_000;
-
 function normalizeArgs(args: string[] | string): string[] {
   return Array.isArray(args) ? [...args] : [String(args)];
 }
@@ -39,144 +35,6 @@ function normalizeDimensionEnvValue(value: unknown): string | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 1
     ? String(Math.trunc(value))
     : undefined;
-}
-
-function encodeRelayWriteFrame(data: string): string {
-  return `${relayWriteFramePrefix}${Buffer.from(data, 'utf8').toString('base64')}\n`;
-}
-
-function isRelayInputClosed(child: ChildProcessWithoutNullStreams, relayInputClosed: boolean): boolean {
-  const stdin = child.stdin;
-  return relayInputClosed ||
-    stdin.destroyed === true ||
-    stdin.writableEnded === true;
-}
-
-function assertRelayInputWritable(child: ChildProcessWithoutNullStreams, relayInputClosed: boolean): void {
-  if (isRelayInputClosed(child, relayInputClosed)) {
-    throw new Error('terminal_pty_input_closed');
-  }
-}
-
-function childToPtyProcess(child: ChildProcessWithoutNullStreams): PtyProcess {
-  const exitListeners = new Set<(event: PtyExitEvent) => void>();
-  let completedExit: PtyExitEvent | null = null;
-  let relayInputClosed = false;
-  let killFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const emitExit = (event: PtyExitEvent) => {
-    if (completedExit) return;
-    completedExit = event;
-    if (killFallbackTimer) {
-      clearTimeout(killFallbackTimer);
-      killFallbackTimer = null;
-    }
-    for (const listener of exitListeners) {
-      listener(event);
-    }
-  };
-
-  const killRelayProcess = (signal?: string) => {
-    if (typeof signal === 'string' && signal.length > 0) {
-      child.kill(signal as NodeJS.Signals);
-      return;
-    }
-    child.kill();
-  };
-
-  const requestRelayTermination = (signal?: string) => {
-    relayInputClosed = true;
-    if (child.stdin.destroyed === true || child.stdin.writableEnded === true) {
-      killRelayProcess(signal);
-      return;
-    }
-    try {
-      child.stdin.end();
-    } catch {
-      killRelayProcess(signal);
-      return;
-    }
-    if (!killFallbackTimer) {
-      killFallbackTimer = setTimeout(() => {
-        if (!completedExit) {
-          child.kill('SIGKILL');
-        }
-      }, relayKillFallbackMs);
-      killFallbackTimer.unref?.();
-    }
-  };
-
-  child.once('error', () => {
-    emitExit({ exitCode: -1 });
-  });
-  child.stdin.on('error', () => {
-    relayInputClosed = true;
-  });
-  child.once('exit', () => {
-    relayInputClosed = true;
-  });
-  child.once('close', (exitCode: number | null, signal: NodeJS.Signals | null) => {
-    const numericSignal = typeof signal === 'string' ? null : signal;
-    emitExit({
-      exitCode: typeof exitCode === 'number' ? exitCode : -1,
-      ...(typeof numericSignal === 'number' ? { signal: numericSignal } : {}),
-    } satisfies PtyExitEvent);
-  });
-
-  return {
-    write: (data) => {
-      assertRelayInputWritable(child, relayInputClosed);
-      child.stdin.write(encodeRelayWriteFrame(data));
-    },
-    resize: () => {
-      throw new Error('terminal_resize_unavailable');
-    },
-    kill: requestRelayTermination,
-    onData: (listener) => {
-      const stdoutDecoder = new StringDecoder('utf8');
-      const stderrDecoder = new StringDecoder('utf8');
-      const onStdout = (chunk: string | Buffer) => {
-        const decoded = typeof chunk === 'string' ? chunk : stdoutDecoder.write(chunk);
-        if (decoded) listener(decoded);
-      };
-      const onStderr = (chunk: string | Buffer) => {
-        const decoded = typeof chunk === 'string' ? chunk : stderrDecoder.write(chunk);
-        if (decoded) listener(decoded);
-      };
-      const onStdoutEnd = () => {
-        const decoded = stdoutDecoder.end();
-        if (decoded) listener(decoded);
-      };
-      const onStderrEnd = () => {
-        const decoded = stderrDecoder.end();
-        if (decoded) listener(decoded);
-      };
-      child.stdout.on('data', onStdout);
-      child.stderr.on('data', onStderr);
-      child.stdout.on('end', onStdoutEnd);
-      child.stderr.on('end', onStderrEnd);
-      return {
-        dispose: () => {
-          child.stdout.off('data', onStdout);
-          child.stderr.off('data', onStderr);
-          child.stdout.off('end', onStdoutEnd);
-          child.stderr.off('end', onStderrEnd);
-        },
-      } satisfies Disposable;
-    },
-    onExit: (listener) => {
-      if (completedExit) {
-        listener(completedExit);
-        return { dispose: () => {} } satisfies Disposable;
-      }
-      exitListeners.add(listener);
-      return {
-        dispose: () => {
-          exitListeners.delete(listener);
-        },
-      } satisfies Disposable;
-    },
-  };
 }
 
 export function buildNodePtyRelaySpawnCommand(params: Readonly<{
@@ -248,7 +106,7 @@ export function createNodePtyRelayProvider(params?: Readonly<{
         windowsHide: true,
         ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
-      return childToPtyProcess(child);
+      return relayChildToPtyProcess(child);
     },
   };
 }

@@ -86,7 +86,7 @@ import Testing
         #expect(!terminal.keepsAnotherWidth)
         terminal.close()
 
-        // The installed daemon's PTY relay can't resize (`pythonPtyRelayProvider.ts`): the shell
+        // A daemon from before its PTY relays took resizes (`relayPtyProcess.ts`): the shell
         // keeps the width it started with, which matters once the screen's is another.
         let fixed = Daemon()
         fixed.canResize = false

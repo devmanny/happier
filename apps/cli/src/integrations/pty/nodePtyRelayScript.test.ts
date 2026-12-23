@@ -15,6 +15,7 @@ function createRelayScriptHarness(
   params?: Readonly<{
     modules?: (defaultModule: { spawn: ReturnType<typeof vi.fn> }, fakePty: {
       write: ReturnType<typeof vi.fn>;
+      resize: ReturnType<typeof vi.fn>;
       kill: ReturnType<typeof vi.fn>;
       onData: ReturnType<typeof vi.fn>;
       onExit: ReturnType<typeof vi.fn>;
@@ -26,6 +27,7 @@ function createRelayScriptHarness(
   const callbacks: RelayCallbacks = {};
   const fakePty = {
     write: vi.fn(),
+    resize: vi.fn(),
     kill: vi.fn(),
     onData: vi.fn((listener: (data: string) => void) => {
       callbacks.onData = listener;
@@ -70,7 +72,7 @@ function createRelayScriptHarness(
     },
   });
 
-  return { callbacks, fakeProcess, spawn };
+  return { callbacks, fakeProcess, fakePty, spawn };
 }
 
 describe('node_pty_relay.cjs', () => {
@@ -84,6 +86,16 @@ describe('node_pty_relay.cjs', () => {
     expect(fakeProcess.exitCode).toBe(0);
     expect(fakeProcess.exit).not.toHaveBeenCalled();
     expect(fakeProcess.stdin.pause).toHaveBeenCalled();
+  });
+
+  it('resizes the PTY when a resize frame arrives among the writes', () => {
+    const { fakeProcess, fakePty } = createRelayScriptHarness();
+
+    fakeProcess.stdin.emit('data', Buffer.from('\u001eHAPPIER_PTY_RESIZE 120 40\n\u001eHAPPIER_PTY_WRITE bHM=\n'));
+
+    expect(fakePty.resize).toHaveBeenCalledWith(120, 40);
+    expect(fakePty.write).toHaveBeenCalledWith('ls');
+    expect(fakeProcess.stderr.write).not.toHaveBeenCalled();
   });
 
   it('preserves string child args when requested by the relay protocol', () => {

@@ -56,10 +56,6 @@ function okDisabled(errorCode: DaemonTerminalErrorCode): ErrorResult {
   return { ok: false, errorCode, error: errorCode };
 }
 
-function isTerminalResizeUnavailableError(error: unknown): boolean {
-  return error instanceof Error && error.message === 'terminal_resize_unavailable';
-}
-
 type EventBuffer = {
   baseCursor: number;
   events: DaemonTerminalStreamEvent[];
@@ -168,10 +164,16 @@ function splitByApproxBytesUtf8(input: string, maxBytes: number): string[] {
   return out;
 }
 
+// What reads these terminals is an xterm emulator, whatever started the daemon.
+const terminalName = 'xterm-256color';
+
 function resolveTerminalSpawnEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const configuredPromptEolMark = env.HAPPIER_DAEMON_TERMINAL_PROMPT_EOL_MARK;
   return {
     ...env,
+    // Native PTY backends set TERM from the spawn's `name`; the relays pass the environment as
+    // it is, and a daemon under launchd has no TERM, so the shell could not color its prompt.
+    TERM: terminalName,
     // zsh otherwise paints a '%' marker when prompt-adjacent output lacks a final newline.
     PROMPT_EOL_MARK: typeof configuredPromptEolMark === 'string'
       ? configuredPromptEolMark
@@ -291,7 +293,7 @@ export function createTerminalPtySessionManager(params: Readonly<{
         file: shell.file,
         args: [...shell.args],
         options: {
-          name: 'xterm-256color',
+          name: terminalName,
           cols,
           rows,
           cwd: input.cwd,
@@ -418,8 +420,8 @@ export function createTerminalPtySessionManager(params: Readonly<{
       session.cols = input.cols;
       session.rows = input.rows;
       return { ok: true };
-    } catch (error) {
-      return okDisabled(isTerminalResizeUnavailableError(error) ? 'terminal_resize_unavailable' : 'terminal_not_found');
+    } catch {
+      return okDisabled('terminal_not_found');
     }
   };
 

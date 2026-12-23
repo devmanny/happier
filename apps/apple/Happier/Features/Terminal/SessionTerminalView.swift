@@ -87,7 +87,7 @@ private struct TerminalScreen: View {
             TerminalNotice(text: code.map { $0 == 0 ? Text("The shell ended.") : Text("The shell ended (code \($0)).") } ?? Text("The shell ended."),
                            action: "Start Again") { terminal.restart() }
         } else if terminal.state == .running, terminal.keepsAnotherWidth {
-            // The installed daemon can't change a running shell's size (`MachineTerminal`).
+            // An older daemon can't change a running shell's size (`MachineTerminal`).
             TerminalNotice(text: Text("This terminal keeps the width it was opened with."), action: "Restart to Fit") {
                 confirmingRestart = true
             }
@@ -185,7 +185,7 @@ private final class TerminalBridge: @preconcurrency TerminalViewDelegate {
     }
 
     /// Opens the shell once the view is on screen and its size has stopped changing (laid out, and
-    /// on an iPhone with the keyboard up). The installed daemon can't change a shell's size later,
+    /// on an iPhone with the keyboard up). An older daemon can't change a shell's size later,
     /// so it should start at the size it will be typed in.
     private func settle() {
         guard !opened else { return }
