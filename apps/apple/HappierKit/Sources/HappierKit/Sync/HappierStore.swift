@@ -1272,6 +1272,8 @@ public final class HappierStore {
         listedModelsURL = nil
         listedModels = [:]
         listedModelsAt = [:]
+        terminals.values.forEach { $0.close() }
+        terminals = [:]
         sessionSync?.task.cancel()
         sessionSync = nil
         relayLinkChanged(to: .offline)
@@ -3173,6 +3175,9 @@ public final class HappierStore {
     /// Where the lists are kept between launches: a file per relay and account in Caches, beside
     /// its session list (the system may purge it; the machine is asked again).
     @ObservationIgnored private var listedModelsURL: URL?
+    /// The sessions' terminals opened since launch (`HappierStore+Terminal.swift`): each remembers
+    /// the size its shell started with, which its machine doesn't say again.
+    @ObservationIgnored var terminals: [String: MachineTerminal] = [:]
 
     private struct KeptModelListing: Codable {
         let machineId: String

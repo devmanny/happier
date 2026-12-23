@@ -126,6 +126,27 @@ private let window = UUID()
         #expect(HappierStore(server: chosen).pendingTerminalConnect == nil)
     }
 
+    // MARK: A session's terminal
+
+    @Test func aSessionsTerminalIsAShellOnItsMachineInItsFolder() async throws {
+        let relay = Relay()
+        let store = relay.store()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
+        await store.refreshSessions()
+
+        let terminal = try #require(store.terminal(forSession: "s1"))
+        var printed = ""
+        terminal.onOutput = { printed += $0 }
+        terminal.open(cols: 60, rows: 20)
+        try await until { printed == "radar $ " }
+        // The web app's key for the same shell (`SessionEmbeddedTerminalPane`), on the session's machine.
+        #expect(relay.terminalLaunch == ["terminalKey": "session:s1:terminal", "cwd": "/tmp/radar", "cols": 60, "rows": 20])
+        // The same one while the app runs: it knows the size its shell started with.
+        #expect(store.terminal(forSession: "s1") === terminal)
+        terminal.close()
+        #expect(store.terminal(forSession: "nope") == nil)
+    }
+
     // MARK: The models a machine lists
 
     @Test func whatAMachineListedForAnAgentIsStillOfferedAfterARelaunchWhenItCantSay() async throws {
@@ -871,7 +892,8 @@ private final class Relay: @unchecked Sendable {
                          writtenMetadata: JSONValue?.none, supportsAgentIdentity: false, pendingRows: [JSONValue](),
                          machinesWithSearchOn: Set<String>(), machinesOnline: true, switchRequests: [JSONValue](),
                          servesMachineList: false, terminalResponse: JSONValue?.none, agentReply: JSONValue?.none,
-                         transitionResult: ["type": "accepted"] as JSONValue, machineModels: JSONValue?.none)
+                         transitionResult: ["type": "accepted"] as JSONValue, machineModels: JSONValue?.none,
+                         terminalLaunch: JSONValue?.none)
 
     var sessionRows: [JSONValue] {
         get { lock.withLock { state.sessionRows } }
@@ -911,6 +933,8 @@ private final class Relay: @unchecked Sendable {
         get { lock.withLock { state.machineModels } }
         set { lock.withLock { state.machineModels = newValue } }
     }
+    /// What `daemon.terminal.ensure` was asked on `m1`.
+    var terminalLaunch: JSONValue? { lock.withLock { state.terminalLaunch } }
     var switchRequests: [JSONValue] { lock.withLock { state.switchRequests } }
     /// The body of the last `POST /v1/auth/response`.
     var terminalResponse: JSONValue? { lock.withLock { state.terminalResponse } }
@@ -1025,6 +1049,14 @@ private final class Relay: @unchecked Sendable {
                 return [["ok": true, "result": ["ok": false, "error": ["code": "preflight-catalog-unavailable", "message": "Native catalog probe timed out"]]]]
             }
             return [["ok": true, "result": ["ok": true, "result": ["source": "dynamic", "availableModels": models]]]]
+        case "rpc-call" where payload["method"]?.stringValue == "m1:daemon.terminal.ensure":
+            // `rpcHandlers.terminal.ts`: a shell under the key, here one that only prints its prompt.
+            lock.withLock { state.terminalLaunch = payload["params"] }
+            return [["ok": true, "result": ["ok": true, "terminalId": "t1", "reused": false]]]
+        case "rpc-call" where payload["method"]?.stringValue == "m1:daemon.terminal.stream.read":
+            let unread = payload["params"]?["cursor"]?.intValue == 0
+            return [["ok": true, "result": ["ok": true, "terminalId": "t1", "events": unread ? [["t": "data", "data": "radar $ "]] : [],
+                                             "nextCursor": 1, "done": false]]]
         case "rpc-call" where payload["method"]?.stringValue == "m1:session.agentTransition":
             // The relay's check (`rpcHandler.ts`): a session write without its proof is refused.
             log.add("transition")

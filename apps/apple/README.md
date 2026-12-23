@@ -402,6 +402,25 @@ displays scaled down to that width).
 (cd HappierScreenKit && ./fetch-webrtc.sh && swift test)   # loopback: both ends over real WebRTC
 ```
 
+## Terminal
+
+A conversation's ⓘ menu opens **Terminal**: a shell on the session's machine, in the session's
+folder. It covers the screen on iPhone and iPad and gets its own window on a Mac. The shell is the
+daemon's (`daemon.terminal.*`, `packages/protocol/src/daemonTerminal.ts`) under the key
+`session:<id>:terminal`, the one `apps/ui` opens for the same session: both show the same shell,
+and closing the screen leaves it running (the daemon ends the ones nobody used for a while).
+
+`HappierKit/Terminal/MachineTerminal.swift` asks for the shell, reads what it prints by cursor at
+the web client's pace and sends what is typed in order; `SessionTerminalView.swift` draws it with
+SwiftTerm. Two things are the daemon's to fix, not the app's: its PTY relays cannot resize a
+running shell (the screen says so when its width is another, and offers to restart the shell to
+fit), and under launchd it starts the shell without `TERM`, so prompts that ask for 256 colors
+come out uncolored.
+
+```sh
+(cd HappierKit && swift test --filter 'MachineTerminalTests|aSessionsTerminalIsAShellOnItsMachineInItsFolder')
+```
+
 ## Protocol mapping
 
 Each Swift module follows the TypeScript owner it mirrors; check that owner when the protocol changes.
@@ -415,6 +434,7 @@ Each Swift module follows the TypeScript owner it mirrors; check that owner when
 | `Sync/HappierStore` | `apps/ui/sources/sync/**` (sessions v2 list, messages paging, pending queue v2, session RPC) |
 | `Sync/PermissionReply` | `PermissionFooter.tsx`, `apps/cli/src/agent/permissions/**` |
 | `Push/*` | `apps/cli/src/api/pushNotifications.ts`, `apps/ui/sources/activity/notifications/notificationRouting.ts` |
+| `Terminal/*` | `apps/ui/sources/hooks/machine/useMachineTerminalSession.ts`, `apps/cli/src/api/machine/rpcHandlers.terminal.ts` |
 
 ## Push notifications
 
