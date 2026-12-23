@@ -1369,6 +1369,57 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
     expect(match && discovery.consumeAcceptedPromptMatch(match)).toBe(true);
   });
 
+  // Claude Code 2.1.326, session cmwyimjvw4buyqh01nx3pp1oh, 23 Dec 2026: a prompt with images that
+  // Claude absorbs mid-turn is recorded as content blocks (its text, then each image), not a string.
+  it('accepts a queued prompt consumed with the images it carries', () => {
+    const submitted = 'Mira estas dos capturas\n/Users/me/Desktop/uno.jpg\n/Users/me/Desktop/dos.jpg';
+    const recorded = 'Mira estas dos capturas\n[Image #1] [Image #2]';
+    const sessionId = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+    const attachedAt = new Date(10_245).toISOString();
+    const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
+      acceptedPromptWindowMs: 5_000,
+      nowMs: () => 10_000,
+    });
+    discovery.recordAcceptedPrompt({
+      message: submitted,
+      acceptedAtMs: 10_000,
+      deliveryIdentity: { localIds: ['steer-with-images'] },
+    });
+
+    for (const [operation, timestampMs] of [['enqueue', 10_250], ['remove', 10_500]] as const) {
+      expect(discovery.findMatchingTranscript([{
+        type: 'queue-operation',
+        operation,
+        timestamp: new Date(timestampMs).toISOString(),
+        sessionId,
+        content: recorded,
+      } as unknown as RawJSONLines])).toBeNull();
+    }
+
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/4AAQ' } };
+    const match = discovery.findMatchingTranscript([{
+      parentUuid: 'main-chain-parent',
+      isSidechain: false,
+      type: 'attachment',
+      uuid: 'absorbed-with-images',
+      timestamp: attachedAt,
+      sessionId,
+      attachment: {
+        type: 'queued_command',
+        prompt: [{ type: 'text', text: recorded }, image, image],
+        imagePasteIds: [1, 2],
+        commandMode: 'prompt',
+        origin: { kind: 'human' },
+        timestamp: attachedAt,
+      },
+    } as unknown as RawJSONLines]);
+
+    expect(match).toEqual(expect.objectContaining({
+      deliveryIdentity: { localIds: ['steer-with-images'] },
+      transcriptUuid: 'absorbed-with-images',
+    }));
+  });
+
   it('consumes repeated identical native queue episodes in chronological one-to-one order', () => {
     const prompt = 'repeat this exact queued prompt';
     const sessionId = 'abababab-abab-4bab-8bab-abababababab';

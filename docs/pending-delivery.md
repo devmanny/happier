@@ -87,6 +87,8 @@ its native queue. `UserPromptSubmit` can fire at enqueue and does not prove that
 Claude has consumed the steer. The arbiter accepts a steer from its exact
 transcript consumption evidence; the existing queued-command matcher correlates
 the native enqueue/remove episode with its main-chain `queued_command` attachment.
+Claude records that attachment's prompt as a string, or as content blocks (its text,
+then each image) when the steer carries images; the matcher reads the text of either.
 The session scanner observes that evidence after awaiting earlier visible-message
 commits, including known resumes and rows appended while the replay baseline loads.
 There is no separate acceptance-only follower of the resume transcript.

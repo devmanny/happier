@@ -58,6 +58,21 @@ export function readClaudeAttachmentRecord(value: unknown): ClaudeAttachmentReco
 }
 
 /**
+ * A queued prompt's text. Claude Code records the prompt as a string, or, when it carries images,
+ * as content blocks: its text, then each image (Claude Code 2.1.326, 23 Dec 2026).
+ */
+function readQueuedPromptText(prompt: unknown): string | null {
+  if (typeof prompt === 'string') return prompt;
+  if (!Array.isArray(prompt)) return null;
+  return prompt
+    .map((block) => {
+      const part = readRecord(block);
+      return part?.type === 'text' && typeof part.text === 'string' ? part.text : '';
+    })
+    .join('');
+}
+
+/**
  * Parse a `queued_command` attachment's prompt. Shared by the attachment router
  * and the accepted-prompt transcript discovery so the `queued_command` literal +
  * prompt extraction live in one place.
@@ -65,6 +80,6 @@ export function readClaudeAttachmentRecord(value: unknown): ClaudeAttachmentReco
 export function parseClaudeQueuedCommandAttachment(value: unknown): ClaudeQueuedCommandAttachment | null {
   const record = readClaudeAttachmentRecord(value);
   if (!record || record.attachment.type !== 'queued_command') return null;
-  const prompt = record.attachment.prompt;
-  return typeof prompt === 'string' && prompt.length > 0 ? { prompt } : null;
+  const prompt = readQueuedPromptText(record.attachment.prompt);
+  return prompt ? { prompt } : null;
 }
