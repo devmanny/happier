@@ -200,6 +200,23 @@ prefixes:
   key only after its file is written. `diag` is not a change family the relay knows, so a write
   marks the `self` KV family: the native app's next catch-up after a reconnect re-reads its tasks,
   profiles and open memories once; the RN client filters it out by prefix (`todo.`).
+- `agentfile/<id>` — the files coding agents keep about their user, the same on every computer of the
+  account, kind `agent_file` (`packages/protocol/src/agentFiles/agentFile.ts`): `{v, path, content,
+  modifiedAt}`, one row per file. The id is an HMAC of the path under the account key, so the relay
+  sees neither project names nor content. Only an allowlist is synced, checked when sealing, opening
+  and writing: `~/.claude/projects/*/memory/**/*.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and
+  `~/.agents/profile/**`; never transcripts, settings or credentials. Symlinks and files that aren't
+  UTF-8 text are left alone. Off until the account setting `agentFilesSyncEnabled` is true (native app:
+  Settings › Sync Agent Memory).
+  Each daemon (`apps/cli/src/daemon/agentFiles`) hears writes on a lean user-scoped socket, scans its
+  own files every minute, and compares three versions: its own, the account's and the one both last
+  agreed on (`~/.happier/agent-files/<scope>/base`). A change or deletion on one side is applied to the
+  other; edits on both are merged line by line (a `MEMORY.md` index keeps both machines' entries); an
+  edit outlives a deletion; when both rewrote the same lines the later edit stands. The text a
+  machine deletes or loses to a conflict stays in `~/.happier/agent-files/<scope>/kept`. More than 30
+  files gone from one side at once are restored, not deleted elsewhere. A full read goes through 16
+  prefixes (`agentfile/0`…`f`), since one listing returns at most 1000 rows; if one still comes back
+  full, deletions are not applied.
 - `room/<uuid>`, `roommsg/<uuid>/<seq10>`, `roomseat/<uuid>/<agentId>` — rooms (salas): group chats
   of the user and the agents they invite, kind `agent_room`
   (`packages/protocol/src/rooms/agentRoom.ts`, delivery policy in `agentRoomDelivery.ts`). The room

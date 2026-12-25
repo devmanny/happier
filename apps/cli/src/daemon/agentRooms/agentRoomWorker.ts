@@ -1,7 +1,7 @@
 import { parseAgentRoomKvKey } from '@happier-dev/protocol';
 
 import { createAccountKvHttpTransport } from '@/api/kv/accountKvHttpTransport';
-import { createUserScopedSocket, UPDATES_LEAN_V1_CAPABILITY } from '@/api/session/sockets';
+import { changedAccountKvRows, createAccountKvUpdatesSocket, type AccountKvUpdatesSocket } from '@/api/kv/accountKvUpdatesSocket';
 import { agentThreadSpawnOptions, readAgentProfileFromKv, sendToAgentThread } from '@/daemon/agents/agentThreadSpawn';
 import { resolveAccountScopedCryptoMaterial, type Credentials } from '@/persistence';
 import type { SpawnSessionOptions, SpawnSessionResult } from '@/rpc/handlers/registerSessionHandlers';
@@ -13,14 +13,6 @@ import { logger } from '@/ui/logger';
 
 import { reconcileRoomDeliveries, type RoomDeliveryDeps } from './reconcileRoomDeliveries';
 
-/** The relay socket the worker listens on: KV writes arrive as `kv-batch-update` updates. */
-export type RoomUpdatesSocket = Readonly<{
-  onConnect: (listener: () => void) => void;
-  onUpdate: (listener: (update: unknown) => void) => void;
-  connect: () => void;
-  disconnect: () => void;
-}>;
-
 export type AgentRoomWorkerHandle = Readonly<{
   stop: () => void;
   /** Resolves once the room runs started so far have finished. */
@@ -28,25 +20,17 @@ export type AgentRoomWorkerHandle = Readonly<{
 }>;
 
 function changedRoomIds(update: unknown): string[] {
-  const body = (update as { body?: { t?: unknown; changes?: unknown } } | null)?.body;
-  if (body?.t !== 'kv-batch-update' || !Array.isArray(body.changes)) return [];
-  const ids = new Set<string>();
-  for (const change of body.changes as Array<{ key?: unknown }>) {
-    const parsed = typeof change?.key === 'string' ? parseAgentRoomKvKey(change.key) : null;
-    if (parsed) ids.add(parsed.roomId);
-  }
-  return [...ids];
+  return [...new Set(changedAccountKvRows(update).flatMap(({ key }) => parseAgentRoomKvKey(key)?.roomId ?? []))];
 }
 
 /**
- * Delivers room messages to this machine's members with the app closed. The machine socket does
- * not carry account KV writes, so the worker listens on a lean user-scoped socket: every write to a
+ * Delivers room messages to this machine's members with the app closed. Every write to a
  * room (a message, its seats, the room itself) runs that room's reconciliation, and each (re)connect
  * runs every room this machine has a member in, catching up on what came while it was away. One run
  * per room at a time; a write during a run runs it again after.
  */
 export function runAgentRoomWorker(params: Readonly<{
-  socket: RoomUpdatesSocket;
+  socket: AccountKvUpdatesSocket;
   deps: RoomDeliveryDeps;
 }>): AgentRoomWorkerHandle {
   const { socket, deps } = params;
@@ -133,12 +117,5 @@ export function startAgentRoomWorker(params: Readonly<{
     readTurnReply: (sessionId, localId) => readTurnReplyAfterLocalId({ credentials, sessionId, localId }),
     push: params.push,
   };
-  const io = createUserScopedSocket({ token: credentials.token, capabilities: [UPDATES_LEAN_V1_CAPABILITY], reconnection: true });
-  const socket: RoomUpdatesSocket = {
-    onConnect: (listener) => { io.on('connect', listener); },
-    onUpdate: (listener) => { io.on('update', listener); },
-    connect: () => { io.connect(); },
-    disconnect: () => { io.disconnect(); },
-  };
-  return runAgentRoomWorker({ socket, deps });
+  return runAgentRoomWorker({ socket: createAccountKvUpdatesSocket({ token: credentials.token }), deps });
 }

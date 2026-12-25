@@ -474,6 +474,7 @@ import { warmActiveAccountSettingsSnapshotBestEffort } from '@/settings/accountS
 import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { startTaskDueNotifier } from '@/daemon/agentTasks/taskDueNotifier';
 import { createTaskOccurrenceRunner } from '@/daemon/agentTasks/taskOccurrenceRunner';
+import { startAgentFileSyncWorker, type AgentFileSyncWorkerHandle } from '@/daemon/agentFiles/agentFileSyncWorker';
 import { startAgentRoomWorker, type AgentRoomWorkerHandle } from '@/daemon/agentRooms/agentRoomWorker';
 import { AgentTaskStore } from '@/session/agentTasks/agentTaskStore';
 import { createAccountKvHttpTransport } from '@/api/kv/accountKvHttpTransport';
@@ -2118,6 +2119,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       let apiMachineForSessions: ApiMachineClient | null = null;
       let automationWorker: AutomationWorkerHandle | null = null;
       let agentRoomWorker: AgentRoomWorkerHandle | null = null;
+      let agentFileSyncWorker: AgentFileSyncWorkerHandle | null = null;
       let memoryWorker: MemoryWorkerHandle | null = null;
       let cliUpdateMetadataPublisher: CliUpdateMetadataPublisher | null = null;
       let apiMachine: ApiMachineClient | null = null;
@@ -8709,6 +8711,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               resolveSpawnSessionByNonce: resolveDaemonSpawnSessionByNonce,
               push: api.push(),
             });
+            agentFileSyncWorker = startAgentFileSyncWorker({ credentials });
 
             memoryWorker = await (async () => {
               try {
@@ -9329,6 +9332,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         automationWorker.stop();
       }
       agentRoomWorker?.stop();
+      agentFileSyncWorker?.stop();
       cliUpdateMetadataPublisher?.stop();
       if (memoryWorker) {
         memoryWorker.stop();

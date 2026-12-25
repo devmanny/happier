@@ -12,6 +12,9 @@ export const ACCOUNT_KV_LIST_MAX_ROWS = 1000;
 /** Most keys one `POST /v1/kv/bulk` reads (the route's `keys` maximum). */
 export const ACCOUNT_KV_BULK_GET_MAX_KEYS = 100;
 
+/** Most rows one `POST /v1/kv` writes (the route's `mutations` maximum); it writes all of them or none. */
+export const ACCOUNT_KV_MUTATE_MAX_ROWS = 100;
+
 /** Same budget as the other account-scoped document calls (`/v2/account/settings`). */
 const KV_REQUEST_TIMEOUT_MS = 15_000;
 

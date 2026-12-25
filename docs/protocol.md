@@ -290,7 +290,7 @@ the native app shows it as a centered line with its time.
 - Sessions, machines, and artifacts have their own `seq` fields used by clients for ordering.
 - Versioned fields (metadata, agentState, daemonState, artifact header/body, access keys, KV) use optimistic concurrency with `expectedVersion` and return a version-mismatch response containing the current version/data.
 - Account KV changes in `/v2/changes` are coalesced in one row per key family (`entityId`:
-  `presence`, `task`, `agentprofile`, `agent`, or `self` for any other key; `accountKvChangeFamily`
+  `presence`, `task`, `agentprofile`, `agent`, `agentfile`, or `self` for any other key; `accountKvChangeFamily`
   in `packages/protocol/src/changes.ts`). A row's `hint.keys` names only that row's last write, so
   readers use the family to decide what to read again; before this, one `self` row let a presence
   write hide an earlier task write. Readers that only check `kind: "kv"` behave as before.

@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { agentRoomKvKey, agentRoomMessageKvKey, sealAccountScopedBlobCiphertext, type AgentRoomV1 } from '@happier-dev/protocol';
 
+import type { AccountKvUpdatesSocket } from '@/api/kv/accountKvUpdatesSocket';
 import { createInMemoryAccountKv } from '@/api/kv/inMemoryAccountKv.testkit';
 import { AgentRoomStore } from '@/session/agentRooms/agentRoomStore';
 
-import { runAgentRoomWorker, type RoomUpdatesSocket } from './agentRoomWorker';
+import { runAgentRoomWorker } from './agentRoomWorker';
 import type { RoomDeliveryDeps } from './reconcileRoomDeliveries';
 
 const material = { type: 'dataKey', machineKey: new Uint8Array(32).fill(9) } as const;
@@ -17,7 +18,7 @@ const room = (id: string, machineId: string): AgentRoomV1 => ({
 /** The relay socket boundary: the test plays the relay's connect and `kv-batch-update` events. */
 function fakeSocket() {
   const handlers: { connect: Array<() => void>; update: Array<(update: unknown) => void> } = { connect: [], update: [] };
-  const socket: RoomUpdatesSocket = {
+  const socket: AccountKvUpdatesSocket = {
     onConnect: (listener) => { handlers.connect.push(listener); },
     onUpdate: (listener) => { handlers.update.push(listener); },
     connect: vi.fn(),
