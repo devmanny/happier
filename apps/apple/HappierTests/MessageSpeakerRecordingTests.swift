@@ -60,7 +60,12 @@ final class MessageSpeakerRecordingTests: XCTestCase {
         // Reading rides the microphone's session too: it never follows a TV picked for AirPlay.
         XCTAssertEqual(audio.category, .playAndRecord)
         XCTAssertFalse(audio.categoryOptions.contains(.allowAirPlay))
-        XCTAssertFalse(audio.categoryOptions.contains(.duckOthers), "auto read mustn't leave other audio lowered")
+        XCTAssertTrue(audio.categoryOptions.contains(.duckOthers), "other audio is lowered, not paused, while a message is read")
+        speaker.stop()
+        XCTAssertNotNil(speaker.autoReadSessionId)
+        let raised = expectation(for: NSPredicate { _, _ in !audio.categoryOptions.contains(.duckOthers) }, evaluatedWith: nil)
+        wait(for: [raised], timeout: 10)
+        XCTAssertTrue(audio.categoryOptions.contains(.mixWithOthers), "auto read mustn't leave other audio lowered")
     }
 
     func testOneComposerCannotReleaseAnotherRecordersSuspension() {

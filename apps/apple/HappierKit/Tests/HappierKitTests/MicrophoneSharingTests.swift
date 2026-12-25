@@ -67,8 +67,62 @@ import Testing
         let ducking = AudioSessionPlan(options: [.duckOthers, .defaultToSpeaker, .allowBluetoothA2DP], staysOffAirPlay: true)
         #expect(uses.begin(.reading(ducksOthers: true), by: 1) == .activate(ducking))
         // The same holder again replaces its use (auto read waiting between messages).
-        #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .activate(mixingOwnSound))
+        #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .restart(mixingOwnSound))
         #expect(uses.end(by: 1) == .deactivate)
+    }
+
+    // MARK: Music lowered under a reply comes back up
+
+    private let duckingOwnSound = AudioSessionPlan(options: [.duckOthers, .defaultToSpeaker, .allowBluetoothA2DP], staysOffAirPlay: true)
+
+    @Test func autoReadLowersMusicForEachMessageAndRestartsTheSessionToRaiseIt() {
+        var uses = AudioSessionUses<Int>()
+        #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .activate(mixingOwnSound))
+        for _ in 1...2 {
+            #expect(uses.begin(.reading(ducksOthers: true), by: 1) == .activate(duckingOwnSound))
+            #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .restart(mixingOwnSound))
+            #expect(uses.restartPending)
+            uses.restarted()
+            // Waiting again: nothing is lowered, so nothing restarts.
+            #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .activate(mixingOwnSound))
+        }
+    }
+
+    @Test func aMessageArrivingBeforeTheRestartKeepsMusicLowered() {
+        var uses = AudioSessionUses<Int>()
+        _ = uses.begin(.reading(ducksOthers: true), by: 1)
+        #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .restart(mixingOwnSound))
+        #expect(uses.begin(.reading(ducksOthers: true), by: 1) == .activate(duckingOwnSound))
+        #expect(!uses.restartPending)
+        #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .restart(mixingOwnSound))
+    }
+
+    @Test func turningAutoReadOffBeforeTheRestartJustEndsTheSession() {
+        var uses = AudioSessionUses<Int>()
+        _ = uses.begin(.reading(ducksOthers: true), by: 1)
+        _ = uses.begin(.reading(ducksOthers: false), by: 1)
+        #expect(uses.end(by: 1) == .deactivate)
+        #expect(!uses.restartPending)
+    }
+
+    @Test func theSessionNeverRestartsUnderARunningMicrophone() {
+        var uses = AudioSessionUses<Int>()
+        // A take that lowered music, then auto read holding the session under it.
+        #expect(uses.begin(.dictating, by: 2) == .activate(duckingOwnSound))
+        #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .activate(mixingOwnSound))
+        #expect(!uses.restartPending)
+        // The microphone stopped: now it can, and music comes back up.
+        #expect(uses.end(by: 2) == .restart(mixingOwnSound))
+    }
+
+    @Test func oidoStartingUnderAReplyRaisesMusicBeforeItsMicrophoneOpens() {
+        var uses = AudioSessionUses<Int>()
+        _ = uses.begin(.reading(ducksOthers: true), by: 1)
+        // Later it would have to wait until Oído ends, which can be all day.
+        #expect(uses.begin(.listening, by: 2) == .restart(mixingOwnSound))
+        uses.restarted()
+        #expect(uses.begin(.reading(ducksOthers: true), by: 1) == .activate(mixingOwnSound))
+        #expect(uses.begin(.reading(ducksOthers: false), by: 1) == .activate(mixingOwnSound))
     }
 
     @Test func spokenRepliesPlayThroughTheSessionThatNeverFollowsATV() {
