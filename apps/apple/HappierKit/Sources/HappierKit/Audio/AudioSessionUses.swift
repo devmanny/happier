@@ -62,10 +62,10 @@ public struct AudioSessionPlan: Sendable, Equatable {
     /// The configuration for everything in use at once; nil when nothing is.
     ///
     /// Other audio is lowered only while every use wants it. iOS lowers it when the session
-    /// activates and raises it again only when the session ends, so a use that mixes and stays
-    /// (Oído all day, auto read waiting for the next message) must never inherit a lowering it
-    /// can't undo: ending it would mean deactivating the session under Oído's recording (and, in
-    /// the background, not getting it back).
+    /// activates and raises it again only when the session ends, so Oído, which records all day,
+    /// must never inherit a lowering: undoing it would mean ending the session under its recording
+    /// (and, in the background, not getting it back). Without a microphone running, the session
+    /// can restart to raise it (`AudioSessionUses.Change.restart`).
     public static func resolve(_ uses: some Sequence<AudioUse>) -> AudioSessionPlan? {
         var any = false, ducks = true, ownSound = false
         for use in uses {
@@ -90,6 +90,10 @@ public struct AudioSessionUses<Holder: Hashable & Sendable>: Sendable {
     public enum Change: Sendable, Equatable {
         /// Configure the session this way and make sure it's active.
         case activate(AudioSessionPlan)
+        /// As `activate`, but end the session first: other audio was lowered, this configuration
+        /// leaves it alone, and iOS raises it only when the session ends. Whatever plays through the
+        /// session stops and has to start again. Never asked for under a running microphone.
+        case restart(AudioSessionPlan)
         /// Nobody uses audio any more: deactivate, letting other apps' audio back up.
         case deactivate
         /// Nothing to do.
@@ -98,24 +102,52 @@ public struct AudioSessionUses<Holder: Hashable & Sendable>: Sendable {
 
     private var uses: [Holder: AudioUse] = [:]
     public private(set) var plan: AudioSessionPlan?
+    /// Other audio is down since the session last activated.
+    private var lowered = false
+    /// A restart was asked for and nothing since made it unnecessary.
+    public private(set) var restartPending = false
 
     public init() {}
 
     public var isEmpty: Bool { uses.isEmpty }
+    public func isHeld(by holder: Holder) -> Bool { uses[holder] != nil }
+    public var records: Bool { uses.values.contains(where: \.records) }
 
     /// `holder` starts using audio for `use` (or switches to it). Always asks for activation: the
     /// session may have been deactivated by the system since (a call), and activating twice is harmless.
     public mutating func begin(_ use: AudioUse, by holder: Holder) -> Change {
+        let recording = recorders
         uses[holder] = use
-        plan = AudioSessionPlan.resolve(uses.values)
-        return plan.map(Change.activate) ?? .keep
+        return reconfigure(recordingBefore: recording) ?? .keep
+    }
+
+    /// The restart asked for happened: other audio is back up.
+    public mutating func restarted() {
+        lowered = false
+        restartPending = false
     }
 
     public mutating func end(by holder: Holder) -> Change {
+        let recording = recorders
         guard uses.removeValue(forKey: holder) != nil else { return .keep }
         let previous = plan
+        guard let change = reconfigure(recordingBefore: recording) else {
+            restarted()
+            return previous == nil ? .keep : .deactivate
+        }
+        return change == previous.map(Change.activate) ? .keep : change
+    }
+
+    private var recorders: Set<Holder> { Set(uses.filter(\.value.records).keys) }
+
+    /// A holder that records both before and after this change has the microphone running; one
+    /// joining hasn't opened it yet, and one leaving has already closed it.
+    private mutating func reconfigure(recordingBefore: Set<Holder>) -> Change? {
         plan = AudioSessionPlan.resolve(uses.values)
-        guard let plan else { return previous == nil ? .keep : .deactivate }
-        return plan == previous ? .keep : .activate(plan)
+        guard let plan else { return nil }
+        let ducks = plan.options.contains(.duckOthers)
+        lowered = lowered || ducks
+        restartPending = lowered && !ducks && recorders.isDisjoint(with: recordingBefore)
+        return restartPending ? .restart(plan) : .activate(plan)
     }
 }

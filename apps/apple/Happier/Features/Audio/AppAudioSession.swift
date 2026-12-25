@@ -11,17 +11,58 @@ enum AppAudioSession {
     /// Held across the session calls too: two holders changing at once must apply in order.
     private static let lock = NSLock()
     nonisolated(unsafe) private static var uses = AudioSessionUses<ObjectIdentifier>()
+    /// Called, on any thread, after the session restarted: what was playing through it stopped.
+    nonisolated(unsafe) static var onRestart: (@Sendable () -> Void)?
+    private static let restarts = DispatchQueue(label: "dev.happier.audio-restart", qos: .userInitiated)
 
-    /// `holder` uses audio for `use` from now on: configures and activates the session.
-    static func begin(_ use: AudioUse, by holder: AnyObject) throws {
+    /// `holder` uses audio for `use` from now on: configures and activates the session. Returns
+    /// whether the session restarts for it (`onRestart` says when it has).
+    @discardableResult
+    static func begin(_ use: AudioUse, by holder: AnyObject) throws -> Bool {
         try lock.withLock {
-            guard case .activate(let plan) = uses.begin(use, by: ObjectIdentifier(holder)) else { return }
-            do { try apply(plan, activate: true) } catch {
-                // Callers reading aloud go on without the session; say why sound may be missing.
-                log.error("audio session for \(String(describing: use), privacy: .public) failed: \(String(describing: error), privacy: .public)")
-                throw error
+            switch uses.begin(use, by: ObjectIdentifier(holder)) {
+            case .activate(let plan):
+                do { try apply(plan, activate: true) } catch {
+                    // Callers reading aloud go on without the session; say why sound may be missing.
+                    log.error("audio session for \(String(describing: use), privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                    throw error
+                }
+            case .restart:
+                restartSoon()
+                return true
+            case .deactivate, .keep:
+                break
+            }
+            return false
+        }
+    }
+
+    /// Ending and activating the session blocks for as long as the audio system takes, so it's done
+    /// off the caller's thread, unless something since (the next message) wants other audio low.
+    private static func restartSoon() {
+        restarts.async {
+            lock.withLock {
+                guard uses.restartPending, let plan = uses.plan else { return }
+                do { try restart(plan) } catch {
+                    log.error("audio session restart failed: \(String(describing: error), privacy: .public)")
+                }
             }
         }
+    }
+
+    /// Called with the lock held.
+    private static func restart(_ plan: AudioSessionPlan) throws {
+        #if os(iOS)
+        do { try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) } catch {
+            // Busy: auto read's silence was playing. The session ended all the same (AVAudioSession.h).
+            log.notice("audio session restart: \(String(describing: error), privacy: .public)")
+        }
+        uses.restarted()
+        defer { onRestart?() }
+        try apply(plan, activate: true)
+        #else
+        uses.restarted()
+        #endif
     }
 
     /// Registers `holder` without touching the session yet (the microphone activates it when its
@@ -35,11 +76,17 @@ enum AppAudioSession {
         }
     }
 
+    static func isHeld(by holder: AnyObject) -> Bool {
+        lock.withLock { uses.isHeld(by: ObjectIdentifier(holder)) }
+    }
+
     /// Applies the current configuration and activates the session (again after a call took it).
     static func activate() throws {
         try lock.withLock {
             guard let plan = uses.plan else { return }
-            try apply(plan, activate: true)
+            // The microphone is about to open on a session that lowered other audio: last chance to
+            // raise it before it records.
+            if uses.restartPending { try restart(plan) } else { try apply(plan, activate: true) }
         }
     }
 
@@ -51,6 +98,8 @@ enum AppAudioSession {
                 do { try apply(plan, activate: false) } catch {
                     log.error("audio session reconfiguration failed: \(String(describing: error), privacy: .public)")
                 }
+            case .restart:
+                restartSoon()
             case .deactivate:
                 #if os(iOS)
                 keepOffAirPlay(nil)
@@ -79,7 +128,18 @@ enum AppAudioSession {
         try session.setCategory(.playAndRecord, mode: .default, options: options)
         // iOS otherwise mutes dictation's ready tone while the microphone is active.
         try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-        if activate { try session.setActive(true) }
+        if activate {
+            do { try session.setActive(true) } catch {
+                // iOS can refuse a session able to record while the app is in the background, and
+                // there auto read lives on this session: without a microphone in use, go on with one
+                // that only plays (it may follow AirPlay to a TV until the next activation).
+                guard !uses.records else { throw error }
+                log.notice("play-and-record refused, playing only: \(String(describing: error), privacy: .public)")
+                try session.setCategory(.playback, mode: .default, options: options.intersection([.mixWithOthers, .duckOthers]))
+                try session.setActive(true)
+                return
+            }
+        }
         keepOffAirPlay(plan)
         #endif
     }

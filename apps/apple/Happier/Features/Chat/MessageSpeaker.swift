@@ -51,6 +51,7 @@ final class MessageSpeaker: NSObject {
     #if os(iOS)
     @ObservationIgnored private var activity: Activity<ReadAloudAttributes>?
     @ObservationIgnored private var requestingActivity = false
+    @ObservationIgnored private var awake = UIBackgroundTaskIdentifier.invalid
     #endif
 
     private static let rateKey = "happier.speech.rate"
@@ -64,6 +65,8 @@ final class MessageSpeaker: NSObject {
     @ObservationIgnored private var wordInUtterance = 0
     /// A speed change while paused takes effect on resume.
     @ObservationIgnored private var restartOnResume = false
+    /// Raises other audio shortly after the last message (`raiseOthersSoon`).
+    @ObservationIgnored private var raiseTask: Task<Void, Never>?
     /// The voice sample playing in Settings (`preview`), kept so its end can be told apart.
     @ObservationIgnored private var previewUtterance: AVSpeechUtterance?
 
@@ -74,6 +77,7 @@ final class MessageSpeaker: NSObject {
         super.init()
         synthesizer.delegate = self
         installRemoteCommands()
+        AppAudioSession.onRestart = { Task { @MainActor in MessageSpeaker.shared.audioSessionRestarted() } }
     }
 
     func isSpeaking(_ markdown: String) -> Bool { speakingText == markdown }
@@ -256,6 +260,7 @@ final class MessageSpeaker: NSObject {
         guard speakingText != nil else { return }
         if isPaused {
             isPaused = false
+            takeAudio()
             if restartOnResume {
                 restartOnResume = false
                 speakSentence(from: position)
@@ -265,6 +270,7 @@ final class MessageSpeaker: NSObject {
         } else {
             isPaused = true
             synthesizer.pauseSpeaking(at: .word)
+            raiseOthersSoon()
         }
         refreshActivity()
     }
@@ -321,14 +327,7 @@ final class MessageSpeaker: NSObject {
         guard !parts.isEmpty else { return }
         currentUtterance = nil
         synthesizer.stopSpeaking(at: .immediate)
-        #if os(iOS)
-        // Plays with the silent switch on and the app minimized, through the microphone's session
-        // (`AppAudioSession`), so it keeps Oído's mic and stays off a TV picked for AirPlay. A
-        // message picked by hand lowers other audio while it's read; auto read keeps the session
-        // between messages, and iOS raises other audio again only when the session ends, so it
-        // reads over music at its own volume instead of leaving it lowered while auto read is on.
-        try? AppAudioSession.begin(.reading(ducksOthers: autoReadSessionId == nil), by: self)
-        #endif
+        takeAudio()
         publishNowPlaying(markdown)
         sentences = parts
         voice = Self.voice(for: parts.joined(separator: " "))
@@ -355,6 +354,7 @@ final class MessageSpeaker: NSObject {
     }
 
     private func resumePlaying(from offset: Int) {
+        if isPaused { takeAudio() }
         isPaused = false
         restartOnResume = false
         speakSentence(from: offset)
@@ -462,10 +462,7 @@ final class MessageSpeaker: NSObject {
         if speakingText != nil { stop() }
         synthesizer.stopSpeaking(at: .immediate)
         let sample = language == "es" ? "Hola, así sueno cuando leo tus mensajes." : "Hi, this is how I sound reading your messages."
-        #if os(iOS)
-        // As a reading (`start`): lowers other audio only when it can raise it again at the end.
-        try? AppAudioSession.begin(.reading(ducksOthers: autoReadSessionId == nil), by: self)
-        #endif
+        takeAudio()
         let utterance = AVSpeechUtterance(string: sample)
         utterance.voice = voice
         utterance.rate = min(max(AVSpeechUtteranceDefaultSpeechRate * Float(rate), AVSpeechUtteranceMinimumSpeechRate),
@@ -479,7 +476,7 @@ final class MessageSpeaker: NSObject {
         if let preview = previewUtterance, utterance == ObjectIdentifier(preview) {
             // A voice sample is over: other audio comes back up unless a reading holds the session.
             previewUtterance = nil
-            if speakingText == nil, autoReadSessionId == nil { deactivateAudio() }
+            if speakingText == nil { releaseAudio() }
             return
         }
         // A sentence cut short by a skip or a speed change also ends; only the current one counts.
@@ -511,8 +508,7 @@ final class MessageSpeaker: NSObject {
         #if os(iOS)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         #endif
-        // Auto read keeps the audio session for the next message (it never lowered other audio).
-        if autoReadSessionId == nil { deactivateAudio() } else { mixWithOthers() }
+        releaseAudio()
         refreshActivity()
         noteIdle()
     }
@@ -591,10 +587,76 @@ final class MessageSpeaker: NSObject {
         #endif
     }
 
-    private func mixWithOthers() {
-        guard recordingOwners.isEmpty else { return }
+    /// Plays with the silent switch on and the app minimized, through the microphone's session
+    /// (`AppAudioSession`), so it keeps Oído's mic and stays off a TV picked for AirPlay. Music or a
+    /// video goes on, lower, until the reading ends or pauses (`raiseOthersSoon`); with Oído
+    /// listening it stays at its own volume (`AudioSessionPlan.resolve`).
+    private func takeAudio() {
+        raiseTask?.cancel()
         #if os(iOS)
-        try? AppAudioSession.begin(.reading(ducksOthers: false), by: self)
+        _ = try? AppAudioSession.begin(.reading(ducksOthers: true), by: self)
+        #endif
+    }
+
+    /// Nothing is being read any more. Auto read keeps the session for the next message.
+    private func releaseAudio() {
+        if autoReadSessionId == nil { deactivateAudio() } else { raiseOthersSoon() }
+    }
+
+    /// Other audio comes back up a moment after the last message (or a pause), so a reply that
+    /// arrives in pieces doesn't make it go up and down between them.
+    private func raiseOthersSoon() {
+        #if os(iOS)
+        raiseTask?.cancel()
+        raiseTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, self.speakingText == nil || self.isPaused, self.previewUtterance == nil else { return }
+            // The utterance paused in the session doesn't outlive it.
+            self.restartOnResume = self.isPaused
+            guard self.autoReadSessionId != nil else { return self.deactivateAudio() }
+            self.holdAppAwake()
+            if !self.mixWithOthers() { self.letAppSleep() }
+        }
+        #endif
+    }
+
+    /// The audio session restarted (`AppAudioSession.onRestart`): the silence that keeps auto read
+    /// alive in the background, and a sentence being read, stopped with it.
+    private func audioSessionRestarted() {
+        if keepAlive != nil {
+            setKeepAlive(false)
+            setKeepAlive(true)
+        }
+        letAppSleep()
+        if speakingText != nil, !isPaused { speakSentence(from: position) }
+    }
+
+    /// While the session restarts nothing plays, and in the background iOS would suspend the app.
+    private func holdAppAwake() {
+        #if os(iOS)
+        guard isInBackground, awake == .invalid else { return }
+        awake = UIApplication.shared.beginBackgroundTask(withName: "audio-session-restart") { [weak self] in
+            MainActor.assumeIsolated { self?.letAppSleep() }
+        }
+        #endif
+    }
+
+    private func letAppSleep() {
+        #if os(iOS)
+        guard awake != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(awake)
+        awake = .invalid
+        #endif
+    }
+
+    /// Keeps the session leaving other audio alone. Returns whether it restarts for that.
+    @discardableResult
+    private func mixWithOthers() -> Bool {
+        guard recordingOwners.isEmpty else { return false }
+        #if os(iOS)
+        return (try? AppAudioSession.begin(.reading(ducksOthers: false), by: self)) ?? false
+        #else
+        return false
         #endif
     }
 
@@ -607,7 +669,8 @@ final class MessageSpeaker: NSObject {
             return
         }
         guard keepAlive == nil else { return }
-        if speakingText == nil { mixWithOthers() }
+        // Still on from the last message while other audio waits to come back up (`raiseOthersSoon`).
+        if speakingText == nil, !AppAudioSession.isHeld(by: self) { mixWithOthers() }
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
