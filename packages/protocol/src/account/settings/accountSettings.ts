@@ -373,6 +373,8 @@ export const AccountSettingsSchema = z.preprocess(
       backendEnabledByTargetKey: BackendEnabledByTargetKeySchema.default({}),
       backendCliSourcePreferenceByTargetKey: BackendCliSourcePreferenceByTargetKeySchema,
       scmIncludeCoAuthoredBy: z.boolean().optional().catch(undefined),
+      /** Keep the agents' memory and instruction files the same on every machine (`agentFiles/agentFile.ts`). */
+      agentFilesSyncEnabled: z.boolean().optional().catch(undefined),
       actionsSettingsV1: ActionsSettingsV1Schema.catch(DEFAULT_ACTIONS_SETTINGS_V1).default(DEFAULT_ACTIONS_SETTINGS_V1),
       notificationsSettingsV1: NotificationsSettingsV1Schema.default(DEFAULT_NOTIFICATIONS_SETTINGS_V1),
       usageLimitRecoverySettingsV1: UsageLimitRecoverySettingsV1Schema.default(DEFAULT_USAGE_LIMIT_RECOVERY_SETTINGS_V1),

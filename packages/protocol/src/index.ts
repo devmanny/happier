@@ -499,6 +499,7 @@ export {
 export {
   deriveAccountMachineKeyFromRecoverySecret,
   openAccountScopedBlobCiphertext,
+  deriveAccountScopedLookupId,
   sealAccountScopedBlobCiphertext,
   type AccountScopedBlobKind,
   type AccountScopedCiphertextFormat,
@@ -3840,6 +3841,16 @@ export {
   type AgentNoteV1,
   type AgentNowV1,
 } from './agentProfiles/agentMemory.js';
+
+export {
+  AGENT_FILE_KV_LISTING_PREFIXES,
+  agentFileKvKey,
+  isAgentFileKvKey,
+  isAgentFilePath,
+  openAgentFile,
+  sealAgentFile,
+  type AgentFile,
+} from './agentFiles/agentFile.js';
 export {
   AGENT_TASK_DUE_SOON_WINDOW_MS,
   AGENT_TASK_KV_PREFIX,

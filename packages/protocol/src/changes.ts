@@ -54,7 +54,7 @@ export type CursorGoneError = z.infer<typeof CursorGoneErrorSchema>;
  * keys of that row's last write, and a single row let a presence write hide an earlier task write.
  * Keys of other families keep the historical `self` row.
  */
-export const ACCOUNT_KV_CHANGE_FAMILIES = ['presence', 'task', 'agentprofile', 'agent'] as const;
+export const ACCOUNT_KV_CHANGE_FAMILIES = ['presence', 'task', 'agentprofile', 'agent', 'agentfile'] as const;
 export type AccountKvChangeFamily = (typeof ACCOUNT_KV_CHANGE_FAMILIES)[number] | 'self';
 
 export function accountKvChangeFamily(key: string): AccountKvChangeFamily {

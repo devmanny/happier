@@ -115,6 +115,18 @@ public struct AccountSettings: Sendable, Equatable {
         [Self.statusPositionKey: .string(position.rawValue)]
     }
 
+    // MARK: Agent files
+
+    static let agentFilesSyncKey = "agentFilesSyncEnabled"
+
+    /// Whether the account's computers keep their agents' memory and instruction files the same
+    /// (`apps/cli/src/daemon/agentFiles`). Off unless turned on: it sends those files, sealed, to the relay.
+    public var agentFilesSyncEnabled: Bool { values[Self.agentFilesSyncKey]?.boolValue ?? false }
+
+    public func delta(agentFilesSyncEnabled enabled: Bool) -> [String: JSONValue] {
+        [Self.agentFilesSyncKey: .bool(enabled)]
+    }
+
     // MARK: Agent order
 
     /// The order of the agents atop the session list, as profile ids, the same on every device

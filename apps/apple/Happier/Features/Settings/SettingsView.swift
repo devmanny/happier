@@ -70,6 +70,16 @@ struct SettingsView: View {
             } footer: {
                 Text("Listen all day and have your Mac transcribe what's said.")
             }
+            if let settings = store.accountSettings {
+                Section {
+                    Toggle("Sync Agent Memory", isOn: Binding(get: { settings.agentFilesSyncEnabled }, set: { enabled in
+                        AppHaptics.selection()
+                        Task { await store.updateAccountSettings { $0.delta(agentFilesSyncEnabled: enabled) } }
+                    }))
+                } footer: {
+                    Text("Keeps your agents' notes and instructions the same on all your computers, encrypted through this relay.")
+                }
+            }
             BrowserSettingsSection()
             Section {
                 NavigationLink {

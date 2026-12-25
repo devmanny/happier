@@ -23,7 +23,8 @@ export type AccountScopedBlobKind =
   | 'agent_task'
   | 'device_diagnostics'
   | 'agent_room'
-  | 'agent_photo';
+  | 'agent_photo'
+  | 'agent_file';
 
 export type AccountScopedCryptoMaterial =
   | Readonly<{ type: 'legacy'; secret: Uint8Array }>
@@ -63,6 +64,7 @@ const ACCOUNT_SCOPED_KIND_BYTE: Record<AccountScopedBlobKind, number> = {
   device_diagnostics: 15,
   agent_room: 16,
   agent_photo: 17,
+  agent_file: 18,
 };
 
 const LEGACY_READ_ONLY_ACCOUNT_SCOPED_BLOB_KINDS = new Set<AccountScopedBlobKind>([
@@ -92,6 +94,20 @@ function resolveMachineKey(material: AccountScopedCryptoMaterial): Uint8Array {
 function deriveAccountScopedSecretboxKey(params: { machineKey: Uint8Array; kind: AccountScopedBlobKind }): Uint8Array {
   const info = encodeUtf8(`happier:account_scoped:${params.kind}:v1`);
   return hmacSha512(params.machineKey, info).slice(0, 32);
+}
+
+/**
+ * A stable id for `value` that only this account can compute: it lets every machine of the account
+ * find the same row while the relay, which sees keys in the clear, can't recover or guess the value.
+ */
+export function deriveAccountScopedLookupId(params: Readonly<{
+  kind: AccountScopedBlobKind;
+  material: AccountScopedCryptoMaterial;
+  value: string;
+}>): string {
+  const key = hmacSha512(resolveMachineKey(params.material), encodeUtf8(`happier:account_scoped_lookup:${params.kind}:v1`));
+  const digest = hmacSha512(key, encodeUtf8(params.value)).slice(0, 16);
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function tryParseJson(value: Uint8Array): unknown | null {

@@ -58,10 +58,10 @@ public enum AccountKVSync {
         }
 
         /// A KV change row's family (`accountKvChangeFamily` in the protocol): presence is never
-        /// read again; the historical `self` row (older relays) or an unknown family reads all.
+        /// read again and agent files are only for computers; the historical `self` row (older relays) or an unknown family reads all.
         static func family(_ entityId: String?) -> Refresh {
             switch entityId {
-            case "presence": .none
+            case "presence", "agentfile": .none
             case "task": Refresh(tasks: true, profiles: false, memory: false)
             case "agentprofile": Refresh(tasks: false, profiles: true, memory: false)
             case "agent": Refresh(tasks: false, profiles: true, memory: true)

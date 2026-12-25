@@ -1,4 +1,4 @@
-import { ACCOUNT_KV_BULK_GET_MAX_KEYS, ACCOUNT_KV_LIST_MAX_ROWS, type AccountKvTransport } from './accountKvHttpTransport';
+import { ACCOUNT_KV_BULK_GET_MAX_KEYS, ACCOUNT_KV_LIST_MAX_ROWS, ACCOUNT_KV_MUTATE_MAX_ROWS, type AccountKvTransport } from './accountKvHttpTransport';
 
 /** The relay's UserKVStore version rules, in memory: the boundary fake for account-scoped records. */
 export function createInMemoryAccountKv() {
@@ -21,6 +21,9 @@ export function createInMemoryAccountKv() {
       });
     },
     async mutate(mutations) {
+      if (mutations.length < 1 || mutations.length > ACCOUNT_KV_MUTATE_MAX_ROWS) {
+        throw new RangeError(`the relay writes 1 to ${ACCOUNT_KV_MUTATE_MAX_ROWS} rows at once, not ${mutations.length}`);
+      }
       const conflicts = mutations.filter((m) => (rows.get(m.key)?.version ?? -1) !== m.version);
       if (conflicts.length > 0) {
         return { ok: false, current: conflicts.map((m) => ({ key: m.key, version: rows.get(m.key)?.version ?? -1 })) };
