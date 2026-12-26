@@ -1,4 +1,3 @@
-import { createConnection } from 'node:net';
 import { networkInterfaces } from 'node:os';
 
 import {
@@ -7,6 +6,7 @@ import {
 } from '@happier-dev/cli-common/tailscale';
 
 import { tailscaleServeHttpsUrlForInternalServerUrl } from '@/integrations/tailscale/tailscaleServe';
+import { canConnectToTcpEndpoint as defaultCanConnectToTcpEndpoint, type TcpProbeParams } from '@/utils/network/canConnectToTcpEndpoint';
 
 export type CurrentMachineReachableServerUrlCandidateSource =
   | 'tailscale-serve'
@@ -37,12 +37,6 @@ export type NetworkInterfaceAddressLike = Readonly<{
 }>;
 
 type NetworkInterfacesLike = Record<string, readonly NetworkInterfaceAddressLike[] | undefined>;
-
-type TcpProbeParams = Readonly<{
-  host: string;
-  port: number;
-  timeoutMs: number;
-}>;
 
 export type CurrentMachineReachableServerUrlCandidateDeps = Readonly<{
   getNetworkInterfaces?: () => NetworkInterfacesLike;
@@ -209,22 +203,6 @@ function buildServerUrlForAddress(localServerUrl: URL, address: string): string 
   const host = parseIpFamily(address) === 6 ? `[${address}]` : address;
   const port = localServerUrl.port ? `:${localServerUrl.port}` : '';
   return `${localServerUrl.protocol}//${host}${port}`;
-}
-
-async function defaultCanConnectToTcpEndpoint(params: TcpProbeParams): Promise<boolean> {
-  return await new Promise<boolean>((resolve) => {
-    let done = false;
-    const socket = createConnection({ host: params.host, port: params.port });
-    const finish = (value: boolean) => {
-      if (done) return;
-      done = true;
-      socket.destroy();
-      resolve(value);
-    };
-    socket.setTimeout(params.timeoutMs, () => finish(false));
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-  });
 }
 
 /**

@@ -34,6 +34,7 @@ function createDeps(overrides: Partial<ParentSessionNoticeDeps> = {}) {
     readCredentials: async () => credentials,
     sendSessionMessage: sendSessionMessage as unknown as ParentSessionNoticeDeps['sendSessionMessage'],
     readSessionMetadata: async () => ({}),
+    readHandoffStop: async () => null,
     log,
     ...overrides,
   };
@@ -54,6 +55,40 @@ describe('notifyParentSessionBestEffort', () => {
     }, deps);
 
     expect(sendSessionMessage).not.toHaveBeenCalled();
+  });
+
+  describe('when the child stops only to move to another machine', () => {
+    const stopped = { kind: 'stopped', reason: 'Signal SIGTERM', crashed: false } as const;
+
+    it('says nothing between turns: the child goes on there and reports from there', async () => {
+      const { deps, sendSessionMessage } = createDeps({ readHandoffStop: async () => ({ cutTurn: false }) });
+
+      await notifyParentSessionBestEffort({ session: createChildSession(), event: stopped }, deps);
+
+      expect(sendSessionMessage).not.toHaveBeenCalled();
+    });
+
+    it('says so when the move cut a turn short: nobody else will finish it', async () => {
+      const { deps, sendSessionMessage } = createDeps({ readHandoffStop: async () => ({ cutTurn: true }) });
+
+      await notifyParentSessionBestEffort({ session: createChildSession(), event: stopped }, deps);
+
+      expect(sendSessionMessage).toHaveBeenCalledOnce();
+      const [request] = sendSessionMessage.mock.calls[0] as unknown as [{ message: string }];
+      expect(request.message).toMatch(/^Event: stopped \(moving to another machine[^\n]*\)$/m);
+      expect(request.message).not.toContain('SIGTERM');
+    });
+
+    it('still reports a crash', async () => {
+      const { deps, sendSessionMessage } = createDeps({ readHandoffStop: async () => ({ cutTurn: false }) });
+
+      await notifyParentSessionBestEffort({
+        session: createChildSession(),
+        event: { kind: 'stopped', reason: 'Uncaught exception', crashed: true },
+      }, deps);
+
+      expect(sendSessionMessage).toHaveBeenCalledOnce();
+    });
   });
 
   it('wakes the parent with an automatic notice that names the child, the event, the excerpt and how to reply', async () => {

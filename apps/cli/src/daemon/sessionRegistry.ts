@@ -38,6 +38,11 @@ const DaemonSessionMarkerSchema = z.object({
     v: z.literal(1),
     requestedAtMs: z.number().int().nonnegative(),
   }).optional(),
+  // The runner is about to be stopped only so that its session can go on in another machine or folder.
+  handoffStopIntent: z.object({
+    v: z.literal(1),
+    requestedAtMs: z.number().int().nonnegative(),
+  }).optional(),
   terminalHostHealth: z.object({
     status: z.literal('host_dead'),
     sessionId: z.string().trim().min(1),
@@ -329,6 +334,44 @@ export async function readSessionMarkerForPid(pid: number): Promise<DaemonSessio
 
 function normalizeSessionId(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * Tells the session's runner, before it is signalled, that this stop is a handoff (or, with
+ * `moving: false`, that the stop didn't happen after all). It dies with the runner's marker, so a
+ * later runner of the session never inherits it.
+ */
+export async function setSessionMarkerHandoffStopIntent(params: Readonly<{
+  pid: number;
+  sessionId: string;
+  moving: boolean;
+}>): Promise<boolean> {
+  return await runWithSessionMarkerMutationLock(params.pid, async () => {
+    const existing = await readSessionMarkerForPid(params.pid);
+    if (!existing || existing.happySessionId !== params.sessionId) return false;
+
+    const {
+      happyHomeDir: _happyHomeDir,
+      updatedAt: _updatedAt,
+      handoffStopIntent: _handoffStopIntent,
+      ...rest
+    } = existing;
+    await writeSessionMarkerUnlocked({
+      ...rest,
+      ...(params.moving ? { handoffStopIntent: { v: 1 as const, requestedAtMs: Date.now() } } : {}),
+    });
+    return true;
+  });
+}
+
+/** Whether this runner is being stopped for a handoff, and if that cuts a turn short. */
+export async function readHandoffStop(params: Readonly<{
+  pid: number;
+  sessionId: string;
+}>): Promise<Readonly<{ cutTurn: boolean }> | null> {
+  const marker = await readSessionMarkerForPid(params.pid);
+  if (!marker?.handoffStopIntent || marker.happySessionId !== params.sessionId) return null;
+  return { cutTurn: marker.activeTurnId !== undefined };
 }
 
 export async function markSessionMarkerConnectedServiceRestartIntent(params: Readonly<{

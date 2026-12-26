@@ -11,6 +11,21 @@ describe('resolveMachineTransferRuntimeConfig', () => {
     delete process.env.HAPPIER_MACHINE_TRANSFER_SERVER_ROUTED_TIMEOUT_MS;
   });
 
+  it('does not advertise link-local IPv6 addresses, which mean nothing on another machine', () => {
+    const resolved = resolveMachineTransferRuntimeConfig({
+      networkInterfacesFn: () => ({
+        en1: [
+          { address: 'fe80::870:c529:21fd:458c', family: 'IPv6', internal: false } as never,
+          { address: 'FEBF::1', family: 'IPv6', internal: false } as never,
+          { address: '2001:db8::7', family: 'IPv6', internal: false } as never,
+          { address: '10.0.0.2', family: 'IPv4', internal: false } as never,
+        ],
+      }),
+    });
+
+    expect(resolved.directPeer.advertisedHosts).toEqual(['2001:db8::7', '10.0.0.2']);
+  });
+
   it('reads direct-peer and server-routed runtime env from one canonical resolver', () => {
     process.env.HAPPIER_FEATURE_MACHINES_TRANSFER_DIRECT_PEER__ENABLED = 'true';
     process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_SERVER_ENABLED = 'false';

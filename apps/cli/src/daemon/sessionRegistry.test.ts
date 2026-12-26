@@ -331,6 +331,27 @@ describe('sessionRegistry', () => {
     await expect(listSessionMarkers()).resolves.toHaveLength(0);
   });
 
+  it('tells a runner that it is being stopped to move, and whether that cuts its turn', async () => {
+    const { readHandoffStop, setSessionMarkerHandoffStopIntent, updateSessionMarkerActiveTurn, writeSessionMarker } =
+      await import('./sessionRegistry');
+    await writeSessionMarker({ pid: 9992, happySessionId: 'sess-moving', startedBy: 'daemon', cwd: '/tmp/work' });
+    const read = async () => await readHandoffStop({ pid: 9992, sessionId: 'sess-moving' });
+
+    await expect(read()).resolves.toBeNull();
+    await expect(setSessionMarkerHandoffStopIntent({ pid: 9992, sessionId: 'sess-moving', moving: true })).resolves.toBe(true);
+    await expect(read()).resolves.toEqual({ cutTurn: false });
+    await updateSessionMarkerActiveTurn({ pid: 9992, sessionId: 'sess-moving', activeTurnId: 'turn-1' });
+    await expect(read()).resolves.toEqual({ cutTurn: true });
+
+    // Another session's runner under a reused pid was never asked to move.
+    await expect(readHandoffStop({ pid: 9992, sessionId: 'sess-other' })).resolves.toBeNull();
+    await expect(setSessionMarkerHandoffStopIntent({ pid: 9992, sessionId: 'sess-other', moving: true })).resolves.toBe(false);
+
+    // The stop failed: the runner stays, and its next stop is an ordinary one.
+    await setSessionMarkerHandoffStopIntent({ pid: 9992, sessionId: 'sess-moving', moving: false });
+    await expect(read()).resolves.toBeNull();
+  });
+
   it('marks and clears connected-service restart intent on an existing marker', async () => {
     const {
       clearSessionMarkerConnectedServiceRestartIntent,

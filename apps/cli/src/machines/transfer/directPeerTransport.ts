@@ -4,6 +4,7 @@ import * as fsPromises from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 
 import { estimateJsonUtf8BytesBounded } from '@/transfers/shared/estimateJsonUtf8BytesBounded';
+import { canConnectToTcpEndpoint } from '@/utils/network/canConnectToTcpEndpoint';
 
 import fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler, ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -29,6 +30,7 @@ import {
   resolveDirectPeerTransferMaxTotalChunks,
   resolveDirectPeerTransferOpenBodyMaxBytes,
   resolveDirectPeerTransferPublishedTransferRegistryMaxEntries,
+  resolveDirectPeerTransferRequestTimeoutMs,
   resolveDirectPeerTransferRequestTimeoutOverrideMs as resolveDirectPeerTransferRequestTimeoutOverrideMsConfig,
   resolveDirectPeerTransferTtlMs,
 } from './transferRuntimeConfig';
@@ -1290,11 +1292,52 @@ export async function startDirectPeerTransferServer(params: Readonly<{
   };
 }
 
+/**
+ * A peer advertises every address it has, and one this machine can't reach may swallow the
+ * connection instead of refusing it: asked first, it holds the transfer until the operating system
+ * gives up (75 s on macOS, on every transfer of a handoff). All of them are knocked on at once and
+ * the first to answer goes first; the rest keep their order behind it, and so do all when none does.
+ */
+async function putAnsweringCandidateFirst(params: Readonly<{
+  candidates: readonly TransferEndpointCandidate[];
+  canConnect: typeof canConnectToTcpEndpoint;
+}>): Promise<readonly TransferEndpointCandidate[]> {
+  if (params.candidates.length < 2) return params.candidates;
+  const probes = new AbortController();
+  const timeoutMs = resolveDirectPeerTransferRequestTimeoutMs();
+  try {
+    const answering = await new Promise<TransferEndpointCandidate | null>((resolve) => {
+      let waiting = params.candidates.length;
+      for (const candidate of params.candidates) {
+        void (async () => {
+          const { hostname, port, protocol } = new URL(candidate.url);
+          return await params.canConnect({
+            host: hostname.replace(/^\[|\]$/g, ''),
+            port: port ? Number(port) : protocol === 'https:' ? 443 : 80,
+            timeoutMs,
+            signal: probes.signal,
+          });
+        })().catch(() => false).then((answers) => {
+          waiting -= 1;
+          if (answers) resolve(candidate);
+          else if (waiting === 0) resolve(null);
+        });
+      }
+    });
+    return answering
+      ? [answering, ...params.candidates.filter((candidate) => candidate !== answering)]
+      : params.candidates;
+  } finally {
+    probes.abort();
+  }
+}
+
 async function requestDirectPeerTransfer<TPayload>(params: Readonly<{
   transferId: string;
   endpointCandidates: readonly TransferEndpointCandidate[];
   openBody?: unknown;
   fetchFn?: typeof fetch;
+  canConnectToTcpEndpoint?: typeof canConnectToTcpEndpoint;
   now?: () => number;
   timeoutMs?: number;
   maxInMemoryPayloadBytes: number;
@@ -1323,15 +1366,19 @@ async function requestDirectPeerTransfer<TPayload>(params: Readonly<{
   };
   let lastError: Error | null = null;
 
-  for (const candidate of params.endpointCandidates) {
-    const parsedCandidate = TransferEndpointCandidateSchema.safeParse(candidate);
-    if (!parsedCandidate.success) continue;
-    if (parsedCandidate.data.expiresAt + expirySkewMs < now()) continue;
-    if (parsedCandidate.data.kind !== 'http' && parsedCandidate.data.kind !== 'https') {
-      continue;
-    }
+  const usableCandidates = params.endpointCandidates.flatMap((candidate): TransferEndpointCandidate[] => {
+    const parsed = TransferEndpointCandidateSchema.safeParse(candidate);
+    if (!parsed.success || parsed.data.expiresAt + expirySkewMs < now()) return [];
+    return parsed.data.kind === 'http' || parsed.data.kind === 'https' ? [parsed.data] : [];
+  });
+  const candidates = await putAnsweringCandidateFirst({
+    candidates: usableCandidates,
+    canConnect: params.canConnectToTcpEndpoint ?? canConnectToTcpEndpoint,
+  });
+
+  for (const candidate of candidates) {
     try {
-      const auth = extractDirectPeerRequestAuth(parsedCandidate.data);
+      const auth = extractDirectPeerRequestAuth(candidate);
       const headers: Record<string, string> = {
         [DIRECT_PEER_RECIPIENT_PUBLIC_KEY_HEADER]: recipientKeyPair.recipientPublicKeyBase64,
       };
@@ -1458,6 +1505,7 @@ export async function requestDirectPeerTransferToFile(params: Readonly<{
   destinationPath: string;
   openBody?: unknown;
   fetchFn?: typeof fetch;
+  canConnectToTcpEndpoint?: typeof canConnectToTcpEndpoint;
   now?: () => number;
   timeoutMs?: number;
   onProgress?: (receivedBytes: number) => Promise<void> | void;
