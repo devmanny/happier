@@ -1233,7 +1233,8 @@ public final class HappierStore {
         sessionGroups = []
         sessionGroupIds = [:]
         sessionGroupsAvailable = false
-        checkedGroupsFeature = false
+        sessionMovesAvailable = false
+        checkedFeatures = false
         organizationIsPlain = nil
         // Changes still being sent belong to the account being left (`changeOrganization`).
         organizationWrites = 0
@@ -2218,6 +2219,12 @@ public final class HappierStore {
             log.error("send: unknown session or signed out")
             return false
         }
+        if sessionMoves[id] != nil {
+            // It would wake the session on the machine it is leaving.
+            lastError = String(localized: "The session is moving to another machine. Your message is back in the box; send it when it arrives.")
+            returnToComposer(text, in: id)
+            return false
+        }
         if let armed = armedAgents[id] {
             guard attachments.isEmpty else {
                 lastError = String(localized: "Send the switch to the new agent as text first; attachments can follow.")
@@ -2357,6 +2364,15 @@ public final class HappierStore {
             if !text.isEmpty { draftSeeds[sessionId] = text }
         } catch { report(error) }
     }
+
+    // MARK: - Moving to another machine (`HappierStore+SessionMove.swift`)
+
+    /// Sessions on their way to another machine.
+    public internal(set) var sessionMoves: [String: SessionMove.Progress] = [:]
+    /// Whether the relay lets sessions move (`sessions.handoff`); it isn't offered until it says so.
+    public private(set) var sessionMovesAvailable = false
+    /// How often a move is looked at.
+    @ObservationIgnored var movePollInterval: Duration = .seconds(1)
 
     // MARK: - Branching from a message (`session.fork`)
 
@@ -3608,7 +3624,7 @@ public final class HappierStore {
     @discardableResult
     public func resumeSession(_ sessionId: String) async -> Bool {
         guard let session = sessions[sessionId], session.status() == .offline,
-              session.archivedAt == nil, resumingSessions[sessionId] != true else { return false }
+              session.archivedAt == nil, resumingSessions[sessionId] != true, sessionMoves[sessionId] == nil else { return false }
         resumingSessions[sessionId] = true
         defer { resumingSessions[sessionId] = nil }
         do {
@@ -3771,7 +3787,7 @@ public final class HappierStore {
     public private(set) var sessionGroupIds: [String: String] = [:]
     /// Whether the relay keeps groups (`sessions.folders`); groups aren't offered until it says so.
     public private(set) var sessionGroupsAvailable = false
-    @ObservationIgnored private var checkedGroupsFeature = false
+    @ObservationIgnored private var checkedFeatures = false
     /// Whether group names are written plain (a plain account); asked once, when first needed.
     @ObservationIgnored private var organizationIsPlain: Bool?
     /// Bumped as each change to pins or groups starts and ends; with `organizationWrites` it tells a
@@ -3787,13 +3803,14 @@ public final class HappierStore {
     /// when another device changed them (`/v2/changes`), and when the app comes to the front.
     func refreshSessionOrganization() async {
         guard let api, let snapshots else { return }
-        if !checkedGroupsFeature {
+        if !checkedFeatures {
             do {
-                let available = SessionOrganization.groupsEnabled(features: try await api.features())
+                let features = try await api.features()
                 // Signed out or onto another relay meanwhile: not this account's answer.
                 guard self.snapshots === snapshots else { return }
-                sessionGroupsAvailable = available
-                checkedGroupsFeature = true
+                sessionGroupsAvailable = SessionOrganization.groupsEnabled(features: features)
+                sessionMovesAvailable = SessionMove.enabled(features: features)
+                checkedFeatures = true
             } catch {
                 logBackground(error, "relay features")
             }

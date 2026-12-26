@@ -402,6 +402,19 @@ displays scaled down to that width).
 (cd HappierScreenKit && ./fetch-webrtc.sh && swift test)   # loopback: both ends over real WebRTC
 ```
 
+## Moving a session to another machine
+
+A conversation's ⓘ menu offers **Move to Another Machine…** for Claude and OpenCode sessions when the
+relay turns `sessions.handoff` on. It is the official app's handoff: the session keeps its id, and the
+machine it is on coordinates the move (`daemon.sessionHandoff.start`), so the app only asks once and
+then looks at that operation (`actionOperation.*.v1`). Closing the app or losing the relay doesn't
+stop it. While it moves, the conversation shows how far it is and messages stay in the composer.
+
+The project's files go too unless the folder is already on the other machine; a folder that is there
+is never written to (the copy goes beside it). A Git project takes its history and uncommitted
+changes, plus its `.env` files if asked; other ignored files stay. A linked worktree arrives without
+its history, a folder without Git is copied whole, and a home folder is never copied.
+
 ## Terminal
 
 A conversation's ⓘ menu opens **Terminal**: a shell on the session's machine, in the session's

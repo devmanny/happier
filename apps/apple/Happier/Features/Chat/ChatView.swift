@@ -11,6 +11,7 @@ struct ChatView: View {
         SessionChatHost(sessionId: sessionId, details: details).equatable()
             .offlineNotice()
             .modifier(ForkingNotice(sessionId: sessionId))
+            .modifier(MovingNotice(sessionId: sessionId))
     }
 
     /// What the ⓘ menu shows, as plain values.
@@ -35,7 +36,8 @@ struct ChatView: View {
             sessionTasks: tasksPanelAvailable ? nil : sessionTaskCount,
             notificationsMuted: session?.notificationsMuted == true,
             screenMachineId: screenMachineId(of: session),
-            hasTerminal: session?.machineId != nil)
+            hasTerminal: session?.machineId != nil,
+            movable: store.sessionMovesAvailable && store.sessionMoves[sessionId] == nil && session.map(SessionMove.canMove) == true)
     }
 
     /// The Mac the session runs on, when its screen can be opened from the ⓘ menu. The session
@@ -863,6 +865,7 @@ private struct SessionToolbar: ViewModifier {
     @State private var showOidoListen = false
     @State private var screenMachineId: String?
     @State private var terminalSessionId: String?
+    @State private var movingToMachine = false
     @Binding var showActivity: Bool
     @Binding var finding: Bool
     @Binding var pinnedToEnd: Bool
@@ -916,6 +919,9 @@ private struct SessionToolbar: ViewModifier {
             .modifier(RenameSessionAlert(session: $renaming))
             .remoteScreen(machineId: $screenMachineId)
             .sessionTerminal(sessionId: $terminalSessionId)
+            .sheet(isPresented: $movingToMachine) {
+                MoveSessionSheet(sessionId: sessionId)
+            }
             .sheet(isPresented: $showOidoListen) {
                 OidoListenSheet(sessionId: sessionId)
             }
@@ -974,6 +980,7 @@ private struct SessionToolbar: ViewModifier {
         case .browser: openBrowser()
         case .viewScreen: AppHaptics.light(); screenMachineId = details.screenMachineId
         case .terminal: AppHaptics.light(); terminalSessionId = sessionId
+        case .moveToMachine: AppHaptics.light(); movingToMachine = true
         case .folderColor(let color):
             AppHaptics.light()
             if let path = store.sessions[sessionId]?.path { store.setFolderColor(color, forPath: path) }
@@ -1234,10 +1241,12 @@ private struct SessionDetailsMenu: View, Equatable {
         var screenMachineId: String? = nil
         /// The session says its machine, so a shell can be opened there.
         var hasTerminal = false
+        /// It can go to another machine, and isn't on its way to one.
+        var movable = false
     }
 
     enum Action {
-        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido, viewScreen, terminal
+        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido, viewScreen, terminal, moveToMachine
         case folderColor(AccountSettings.FolderColor?)
     }
 
@@ -1305,6 +1314,9 @@ private struct SessionDetailsMenu: View, Equatable {
                     Button("Rename…", systemImage: "pencil") { perform(.rename) }
                     if let path = details.folderPath {
                         FolderColorMenu(path: path, current: details.folderColor) { perform(.folderColor($0)) }
+                    }
+                    if details.movable {
+                        Button("Move to Another Machine…", systemImage: "laptopcomputer.and.arrow.down") { perform(.moveToMachine) }
                     }
                     if details.nested {
                         Button { perform(.moveToTopLevel) } label: {
