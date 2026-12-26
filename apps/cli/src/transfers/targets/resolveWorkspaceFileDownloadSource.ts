@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import type { Stats } from 'fs';
 import { rm, stat } from 'fs/promises';
 import { tmpdir } from 'os';
 import { basename, join } from 'path';
@@ -6,6 +7,7 @@ import { basename, join } from 'path';
 import { configuration } from '@/configuration';
 import type { FilesystemAccessPolicy } from '@/rpc/handlers/fileSystem/accessPolicy/filesystemAccessPolicy';
 import { authorizeFilesystemPath } from '@/rpc/handlers/fileSystem/accessPolicy/filesystemPathAuthorization';
+import { findKeptSentFile } from '@/session/sentFiles/keptSentFiles';
 
 import type { DownloadTransferSource } from './downloadTransferSource';
 import { buildZipArchive } from '../download/buildZipArchive';
@@ -22,6 +24,22 @@ type WorkspaceFileDownloadSourceResult =
 
 function createTempDownloadZipPath(): string {
     return join(tmpdir(), 'happier', 'file-zips', `${randomUUID()}.zip`);
+}
+
+/** The file, or the copy kept when the agent sent it to the user if it has since deleted it. */
+async function statOrKeptCopy(
+    resolvedPath: string,
+    requestedPath: string,
+): Promise<Readonly<{ filePath: string; sourceStats: Stats }>> {
+    try {
+        return { filePath: resolvedPath, sourceStats: await stat(resolvedPath) };
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        // Kept under the path the agent sent, which is the one the client asks for.
+        const kept = await findKeptSentFile(requestedPath) ?? await findKeptSentFile(resolvedPath);
+        if (!kept) throw error;
+        return { filePath: kept, sourceStats: await stat(kept) };
+    }
 }
 
 export async function resolveWorkspaceFileDownloadSource(input: Readonly<{
@@ -49,7 +67,7 @@ export async function resolveWorkspaceFileDownloadSource(input: Readonly<{
     }
 
     if (!asZip) {
-        const sourceStats = await stat(validation.resolvedPath);
+        const { filePath, sourceStats } = await statOrKeptCopy(validation.resolvedPath, path);
         if (!sourceStats.isFile()) {
             return { success: false, error: 'Download is only supported for files' };
         }
@@ -63,7 +81,7 @@ export async function resolveWorkspaceFileDownloadSource(input: Readonly<{
         return {
             success: true,
             source: {
-                filePath: validation.resolvedPath,
+                filePath,
                 deleteFileOnClose: false,
                 sizeBytes: sourceStats.size,
                 name: basename(validation.resolvedPath),

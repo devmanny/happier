@@ -198,6 +198,12 @@ That means:
 - the message stores a file-path reference
 - the agent reads that file from the session environment
 
+## Files an agent sends you
+
+Claude Code can put a file in the conversation with its `SendUserFile` tool: images and videos show inline, other files as cards. The file stays on the session's machine and comes down when it is shown or opened.
+
+When a send finishes, the CLI keeps a copy of each file in `sent-files` under its home folder (`~/.happier` by default) for 30 days, so it still opens after the agent deletes the original. The copy covers files sent by a session that runs a CLI version with this behavior; it stays on that machine.
+
 ## Attachments vs Link file
 
 Use **Attachments** when the file starts on your device and needs to be brought into the session.
