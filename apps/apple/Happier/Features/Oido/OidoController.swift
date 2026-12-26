@@ -424,15 +424,16 @@ final class OidoController {
     @ObservationIgnored private var sendingWatchRecordings: Task<Void, Never>?
 
     /// Keeps a piece the watch sent before its `WCSessionFile` goes away (when the delegate returns),
-    /// under the name that says what it is. False for any other file.
+    /// under the name that says what it is; also what was said with the walkie-talkie. False for any
+    /// other file.
     nonisolated static func keepWatchRecording(_ file: URL, metadata: [String: Any]?) -> Bool {
-        guard let piece = OidoWatchRecording(metadata: metadata) else {
-            log.error("a file from the watch that isn't an Oído recording")
+        guard let name = OidoWatchRecording(metadata: metadata)?.fileName ?? WalkieRecording(metadata: metadata)?.fileName else {
+            log.error("a file from the watch that isn't a recording of Oído's or the walkie-talkie's")
             return false
         }
         do {
             try FileManager.default.createDirectory(at: watchFolder, withIntermediateDirectories: true)
-            let destination = watchFolder.appending(path: piece.fileName)
+            let destination = watchFolder.appending(path: name)
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: file, to: destination)
             return true
@@ -443,13 +444,15 @@ final class OidoController {
     }
 
     /// Chunks every piece waiting from the watch, oldest first, with this phone's speech gate and under
-    /// the watch's `device_id`, whether or not Oído listens here; the uploader then sends them.
+    /// the watch's `device_id`, whether or not Oído listens here; the uploader then sends them. The
+    /// walkie-talkie's go first, whole: somebody is waiting for the answer.
     func takeWatchRecordings() {
         guard !takingWatchRecordings, let spool else { return }
         takingWatchRecordings = true
         holdForWatchRecordings()
         let uploader = uploader
-        Task.detached(priority: .utility) { [weak self] in
+        Task.detached(priority: .userInitiated) { [weak self] in
+            if Self.queueWalkieRecordings(into: spool) { await uploader?.wake() }
             Self.chunkWatchRecordings(into: spool)
             await uploader?.wake()
             await MainActor.run {
@@ -493,12 +496,39 @@ final class OidoController {
 
     nonisolated private static func waitingWatchRecordings() -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: watchFolder.path)) ?? []
-        return names.filter { OidoWatchRecording(fileName: $0) != nil }.sorted()
+        return names.filter { OidoWatchRecording(fileName: $0) != nil || WalkieRecording(fileName: $0) != nil }.sorted()
+    }
+
+    /// True when there's something new to send.
+    nonisolated private static func queueWalkieRecordings(into spool: OidoSpool) -> Bool {
+        var queued = false
+        for name in waitingWatchRecordings() {
+            guard let recording = WalkieRecording(fileName: name) else { continue }
+            let url = watchFolder.appending(path: name)
+            do {
+                let audio = try AVAudioFile(forReading: url)
+                let seconds = Double(audio.length) / audio.processingFormat.sampleRate
+                try spool.put(recording, audio: url, durationSeconds: seconds)
+                queued = true
+                log.notice("walkie-talkie: \(seconds, format: .fixed(precision: 1), privacy: .public) s queued")
+            } catch {
+                log.error("walkie-talkie recording unreadable: \(String(describing: error), privacy: .public)")
+                reject(name)
+            }
+        }
+        return queued
+    }
+
+    nonisolated private static func reject(_ name: String) {
+        let rejected = watchFolder.appending(path: "rejected")
+        try? FileManager.default.createDirectory(at: rejected, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: watchFolder.appending(path: name), to: rejected.appending(path: name))
     }
 
     nonisolated private static func chunkWatchRecordings(into spool: OidoSpool) {
         var tried: Set<String> = []
-        while let name = waitingWatchRecordings().first(where: { !tried.contains($0) }), let piece = OidoWatchRecording(fileName: name) {
+        while let name = waitingWatchRecordings().first(where: { !tried.contains($0) && OidoWatchRecording(fileName: $0) != nil }),
+              let piece = OidoWatchRecording(fileName: name) {
             tried.insert(name)
             let url = watchFolder.appending(path: name)
             let pipeline = OidoPipeline(settings: .init(deviceId: OidoWatchRecording.deviceId, source: OidoWatchRecording.source),
@@ -509,9 +539,7 @@ final class OidoController {
                 try FileManager.default.removeItem(at: url)
             } catch {
                 log.error("watch recording \(name, privacy: .public) unreadable: \(String(describing: error), privacy: .public)")
-                let rejected = watchFolder.appending(path: "rejected")
-                try? FileManager.default.createDirectory(at: rejected, withIntermediateDirectories: true)
-                try? FileManager.default.moveItem(at: url, to: rejected.appending(path: name))
+                reject(name)
             }
         }
     }

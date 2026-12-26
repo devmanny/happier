@@ -293,6 +293,16 @@ public final class HappierStore {
         }
     }
 
+    /// Whom the walkie-talkie talks to, on every device; nil turns it off. Whether it was saved: woken
+    /// by the watch, the app may not have its settings yet.
+    @discardableResult
+    public func setWalkieSession(_ sessionId: String?) async -> Bool {
+        if accountSettings == nil { await refreshAccountSettings() }
+        guard accountSettings != nil else { return false }
+        await updateAccountSettings { $0.delta(walkieSessionId: sessionId) }
+        return accountSettings?.walkieSessionId == sessionId
+    }
+
     // MARK: - Agents (sealed profiles in the account's UserKVStore, `agent/<id>/profile`)
 
     /// The user's agents by name; empty until loaded.

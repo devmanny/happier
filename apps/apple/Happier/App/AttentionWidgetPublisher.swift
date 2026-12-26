@@ -8,6 +8,7 @@ import WidgetKit
 /// recomputing on every change kept the CPU busy, and each reload wakes the widgets and the watch.
 struct AttentionWidgetPublisher: View {
     @Environment(HappierStore.self) private var store
+    @Environment(OidoController.self) private var oido
     @Environment(\.scenePhase) private var scenePhase
     @State private var lastPublishedAt: Date?
 
@@ -57,11 +58,42 @@ struct AttentionWidgetPublisher: View {
         store.sessionList.prefix(100).map { "\($0.id)|\($0.title)" }
     }
 
+    #if os(iOS)
+    /// Whom the watch's walkie-talkie talks to, and whom else it can pick.
+    private var walkie: WalkieContext? {
+        WalkieContext.current(settings: store.accountSettings, sessions: store.sessionList, loaded: store.hasLoadedSessions,
+                              hasComputer: oido.machineId != nil, saved: WalkieContext.load())
+    }
+
+    /// A new receiver goes to the watch at once, not at the widgets' pace: it's changed by hand, and
+    /// to talk to it now. The other conversations it can pick go with the next summary.
+    private func followWalkie() async {
+        struct Receiver: Equatable, Sendable {
+            let target: WalkieContext.Choice?
+            let hasComputer: Bool
+        }
+        for await receiver in Observations({ @MainActor [store, oido] in
+            let id = store.accountSettings?.walkieSessionId
+            let session = id.flatMap { store.sessions[$0] }.flatMap { $0.archivedAt == nil ? $0 : nil }
+            return store.hasLoadedSessions && store.accountSettings != nil
+                ? Receiver(target: session.map { .init(sessionId: $0.id, title: $0.title, agentId: $0.agentId) }, hasComputer: oido.machineId != nil)
+                : nil
+        }) where receiver != nil {
+            guard let walkie, walkie != WalkieContext.load() else { continue }
+            walkie.save()
+            WatchBridge.shared.publish(walkie)
+        }
+    }
+    #endif
+
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .task { await follow() }
+            #if os(iOS)
+            .task { await followWalkie() }
+            #endif
             // Tasks are read once at launch; after that they arrive live from the socket, and each
             // (re)connection, including coming back to the foreground, catches up through the
             // account's change cursor (`runSync`), so the foreground doesn't do it a second time.
@@ -77,8 +109,10 @@ struct AttentionWidgetPublisher: View {
                 TaskWidgetSnapshot(total: 0, overdue: 0, items: [], updatedAt: .now).save()
                 WidgetCenter.shared.reloadAllTimelines()
                 #if os(iOS)
+                WalkieContext.none.save()
                 WatchBridge.shared.publish(WatchContext(attention: AttentionSnapshot(total: 0, items: [], updatedAt: .now),
-                                                        activity: ActivitySnapshot(working: [], recent: [], usage: [], updatedAt: .now)))
+                                                        activity: ActivitySnapshot(working: [], recent: [], usage: [], updatedAt: .now),
+                                                        walkie: WalkieContext.none))
                 #endif
             }
     }
@@ -138,7 +172,9 @@ struct AttentionWidgetPublisher: View {
 
         // The watch shows the same summaries: sent only when they changed.
         #if os(iOS)
-        WatchBridge.shared.publish(WatchContext(attention: attention, activity: activity))
+        let walkie = walkie
+        walkie?.save()
+        WatchBridge.shared.publish(WatchContext(attention: attention, activity: activity, walkie: walkie))
         #endif
     }
 }

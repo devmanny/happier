@@ -102,19 +102,8 @@ final class WatchEar {
 
     private func listen() {
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .default)
-            try session.setActive(true)
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            // A format without a microphone behind it would raise an exception Swift can't catch.
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw WatchEarError.noMicrophone }
             let recorder = try PieceRecorder { Task { @MainActor in WatchEar.shared.sendWaiting() } }
-            input.installTap(onBus: 0, bufferSize: 4096, format: format, block: Self.tap(into: recorder))
-            engine.prepare()
-            try engine.start()
-            self.engine = engine
+            engine = try WatchMicrophone.start { recorder.receive($0) }
             self.recorder = recorder
             since = Date()
             state = .listening
@@ -125,12 +114,26 @@ final class WatchEar {
         }
     }
 
-    /// Made outside the main actor: the engine calls it on its audio thread.
-    nonisolated private static func tap(into recorder: PieceRecorder) -> AVAudioNodeTapBlock {
-        { buffer, _ in recorder.receive(buffer) }
+    // MARK: The walkie-talkie's turn
+
+    /// The walkie-talkie has the microphone: an order to an agent isn't something Oído overheard.
+    @ObservationIgnored private var lent = false
+
+    func lendMicrophone() {
+        guard state == .listening else { return }
+        lent = true
+        close(final: false)
+        state = .interrupted
+    }
+
+    func takeMicrophoneBack() {
+        guard lent else { return }
+        lent = false
+        if state == .interrupted { listenAgain() }
     }
 
     private func listenAgain() {
+        guard !lent else { return }
         // watchOS refuses to start a recording from the background.
         guard WKApplication.shared().applicationState == .active else { return }
         state = .starting
@@ -149,14 +152,11 @@ final class WatchEar {
     }
 
     private func close(final: Bool) {
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
+        if let engine { WatchMicrophone.stop(engine) }
         engine = nil
         recorder?.finish(final: final)
         recorder = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        WatchMicrophone.release()
         since = nil
         sendWaiting()
     }
@@ -185,6 +185,45 @@ final class WatchEar {
 
     private func refreshWaiting() {
         waiting = PieceRecorder.finishedPieces().count
+    }
+}
+
+/// The watch's microphone, for Oído or the walkie-talkie: one at a time.
+@MainActor
+enum WatchMicrophone {
+    /// `receive` is called on the engine's audio thread, with a buffer the engine reuses.
+    static func start(_ receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws -> AVAudioEngine {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.record, mode: .default)
+        try session.setActive(true)
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        // A format without a microphone behind it would raise an exception Swift can't catch.
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw WatchEarError.noMicrophone }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: tap(receive))
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+        return engine
+    }
+
+    static func stop(_ engine: AVAudioEngine) {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    static func release() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Made outside the main actor: the engine calls it on its audio thread.
+    nonisolated private static func tap(_ receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void) -> AVAudioNodeTapBlock {
+        { buffer, _ in receive(buffer) }
     }
 }
 

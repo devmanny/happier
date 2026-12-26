@@ -20,15 +20,17 @@ public struct OidoManifest: Codable, Sendable, Equatable {
     public var sizeBytes: Int
     public var sha256: String
     public var contentType: String
-    /// Only on conversation chunks ("conversation"); older servers ignore these keys.
+    /// Only on conversation chunks ("conversation") and the walkie-talkie ("walkie"); older servers ignore these keys.
     public var mode: String?
     public var overlapS: Double?
     public var previousChunkId: String?
     public var speaker: String?
+    /// Only on what's said with the walkie-talkie ("walkie"): the conversation it goes to.
+    public var sessionId: String?
 
     enum CodingKeys: String, CodingKey {
         case v, source, final, sha256, mode, speaker
-        case overlapS = "overlap_s", previousChunkId = "previous_chunk_id"
+        case overlapS = "overlap_s", previousChunkId = "previous_chunk_id", sessionId = "session_id"
         case clientChunkId = "client_chunk_id", deviceId = "device_id", startedAt = "started_at", durationS = "duration_s"
         case speechMap = "speech_map", audioFile = "audio_file", sizeBytes = "size_bytes", contentType = "content_type"
     }
@@ -80,6 +82,28 @@ public struct OidoSpool: Sendable {
             sha256: OidoHash.sha256(data), contentType: "audio/mp4",
             mode: chunk.conversation ? "conversation" : nil, overlapS: chunk.overlapSeconds > 0 ? chunk.overlapSeconds : nil,
             previousChunkId: chunk.overlapSeconds > 0 ? chunk.previousChunkId : nil, speaker: chunk.speaker)
+        return try queue(manifest, base: base)
+    }
+
+    /// Queues what was said with the walkie-talkie as it was recorded: whoever held the button chose
+    /// where it starts and ends, so no speech gate. `audio` is moved. It goes before Oído's chunks
+    /// (somebody is waiting for it): `pending()` sorts by name, and theirs start with 1.
+    @discardableResult
+    public func put(_ recording: WalkieRecording, audio file: URL, durationSeconds: Double) throws -> URL {
+        let base = "0_\(recording.startMs)_\(recording.id)"
+        let audio = directory.appending(path: base + ".m4a")
+        let data = try Data(contentsOf: file)
+        try? FileManager.default.removeItem(at: audio)
+        try FileManager.default.moveItem(at: file, to: audio)
+        return try queue(OidoManifest(
+            clientChunkId: recording.id, deviceId: OidoWatchRecording.deviceId, source: OidoWatchRecording.source,
+            startedAt: OidoManifest.timestamp(recording.startedAt), durationS: (durationSeconds * 1000).rounded() / 1000,
+            speechMap: [], final: true, audioFile: audio.lastPathComponent, sizeBytes: data.count,
+            sha256: OidoHash.sha256(data), contentType: "audio/mp4", mode: "walkie", sessionId: recording.sessionId), base: base)
+    }
+
+    /// The manifest goes last: a chunk is pending once it exists.
+    private func queue(_ manifest: OidoManifest, base: String) throws -> URL {
         let url = directory.appending(path: base + ".json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -87,7 +111,7 @@ public struct OidoSpool: Sendable {
         return url
     }
 
-    /// Queued manifests, oldest chunk first.
+    /// Queued manifests: the walkie-talkie's, then the oldest chunk first.
     public func pending() -> [URL] {
         Self.names(in: directory).filter { $0.hasSuffix(".json") }.sorted().map { directory.appending(path: $0) }
     }

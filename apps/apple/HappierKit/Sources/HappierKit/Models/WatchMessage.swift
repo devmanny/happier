@@ -8,6 +8,8 @@ public enum WatchMessage: Equatable, Sendable {
     case permission(sessionId: String, requestId: String, tool: String, allow: Bool)
     case reply(sessionId: String, text: String)
     case newSession(text: String)
+    /// Whom the walkie-talkie talks to from now on (`AccountSettings.walkieSessionId`).
+    case walkieTarget(sessionId: String)
 
     /// Property-list form for `WCSession.sendMessage`.
     public var dictionary: [String: Any] {
@@ -18,6 +20,8 @@ public enum WatchMessage: Equatable, Sendable {
             ["action": "reply", "sessionId": sessionId, "text": text]
         case .newSession(let text):
             ["action": "newSession", "text": text]
+        case .walkieTarget(let sessionId):
+            ["action": "walkieTarget", "sessionId": sessionId]
         }
     }
 
@@ -36,19 +40,22 @@ public enum WatchMessage: Equatable, Sendable {
         case "newSession":
             guard let text = text("text") else { return nil }
             self = .newSession(text: text)
+        case "walkieTarget":
+            guard let sessionId = text("sessionId") else { return nil }
+            self = .walkieTarget(sessionId: sessionId)
         default:
             return nil
         }
     }
 
-    /// The notification tap this amounts to (nil for a new session, which has its own path).
+    /// The notification tap this amounts to (nil for what has its own path).
     public var pushTap: PushTap? {
         switch self {
         case .permission(let sessionId, let requestId, let tool, let allow):
             PushTap(sessionId: sessionId, permission: .init(allow: allow, requestId: requestId, tool: tool))
         case .reply(let sessionId, let text):
             PushTap(sessionId: sessionId, permission: nil, reply: text)
-        case .newSession:
+        case .newSession, .walkieTarget:
             nil
         }
     }
@@ -82,16 +89,20 @@ public enum WatchReply: Equatable, Sendable {
 public struct WatchContext: Equatable, Sendable {
     public let attention: AttentionSnapshot
     public let activity: ActivitySnapshot
+    /// Nil from an iPhone app older than the walkie-talkie.
+    public let walkie: WalkieContext?
 
-    public init(attention: AttentionSnapshot, activity: ActivitySnapshot) {
+    public init(attention: AttentionSnapshot, activity: ActivitySnapshot, walkie: WalkieContext? = nil) {
         self.attention = attention
         self.activity = activity
+        self.walkie = walkie
     }
 
     public var dictionary: [String: Any] {
         var context: [String: Any] = ["v": 1]
         if let data = try? JSONEncoder().encode(attention) { context["attention"] = data }
         if let data = try? JSONEncoder().encode(activity) { context["activity"] = data }
+        if let walkie, let data = try? JSONEncoder().encode(walkie) { context["walkie"] = data }
         return context
     }
 
@@ -101,21 +112,23 @@ public struct WatchContext: Equatable, Sendable {
               let activity = try? JSONDecoder().decode(ActivitySnapshot.self, from: activityData) else { return nil }
         self.attention = attention
         self.activity = activity
+        walkie = (dictionary["walkie"] as? Data).flatMap { try? JSONDecoder().decode(WalkieContext.self, from: $0) }
     }
 
     public static func load(from defaults: UserDefaults? = UserDefaults(suiteName: AttentionSnapshot.appGroup)) -> WatchContext? {
         guard let attention = AttentionSnapshot.load(from: defaults), let activity = ActivitySnapshot.load(from: defaults) else { return nil }
-        return WatchContext(attention: attention, activity: activity)
+        return WatchContext(attention: attention, activity: activity, walkie: WalkieContext.load(from: defaults))
     }
 
     public func save(to defaults: UserDefaults? = UserDefaults(suiteName: AttentionSnapshot.appGroup)) {
         attention.save(to: defaults)
         activity.save(to: defaults)
+        walkie?.save(to: defaults)
     }
 
     /// Whether showing `other` instead would change anything on the watch.
     public func looksLike(_ other: WatchContext?) -> Bool {
         guard let other else { return false }
-        return attention.looksLike(other.attention) && activity.looksLike(other.activity)
+        return attention.looksLike(other.attention) && activity.looksLike(other.activity) && walkie == other.walkie
     }
 }
