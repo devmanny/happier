@@ -34,7 +34,7 @@ final class MetricKitReports: NSObject, MXMetricManagerSubscriber {
         }
     }
 
-    @MainActor private static func origin() -> DeviceDiagnostic.Origin {
+    @MainActor static func origin() -> DeviceDiagnostic.Origin {
         let info = Bundle.main.infoDictionary
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let osVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"

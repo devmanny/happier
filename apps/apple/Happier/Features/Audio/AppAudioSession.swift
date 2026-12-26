@@ -59,7 +59,8 @@ enum AppAudioSession {
         }
         uses.restarted()
         defer { onRestart?() }
-        try apply(plan, activate: true)
+        // Without what the session gathered until now (a TV that took the sound).
+        try apply(uses.plan ?? plan, activate: true)
         #else
         uses.restarted()
         #endif
@@ -118,33 +119,58 @@ enum AppAudioSession {
         #if os(iOS)
         _ = watchRoute
         let session = AVAudioSession.sharedInstance()
-        var options: AVAudioSession.CategoryOptions = []
-        if plan.options.contains(.mixWithOthers) { options.insert(.mixWithOthers) }
-        if plan.options.contains(.duckOthers) { options.insert(.duckOthers) }
-        if plan.options.contains(.defaultToSpeaker) { options.insert(.defaultToSpeaker) }
-        if plan.options.contains(.allowBluetoothA2DP) { options.insert(.allowBluetoothA2DP) }
-        // Play-and-record for everything, reading aloud included (`AudioSessionPlan`): it never
-        // follows a TV picked for AirPlay. Record-only left the speech synthesizer mute afterwards.
-        try session.setCategory(.playAndRecord, mode: .default, options: options)
+        try session.setCategory(plan.category == .playback ? .playback : .playAndRecord, mode: .default, options: options(of: plan))
         // iOS otherwise mutes dictation's ready tone while the microphone is active.
-        try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        if plan.category == .playAndRecord { try session.setAllowHapticsAndSystemSoundsDuringRecording(true) }
         if activate {
             do { try session.setActive(true) } catch {
                 // iOS can refuse a session able to record while the app is in the background, and
                 // there auto read lives on this session: without a microphone in use, go on with one
                 // that only plays (it may follow AirPlay to a TV until the next activation).
-                guard !uses.records else { throw error }
+                guard plan.category == .playAndRecord, !uses.records else { throw error }
                 log.notice("play-and-record refused, playing only: \(String(describing: error), privacy: .public)")
-                try session.setCategory(.playback, mode: .default, options: options.intersection([.mixWithOthers, .duckOthers]))
+                try session.setCategory(.playback, mode: .default, options: options(of: plan).intersection([.mixWithOthers, .duckOthers]))
                 try session.setActive(true)
                 return
             }
         }
+        if try leaveTV() { return }
         keepOffAirPlay(plan)
         #endif
     }
 
     #if os(iOS)
+    private static func options(of plan: AudioSessionPlan) -> AVAudioSession.CategoryOptions {
+        var options: AVAudioSession.CategoryOptions = []
+        if plan.options.contains(.mixWithOthers) { options.insert(.mixWithOthers) }
+        if plan.options.contains(.duckOthers) { options.insert(.duckOthers) }
+        if plan.options.contains(.defaultToSpeaker) { options.insert(.defaultToSpeaker) }
+        if plan.options.contains(.allowBluetoothA2DP) { options.insert(.allowBluetoothA2DP) }
+        return options
+    }
+
+    /// Reading in a session that only plays, a TV took the sound: goes on in play-and-record, before
+    /// a word is spoken there, and says whether it did. Called with the lock held.
+    private static func leaveTV() throws -> Bool {
+        guard uses.plan?.category == .playback, uses.plan?.staysOffAirPlay == true,
+              AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay }),
+              let plan = uses.playbackReachedTV() else { return false }
+        log.notice("playback followed AirPlay: reading goes on in play-and-record")
+        try apply(plan, activate: true)
+        return true
+    }
+
+    /// The session right after one of Happier's steps, for `OtherAudioWatch`.
+    static func step(_ name: String, at seconds: Double) -> OtherAudioWatch.Step {
+        let session = AVAudioSession.sharedInstance()
+        let options = session.categoryOptions
+        let names: [(AVAudioSession.CategoryOptions, String)] = [(.duckOthers, "duckOthers"), (.mixWithOthers, "mixWithOthers"),
+                                                                 (.defaultToSpeaker, "defaultToSpeaker"), (.allowBluetoothA2DP, "allowBluetoothA2DP")]
+        return .init(name: name, at: seconds, category: session.category.rawValue,
+                     options: names.filter { options.contains($0.0) }.map(\.1),
+                     route: (session.currentRoute.inputs + session.currentRoute.outputs).map(\.portType.rawValue))
+    }
+
     /// Whether Happier moved its output to the iPhone's speaker (`keepOffAirPlay`).
     nonisolated(unsafe) private static var overridden = false
 
@@ -187,6 +213,9 @@ enum AppAudioSession {
             queue.async {
                 lock.withLock {
                     guard let plan = uses.plan else { return }
+                    do { if try leaveTV() { return } } catch {
+                        log.error("leaving the TV failed: \(String(describing: error), privacy: .public)")
+                    }
                     keepOffAirPlay(plan)
                 }
             }
