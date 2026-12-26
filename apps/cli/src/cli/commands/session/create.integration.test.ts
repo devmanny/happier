@@ -58,6 +58,8 @@ describe('happier session create (integration)', () => {
   let machineKeySeed: Uint8Array;
   let observedInitialMessageRpc = false;
   let observedSpawnBody: Record<string, unknown> | null = null;
+  /** The session's metadata as the command last wrote it; null when it wrote none. */
+  let writtenMetadata: any = null;
   let sessionGetAttempts = 0;
   let sessionGetNotFoundUntil = 0;
   let callerSessionGetAttempts = 0;
@@ -85,6 +87,7 @@ describe('happier session create (integration)', () => {
     let metadataVersion = 0;
     observedInitialMessageRpc = false;
     observedSpawnBody = null;
+    writtenMetadata = null;
     sessionGetAttempts = 0;
     sessionGetNotFoundUntil = 0;
     callerSessionGetAttempts = 0;
@@ -191,9 +194,7 @@ describe('happier session create (integration)', () => {
           return;
         }
 
-        const decrypted = decryptWithDataKey(decodeBase64(metadata.ciphertext, 'base64'), dek);
-        expect(decrypted?.summary?.text).toBe('My Title');
-        expect(decrypted?.tag).toBe('MyTag');
+        writtenMetadata = decryptWithDataKey(decodeBase64(metadata.ciphertext, 'base64'), dek);
         metadataCiphertext = metadata.ciphertext;
         metadataVersion += 1;
         res.statusCode = 200;
@@ -240,9 +241,7 @@ describe('happier session create (integration)', () => {
       emit: async (event: string, args: unknown[]) => {
         if (event === 'update-metadata') {
           const [data, callback] = args as [any, ((value: unknown) => void) | undefined];
-          const decrypted = decryptWithDataKey(decodeBase64(String(data?.metadata ?? ''), 'base64'), dek);
-          expect(decrypted?.summary?.text).toBe('My Title');
-          expect(decrypted?.tag).toBe('MyTag');
+          writtenMetadata = decryptWithDataKey(decodeBase64(String(data?.metadata ?? ''), 'base64'), dek);
           metadataCiphertext = String(data.metadata);
           metadataVersion = 1;
           callback?.({ result: 'success', version: metadataVersion, metadata: metadataCiphertext });
@@ -319,6 +318,7 @@ describe('happier session create (integration)', () => {
       expect(parsed.data?.session?.id).toBe('sess_integration_create_123');
       expect(parsed.data?.session?.tag).toBe('MyTag');
       expect(parsed.data?.session?.title).toBe('My Title');
+      expect(writtenMetadata).toMatchObject({ tag: 'MyTag', summary: { text: 'My Title' } });
       expect(parsed.data?.session?.active).toBe(true);
       expect(parsed.data?.session?.encryption?.type).toBe('dataKey');
       expectSpawnFirstInput(observedSpawnBody, {
@@ -362,6 +362,7 @@ describe('happier session create (integration)', () => {
         data: { created: true },
       });
       expect(callerSessionGetAttempts).toBeGreaterThan(0);
+      expect(writtenMetadata).toMatchObject({ spawnedBySessionV1: { parentSessionId: 'sess_integration_caller_123' } });
       expect(observedSpawnBody).toEqual(expect.objectContaining({ permissionMode: 'yolo' }));
     } finally {
       output.restore();

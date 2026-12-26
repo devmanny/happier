@@ -1161,10 +1161,6 @@ describe('runDaemonServiceCliCommand', () => {
   });
 
   it('prefers the invoking sudo user home + happier home for user-scoped service operations run as root', async () => {
-    envScope.patch({
-      // Mirror typical `sudo` behavior where user env is not preserved unless explicitly requested.
-      HAPPIER_HOME_DIR: '',
-    });
     vi.resetModules();
 
     vi.doMock('node:os', async () => {
@@ -1192,6 +1188,9 @@ describe('runDaemonServiceCliCommand', () => {
         ...process.env,
         HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux',
         HAPPIER_DAEMON_SERVICE_UID: '0',
+        // Mirror typical `sudo` behavior where user env is not preserved unless explicitly requested.
+        // Only here: this process without a Happier home would create the real user's.
+        HAPPIER_HOME_DIR: '',
         SUDO_USER: 'sudo-user',
         HOME: '/root',
       },
