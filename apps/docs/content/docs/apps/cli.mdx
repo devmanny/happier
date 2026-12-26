@@ -279,6 +279,20 @@ nothing. `happier doctor repair` fixes what it can. Both are covered in
 [Check your setup](/getting-started/check-your-setup), along with the
 `happier service` commands that manage automatic startup.
 
+## Reports from the Apple app
+
+When the native app for iPhone and iPad crashes or hangs, Apple hands it a
+report (MetricKit), and the app keeps it in your account, encrypted. Bring those
+reports to this machine to look into a problem or share them with a bug report:
+
+```bash
+happier diagnostics pull
+```
+
+They are saved in `~/.happier/diagnostics` and then removed from your account.
+`--out <dir>` saves them somewhere else, `--keep` leaves them in your account
+too, and `--json` prints a summary for scripts.
+
 ## Notifications from a script
 
 Send a notification to your own devices from anywhere a shell runs — the end of
