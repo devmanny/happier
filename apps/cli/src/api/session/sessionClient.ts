@@ -300,6 +300,7 @@ import {
     waitForExecutionRun,
 } from '@/session/services/executionRuns';
 import { normalizeExecutionRunWaitTimeoutMs } from '@/session/services/executionRunWaitTiming';
+import { keepSentFiles } from '@/session/sentFiles/keptSentFiles';
 import { createEventShapeLoggerForLog } from '@/diagnostics/eventShapeForLog';
 import { runSupervisedRequest } from '@/api/connection/requestSupervision/runSupervisedRequest';
 import { updateAgentStateBestEffort, updateMetadataBestEffort, type AgentStateWriteOptions } from './sessionWritesBestEffort';
@@ -4159,6 +4160,8 @@ export class ApiSessionClient extends EventEmitter {
         sidechainId: string | null;
     } {
         this.outboundShapeLogger.log('claude:raw-jsonl', body);
+        // A send only names the file; the agent may delete it before the user opens it.
+        void keepSentFiles(body);
 
         const sidechainId = (() => {
             const raw = (body as any)?.sidechainId;

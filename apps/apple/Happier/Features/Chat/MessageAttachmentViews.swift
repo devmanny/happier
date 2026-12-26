@@ -164,8 +164,8 @@ struct SentFileCard: View {
 }
 
 /// A sent image or video as a thumbnail: this device's own preview, the one the sender put in
-/// the message, or one made from the file (images). Tap: the file comes down from the computer
-/// (once) and opens in the system viewer.
+/// the message, or one made from the file (images and short videos). Tap: the file comes down from
+/// the computer (once) and opens in the system viewer.
 struct MessageAttachmentTile: View {
     let file: MessageAttachment
     let sessionId: String
@@ -212,7 +212,8 @@ struct MessageAttachmentTile: View {
         .disabled(downloading != nil || file.path == nil)
         .accessibilityLabel(Text(file.name))
         .accessibilityHint(Text("Opens the preview"))
-        .task(id: file.id) {
+        // Its size comes with the send's result, a moment after the file itself.
+        .task(id: [file.id, file.sizeBytes.map(String.init)]) {
             if let local = AttachmentPreviews.cached(file.name) {
                 preview = local
             } else if let thumbnail = await store.attachmentThumbnail(file, in: sessionId) {

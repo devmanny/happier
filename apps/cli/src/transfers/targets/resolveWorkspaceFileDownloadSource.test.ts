@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { configuration } from '@/configuration';
+import { keepSentFiles } from '@/session/sentFiles/keptSentFiles';
+
 import { SESSION_RPC_FILE_TRANSFER_SIZE_LIMIT_ERROR } from '../policy/sessionRpcTransferPolicy';
 import { resolveWorkspaceFileDownloadSource } from './resolveWorkspaceFileDownloadSource';
 
@@ -141,5 +144,36 @@ describe('resolveWorkspaceFileDownloadSource', () => {
             success: false,
             error: SESSION_RPC_FILE_TRANSFER_SIZE_LIMIT_ERROR,
         });
+    });
+
+    it('serves the copy kept when it was sent once the agent has deleted the file', async () => {
+        const workspace = createWorkspace();
+        const home = createWorkspace();
+        const video = join(workspace, 'proposals.mp4');
+        writeFileSync(video, 'video', 'utf8');
+        const restoreHome = configuration.happyHomeDir;
+        Object.assign(configuration, { happyHomeDir: home });
+        try {
+            await keepSentFiles({
+                type: 'user',
+                message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1' }] },
+                toolUseResult: { attachments: [{ path: video, size: 5, file_uuid: 'uuid-1' }] },
+            });
+            rmSync(video);
+
+            const resolved = await resolveWorkspaceFileDownloadSource({ workingDirectory: workspace, path: video, asZip: false });
+
+            expect(resolved).toMatchObject({ success: true, source: { deleteFileOnClose: false, sizeBytes: 5, name: 'proposals.mp4' } });
+        } finally {
+            Object.assign(configuration, { happyHomeDir: restoreHome });
+        }
+    });
+
+    it('still fails for a missing file that was never sent', async () => {
+        const workspace = createWorkspace();
+
+        await expect(
+            resolveWorkspaceFileDownloadSource({ workingDirectory: workspace, path: join(workspace, 'gone.mp4'), asZip: false }),
+        ).rejects.toMatchObject({ code: 'ENOENT' });
     });
 });

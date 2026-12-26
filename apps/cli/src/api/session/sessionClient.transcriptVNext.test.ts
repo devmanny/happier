@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { RawJSONLines } from '@/backends/claude/types';
@@ -166,6 +169,37 @@ describe('ApiSessionClient transcript vNext transport', () => {
       'message',
       expect.objectContaining({ messageRole: 'user' }),
     );
+  });
+
+  it('keeps the file of a finished SendUserFile, so it opens after the agent deletes it', async () => {
+    vi.resetModules();
+    sessionSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true, id: 'm1', seq: 1, localId: 'l1', didWrite: true } });
+    userSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true } });
+    const home = mkdtempSync(join(tmpdir(), 'happier-session-sent-files-'));
+    const video = join(home, 'proposals.mp4');
+    writeFileSync(video, 'video');
+
+    const { configuration } = await import('@/configuration');
+    Object.assign(configuration, { happyHomeDir: home });
+    const { ApiSessionClient } = await import('./sessionClient');
+    const { findKeptSentFile } = await import('@/session/sentFiles/keptSentFiles');
+
+    try {
+      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1' }));
+      client.sendClaudeSessionMessage({
+        type: 'user',
+        uuid: 'sent-1',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '1 file delivered to user.' }] },
+        toolUseResult: { attachments: [{ path: video, size: 5, isImage: false, media_type: 'video/mp4', file_uuid: 'uuid-1' }] },
+      } as RawJSONLines);
+      await flushQueuedCommits(client as unknown as ClientWithQueuedCommits);
+
+      await vi.waitFor(async () => expect(await findKeptSentFile(video)).not.toBeNull());
+      rmSync(video);
+      expect(readFileSync((await findKeptSentFile(video))!, 'utf8')).toBe('video');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('stamps Claude assistant prose as agent', async () => {

@@ -3496,17 +3496,30 @@ public final class HappierStore {
         }
     }
 
-    /// The attachment's preview: the one the sender included, else (images up to 16 MB, as the
-    /// official client) made from the downloaded file and kept on disk. Nil for files to open first.
+    /// Images and short videos come down by themselves, to be seen in the conversation and open at
+    /// once (and still be here if the agent deletes the file it sent). A larger one waits to be
+    /// asked for, and so does a video of unknown size. 16 MB, as the official client's previews.
+    nonisolated static func downloadsForPreview(_ file: MessageAttachment) -> Bool {
+        let limit = 16 * 1024 * 1024
+        if file.isVideo { return file.sizeBytes.map { $0 <= limit } ?? false }
+        return file.isImage && (file.sizeBytes ?? 0) <= limit
+    }
+
+    /// The attachment's preview: the one the sender included, else the image or the video's first
+    /// frame from the file, downloaded for it if it's small (`downloadsForPreview`). Nil for other
+    /// files and for those to open first.
     public func attachmentThumbnail(_ file: MessageAttachment, in sessionId: String) async -> AttachmentThumbnail? {
         if let thumbnail = file.thumbnail { return thumbnail }
-        guard file.isImage, (file.sizeBytes ?? 0) <= 16 * 1024 * 1024 else { return nil }
-        let cached = Self.attachmentCacheURL(for: file, sessionId: sessionId).appendingPathExtension("thumb.jpg")
-        if let data = try? Data(contentsOf: cached) { return await AttachmentThumbnail.make(data: data, mimeType: "image/jpeg") }
+        guard file.isImage || file.isVideo else { return nil }
+        let local = Self.attachmentCacheURL(for: file, sessionId: sessionId)
+        guard FileManager.default.fileExists(atPath: local.path) || Self.downloadsForPreview(file) else { return nil }
+        // An image's is kept on disk; a video's is made again, since a JPEG doesn't keep its length.
+        let cached = local.appendingPathExtension("thumb.jpg")
+        if file.isImage, let data = try? Data(contentsOf: cached) { return await AttachmentThumbnail.make(data: data, mimeType: "image/jpeg") }
         do {
             let url = try await attachmentFile(file, in: sessionId)
-            guard let thumbnail = await AttachmentThumbnail.make(fileURL: url, mimeType: file.mimeType) else { return nil }
-            try? thumbnail.jpeg.write(to: cached)
+            guard let thumbnail = await AttachmentThumbnail.make(fileURL: url, mimeType: file.mimeType ?? (file.isVideo ? "video/mp4" : nil)) else { return nil }
+            if file.isImage { try? thumbnail.jpeg.write(to: cached) }
             return thumbnail
         } catch {
             log.error("attachment preview: \(String(describing: error), privacy: .public)")
