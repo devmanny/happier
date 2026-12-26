@@ -497,6 +497,22 @@ starts again when the app is back in front. "Oído" (`ToggleOidoIntent`) is also
 the watch for the Ultra's Action button (Settings › Action Button › Shortcut), Siri and Shortcuts: it
 opens the app (a recording can't start from the background), listens or stops, and taps the wrist.
 
+**Walkie-talkie.** One conversation of the account receives what's said holding a button on the watch.
+Which one is an account setting (`nativeWalkieSessionV1`), so any device can change it: **Receive
+Walkie-Talkie** in a conversation's ⓘ menu or its context menu in the list (where a small watch marks
+it), or the crown on the watch. The iPhone leaves the watch the receiver and the 15 most recent
+conversations (`WalkieContext`, in the same application context; a new receiver goes at once, not at
+the widgets' pace). A choice made on the watch goes back as `WatchMessage.walkieTarget`, or with
+`transferUserInfo` while the phone is out of reach. Holding the button records until it's let go; a
+tap talks hands-free until the next one, as does the App Shortcut (**Push to Talk**, `ToggleWalkieIntent`, for the
+Action button, which can't be held). A tap on the wrist says the microphone is on. Oído on the watch
+lends it the microphone meanwhile. The recording (`WalkieRecording`, one file however long it is) names
+the conversation it was said to, so changing the receiver afterwards doesn't reroute it. The iPhone
+puts it in Oído's spool whole, ahead of everything else and without the speech gate, with `mode`
+`walkie` and `session_id` in its manifest; the `oido` server on the Mac transcribes it first and sends
+the text with `happier session send`. It needs Oído's computer chosen on the iPhone (Settings › Oído)
+and an `oido` server that knows the walkie-talkie; an older one moves these to `rechazados/`.
+
 ## Current scope
 
 Sign in by linking from another device (QR) or with the secret key; connect a computer that ran

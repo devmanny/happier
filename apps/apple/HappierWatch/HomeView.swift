@@ -8,7 +8,10 @@ struct HomeView: View {
 
     var body: some View {
         List {
-            Section { EarRow() }
+            Section {
+                if let walkie = phone.walkie { WalkieRow(walkie: walkie) }
+                EarRow()
+            }
             if phone.attention.isEmpty, phone.working.isEmpty {
                 ContentUnavailableView {
                     Label(phone.context == nil ? "Open Happier on your iPhone" : "All caught up", systemImage: phone.context == nil ? "iphone" : "checkmark.circle.fill")
@@ -20,7 +23,7 @@ struct HomeView: View {
             if !phone.attention.isEmpty {
                 Section("Needs You") {
                     ForEach(phone.attention) { item in
-                        NavigationLink(value: item.sessionId) { AttentionRow(item: item) }
+                        NavigationLink(value: WatchRoute.session(item.sessionId)) { AttentionRow(item: item) }
                     }
                 }
             }

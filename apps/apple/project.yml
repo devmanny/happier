@@ -347,7 +347,7 @@ targets:
         # Everything comes from the iPhone app (no account keys, no relay on the wrist).
         WKRunsIndependentlyOfCompanionApp: false
         # Oído on the wrist: a recording started in the app goes on with the screen off.
-        NSMicrophoneUsageDescription: Happier listens when you turn on Oído on your watch, and your iPhone sends what's said to your Mac for transcription.
+        NSMicrophoneUsageDescription: Happier listens when you turn on Oído or talk with the walkie-talkie on your watch, and your iPhone sends what's said to your Mac for transcription.
         UIBackgroundModes: [audio]
         # A complication tapped opens its session.
         CFBundleURLTypes:
