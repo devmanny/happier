@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import HappierKit
@@ -104,6 +105,56 @@ import Testing
         #expect(urls[0] == urls[1])
         #expect(urls[0] != urls[2])
         #expect(urls.allSatisfy { $0.lastPathComponent == "chart.png" })
+    }
+}
+
+/// A video the agent sent shows its first frame and length, like the user's own.
+@Suite struct SentVideoPreviewTests {
+    /// Two seconds of a plain picture, as a real movie file.
+    private func writeVideo(to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 128])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for second in 0..<3 {
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 64, 128, kCVPixelFormatType_32BGRA, nil, &buffer)
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(adaptor.append(try #require(buffer), withPresentationTime: CMTime(value: CMTimeValue(second), timescale: 1)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
+    }
+
+    /// Again and again: the row comes back every time the conversation scrolls to it.
+    @MainActor @Test(arguments: [4_008_828, 90_000_000]) func aVideoOnThisDeviceShowsItsFirstFrameAndLength(sizeBytes: Int) async throws {
+        let sessionId = "sent-video-test-" + UUID().uuidString
+        let file = MessageAttachment(name: "propuestas.mp4", path: "/s/propuestas.mp4", mimeType: "video/mp4", sizeBytes: sizeBytes, revision: "toolu_1")
+        let url = HappierStore.attachmentCacheURL(for: file, sessionId: sessionId)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try await writeVideo(to: url)
+        let store = HappierStore(server: URL(string: "http://127.0.0.1:1")!)
+        for _ in 0..<2 {
+            let thumbnail = try #require(await store.attachmentThumbnail(file, in: sessionId))
+            #expect(thumbnail.height > thumbnail.width)
+            #expect(try abs(#require(thumbnail.durationSeconds) - 2) < 0.1)
+        }
+    }
+
+    /// Small ones come down by themselves, as images do, so they are here even if the agent
+    /// deletes them; a long one waits to be asked for, and so does one of unknown size.
+    @Test func onlySmallFilesComeDownByThemselves() {
+        func file(_ name: String, _ size: Int?) -> MessageAttachment { MessageAttachment(name: name, path: "/s/" + name, sizeBytes: size) }
+        #expect(HappierStore.downloadsForPreview(file("a.mp4", 4_008_828)))
+        #expect(!HappierStore.downloadsForPreview(file("a.mp4", 90_000_000)))
+        #expect(!HappierStore.downloadsForPreview(file("a.mp4", nil)))
+        #expect(HappierStore.downloadsForPreview(file("a.png", nil)))
+        #expect(!HappierStore.downloadsForPreview(file("a.png", 90_000_000)))
+        #expect(!HappierStore.downloadsForPreview(file("a.pdf", 1_000)))
     }
 }
 
