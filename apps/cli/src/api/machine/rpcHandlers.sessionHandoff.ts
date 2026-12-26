@@ -1340,7 +1340,11 @@ export function registerMachineSessionHandoffRpcHandlers(params: Readonly<{
     metadata: Record<string, unknown>;
     targetPath: string;
   }>) => Promise<NodeJS.ProcessEnv>;
-  stopSessionForHandoff?: (sessionId: string) => Promise<'stopped' | 'already_inactive' | 'failed'>;
+  /** `movingAway`: the session goes on elsewhere, so its runner doesn't report this stop as one. */
+  stopSessionForHandoff?: (
+    sessionId: string,
+    options?: Readonly<{ movingAway?: boolean }>,
+  ) => Promise<'stopped' | 'already_inactive' | 'failed'>;
   spawnSessionForHandoff?: (
     options: SpawnSessionOptions,
     hooks: SpawnSessionRunnerAcceptanceHooks,
@@ -2160,7 +2164,7 @@ export function registerMachineSessionHandoffRpcHandlers(params: Readonly<{
 	      const fastPathPromise = (async (): Promise<SessionHandoffStartFastPathResult> => {
 	        const sourceStopState =
 	          params.stopSessionForHandoff
-	            ? await params.stopSessionForHandoff(parsed.data.sessionId)
+	            ? await params.stopSessionForHandoff(parsed.data.sessionId, { movingAway: true })
 	            : 'already_inactive';
 	        if (sourceStopState === 'failed') {
 	          return {
@@ -2409,7 +2413,7 @@ export function registerMachineSessionHandoffRpcHandlers(params: Readonly<{
 
 		              const actualSourceStopState =
 		                params.stopSessionForHandoff
-		                  ? await params.stopSessionForHandoff(parsed.data.sessionId)
+		                  ? await params.stopSessionForHandoff(parsed.data.sessionId, { movingAway: true })
 		                  : 'already_inactive';
 		              if (actualSourceStopState === 'failed') {
 		                throw Object.assign(
@@ -2586,7 +2590,7 @@ export function registerMachineSessionHandoffRpcHandlers(params: Readonly<{
 			        ?? (async () => {
 			          const actualSourceStopState =
 			            params.stopSessionForHandoff
-			              ? await params.stopSessionForHandoff(parsed.data.sessionId)
+			              ? await params.stopSessionForHandoff(parsed.data.sessionId, { movingAway: true })
 			              : 'already_inactive';
 			          if (actualSourceStopState === 'failed') {
 			            throw Object.assign(
@@ -2618,7 +2622,7 @@ export function registerMachineSessionHandoffRpcHandlers(params: Readonly<{
 		    try {
 		      const stopState =
 		        params.stopSessionForHandoff
-		          ? await params.stopSessionForHandoff(parsed.data.sessionId)
+		          ? await params.stopSessionForHandoff(parsed.data.sessionId, { movingAway: true })
 		          : 'already_inactive';
 		      if (stopState === 'failed') {
 		        return {

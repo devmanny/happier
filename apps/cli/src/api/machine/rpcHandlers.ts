@@ -253,6 +253,8 @@ export type MachineRpcHandlers = {
   >;
   stopSession: (sessionId: string) => Promise<MachineStopSessionHandlerResult>;
   isSessionActive?: (sessionId: string) => Promise<boolean>;
+  /** Tells a session's runner that its next stop is (or, after all, isn't) a handoff. */
+  setSessionMovingAway?: (sessionId: string, moving: boolean) => Promise<void>;
   loadLocalSessionMetadata?: (sessionId: string) => Promise<SessionHandoffLocalMetadataSource | null>;
   resolveExistingStateEnvironment?: NonNullable<Parameters<typeof registerMachineSessionHandoffRpcHandlers>[0]['resolveExistingStateEnvironment']>;
   requestShutdown: () => void;
@@ -1382,12 +1384,15 @@ export function registerMachineRpcHandlers(params: Readonly<{
       }),
     } : {}),
     ...(handlers.spawnSessionForHandoff ? { spawnSessionForHandoff: handlers.spawnSessionForHandoff } : {}),
-    stopSessionForHandoff: async (sessionId) => {
+    stopSessionForHandoff: async (sessionId, options) => {
       const isActive = await handlers.isSessionActive?.(sessionId) ?? false;
       if (!isActive) {
         return 'already_inactive';
       }
-      return await stopSessionConfirmed(sessionId) ? 'stopped' : 'failed';
+      if (options?.movingAway) await handlers.setSessionMovingAway?.(sessionId, true);
+      if (await stopSessionConfirmed(sessionId)) return 'stopped';
+      if (options?.movingAway) await handlers.setSessionMovingAway?.(sessionId, false);
+      return 'failed';
     },
     ...(handlers.loadLocalSessionMetadata ? { loadLocalSessionMetadata: handlers.loadLocalSessionMetadata } : {}),
     ...(handlers.resolveExistingStateEnvironment ? { resolveExistingStateEnvironment: handlers.resolveExistingStateEnvironment } : {}),

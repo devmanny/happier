@@ -50,6 +50,11 @@ export function resolveDirectPeerServerEnabled(): boolean {
     && parseBooleanEnv(process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_SERVER_ENABLED, true);
 }
 
+/** `fe80::/10`. */
+function isIpv6LinkLocal(address: string): boolean {
+  return /^fe[89ab][0-9a-f]:/i.test(address);
+}
+
 export function resolveDirectPeerAdvertisedHosts(networkInterfacesFn: typeof networkInterfaces = networkInterfaces): string[] {
   const configuredHosts = String(process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_ADVERTISED_HOSTS ?? '')
     .split(',')
@@ -64,7 +69,8 @@ export function resolveDirectPeerAdvertisedHosts(networkInterfacesFn: typeof net
       if (family !== 'IPv4' && family !== 'IPv6') continue;
       const address = typeof entry.address === 'string' ? entry.address.trim() : '';
       if (!address) continue;
-      if (family === 'IPv6' && address.includes('%')) continue;
+      // A link-local address only means something together with this machine's own interface.
+      if (family === 'IPv6' && (address.includes('%') || isIpv6LinkLocal(address))) continue;
       hosts.add(address);
     }
   }

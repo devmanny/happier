@@ -65,6 +65,49 @@ describe('rpcHandlers (session handoff async prepare)', () => {
     }
   });
 
+  it('tells the runner it is moving before stopping it, and takes it back when it could not be stopped', async () => {
+    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-handoff-moving-away-'));
+    let registration: Awaited<ReturnType<typeof import('./rpcHandlers')['registerMachineRpcHandlers']>> | undefined;
+    try {
+      const transcriptPath = join(activeServerDir, 'native-1.jsonl');
+      await writeFile(transcriptPath, '{"type":"user","message":{"role":"user","content":"hello"}}\n');
+      vi.resetModules();
+      vi.doMock('@/configuration', async () => {
+        const actual = await vi.importActual<typeof import('@/configuration')>('@/configuration');
+        return { ...actual, configuration: { ...actual.configuration, activeServerId: 'cloud', activeServerDir,
+          privateKeyFile: join(activeServerDir, 'missing-access.key'), legacyPrivateKeyFile: join(activeServerDir, 'missing-legacy.key') } };
+      });
+      const { RpcHandlerManager } = await import('../rpc/RpcHandlerManager');
+      const { registerMachineRpcHandlers } = await import('./rpcHandlers');
+      const manager = new RpcHandlerManager({ scopePrefix: 'local', encryptionKey: new Uint8Array(32), encryptionVariant: 'dataKey' });
+      const steps: string[] = [];
+      registration = registerMachineRpcHandlers({ rpcHandlerManager: manager, handlers: {
+        // Only the daemon's process adapters are replaced.
+        spawnSession: async () => ({ type: 'success', sessionId: 'session-1' }),
+        stopSession: async () => { steps.push('stop'); return { status: 'incomplete', reason: 'runner_exit_timeout' }; },
+        isSessionActive: async () => true,
+        setSessionMovingAway: async (sessionId, moving) => { steps.push(`${sessionId} moving: ${moving}`); },
+        loadLocalSessionMetadata: async () => ({
+          exportMetadata: { path: activeServerDir, flavor: 'claude', machineId: 'source', claudeSessionId: 'native-1', claudeTranscriptPath: transcriptPath },
+        }),
+        requestShutdown: () => undefined,
+      } });
+
+      const result = await manager.invokeLocal(RPC_METHODS.DAEMON_SESSION_HANDOFF_START, {
+        sessionId: 'session-1', sourceMachineId: 'source', targetMachineId: 'target', sessionStorageMode: 'persisted',
+        preferredTransportStrategies: ['server_routed_stream'], negotiatedTransportStrategy: 'server_routed_stream',
+      });
+
+      expect(result).toMatchObject({ ok: false, errorCode: 'source_stop_failed' });
+      expect(steps).toEqual(['session-1 moving: true', 'stop', 'session-1 moving: false']);
+    } finally {
+      await registration?.dispose();
+      vi.doUnmock('@/configuration');
+      vi.resetModules();
+      await removeTestDirectory(activeServerDir);
+    }
+  });
+
   it('prepares existing-state through the native store without transfer and retains the mode across restart', async () => {
     const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-handoff-existing-prepare-'));
     const claudeHome = join(activeServerDir, 'claude-home');

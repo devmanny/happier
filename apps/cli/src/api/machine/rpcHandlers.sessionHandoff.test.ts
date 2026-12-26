@@ -1790,7 +1790,7 @@ function createLoopbackMachineTransferChannels() {
         recoveryActions: ['restart_on_source', 'keep_stopped'],
       }),
     });
-    expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1');
+    expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1', { movingAway: true });
     expect(stopSessionForHandoff.mock.invocationCallOrder[0]).toBeLessThan(
       exportSessionBundle.mock.invocationCallOrder[0]!,
     );
@@ -1903,7 +1903,7 @@ function createLoopbackMachineTransferChannels() {
     }
 
 	    await vi.waitFor(() => {
-	      expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1');
+	      expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1', { movingAway: true });
 	    });
 	    } finally {
       vi.doUnmock('@/configuration');
@@ -2444,7 +2444,7 @@ function createLoopbackMachineTransferChannels() {
       error: 'Failed to stop the active source session before handoff cutover',
     });
 
-    expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1');
+    expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1', { movingAway: true });
     expect(exportSessionBundle).not.toHaveBeenCalled();
   });
 
@@ -2606,7 +2606,7 @@ function createLoopbackMachineTransferChannels() {
         recoveryActions: ['restart_on_source', 'keep_stopped'],
       },
     });
-    expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1');
+    expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1', { movingAway: true });
     expect(stopSessionForHandoff.mock.invocationCallOrder[0]).toBeLessThan(
       exportSessionBundle.mock.invocationCallOrder[0]!,
     );

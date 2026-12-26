@@ -88,7 +88,7 @@ When an agent inside a session creates another session with `session.spawn_new`,
 - finishes a turn and becomes idle,
 - blocks on a permission approval or on a question for the user,
 - fails a turn with an error, or
-- stops (user stop, process exit, crash).
+- stops (user stop, process exit, crash). A [handoff](/sessions/session-handoff) is not a stop: the child goes on in the other machine and reports from there, so its parent only hears about it when the move cut a turn short.
 
 The report arrives in the parent as an ordinary user message so the parent agent wakes up and can react. It is clearly labelled as an automatic notice and carries the child's id and title, the event, a short excerpt of the child's last assistant message (or of the pending request), and the `happier session send <child-id> "..."` command to answer it.
 

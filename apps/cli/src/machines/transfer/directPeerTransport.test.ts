@@ -465,6 +465,83 @@ describe('direct peer machine transfer', () => {
     }
   });
 
+  describe('when the peer advertises an address this machine cannot reach', () => {
+    const UNREACHABLE_HOST = '192.0.2.10';
+
+    async function fetchWithProbe(
+      canConnectToTcpEndpoint: (params: Readonly<{ host: string; port: number; timeoutMs: number; signal?: AbortSignal }>) => Promise<boolean>,
+    ): Promise<Readonly<{ openedHosts: readonly string[]; payload: string }>> {
+      process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_ADVERTISED_HOSTS = '127.0.0.1';
+      const {
+        createDirectPeerTransferRegistry,
+        requestDirectPeerTransferToFile,
+        startDirectPeerTransferServer,
+      } = await import('./directPeerTransport');
+
+      let registry: ReturnType<typeof createDirectPeerTransferRegistry> | null = null;
+      const server = await startDirectPeerTransferServer({
+        readPublishedTransfer: (input) => registry?.readPublishedTransfer(input) ?? null,
+      });
+      registry = createDirectPeerTransferRegistry({
+        advertisedPort: server.port,
+        now: () => 2_000,
+        networkInterfacesFn: () => ({}),
+      });
+      const tempDir = await mkdtemp(join(tmpdir(), 'happier-direct-peer-transfer-unreachable-'));
+      const destinationPath = join(tempDir, 'payload-destination.bin');
+      const openedHosts: string[] = [];
+      try {
+        const [reachable] = registry.publishTransfer({
+          transferId: 'transfer_unreachable',
+          payload: Buffer.from('payload', 'utf8'),
+        }).endpointCandidates;
+        await requestDirectPeerTransferToFile({
+          transferId: 'transfer_unreachable',
+          endpointCandidates: [
+            { ...reachable!, url: reachable!.url.replace('127.0.0.1', UNREACHABLE_HOST) },
+            reachable!,
+          ],
+          destinationPath,
+          now: () => 2_000,
+          timeoutMs: 60_000,
+          canConnectToTcpEndpoint,
+          fetchFn: async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname.endsWith('/open')) openedHosts.push(url.hostname);
+            if (url.hostname === UNREACHABLE_HOST) throw new TypeError('connection dropped');
+            return await fetch(input, init);
+          },
+        });
+        return { openedHosts, payload: await readFile(destinationPath, 'utf8') };
+      } finally {
+        await server.stop();
+        await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+
+    it('asks the address that answers first, without waiting out the one that never does', async () => {
+      let abandonedProbeWasReleased = false;
+      const result = await fetchWithProbe(async ({ host, signal }) => {
+        if (host === '127.0.0.1') return true;
+        return await new Promise<boolean>((resolve) => {
+          signal?.addEventListener('abort', () => {
+            abandonedProbeWasReleased = true;
+            resolve(false);
+          }, { once: true });
+        });
+      });
+
+      expect(result).toEqual({ openedHosts: ['127.0.0.1'], payload: 'payload' });
+      expect(abandonedProbeWasReleased).toBe(true);
+    });
+
+    it('still tries every address, as advertised, when none answers the probe', async () => {
+      const result = await fetchWithProbe(async () => false);
+
+      expect(result).toEqual({ openedHosts: [UNREACHABLE_HOST, '127.0.0.1'], payload: 'payload' });
+    });
+  });
+
   it('honors caller-supplied timeoutMs for both open and chunk direct-peer fetches', async () => {
     process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_ADVERTISED_HOSTS = '127.0.0.1';
 

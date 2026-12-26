@@ -1,4 +1,5 @@
 import { getSessionNotificationTitle } from '@/agent/runtime/readyNotificationContext';
+import { readHandoffStop } from '@/daemon/sessionRegistry';
 import { readCredentials, type Credentials } from '@/persistence';
 import { sendSessionMessage, type SendSessionMessageResult } from '@/session/services/sendSessionMessage';
 import { tryDecryptSessionMetadata } from '@/session/transport/encryption/sessionEncryptionContext';
@@ -26,6 +27,8 @@ export type ParentSessionNoticeDeps = Readonly<{
   sendSessionMessage: (params: Parameters<typeof sendSessionMessage>[0]) => Promise<SendSessionMessageResult>;
   /** Decrypted metadata of another session, or null when it does not exist. */
   readSessionMetadata: (sessionId: string, credentials: Credentials) => Promise<unknown>;
+  /** Whether this process is stopping only so that its session can go on elsewhere. */
+  readHandoffStop: (childSessionId: string) => Promise<Readonly<{ cutTurn: boolean }> | null>;
   log: (message: string, details: unknown) => void;
 }>;
 
@@ -37,6 +40,8 @@ const LOG_PREFIX = '[parentSessionNotice]';
  * wake is the parent's Pending row. Same default the `session send` command uses.
  */
 const NOTICE_SEND_TIMEOUT_MS = 300_000;
+
+const HANDOFF_CUT_TURN_REASON = 'moving to another machine, which cut its turn short; wait for the move before messaging it';
 
 type ChildNoticeState = {
   lastTurnKey: string | null;
@@ -57,6 +62,7 @@ const defaultDeps: ParentSessionNoticeDeps = {
     const rawSession = await fetchSessionById({ token: credentials.token, sessionId });
     return rawSession ? tryDecryptSessionMetadata({ credentials, rawSession }) : null;
   },
+  readHandoffStop: async (sessionId) => await readHandoffStop({ pid: process.pid, sessionId }),
   log: (message, details) => logger.debug(message, details),
 };
 
@@ -196,6 +202,14 @@ export async function notifyParentSessionBestEffort(
 
   if (!admitEvent(stateFor(childSessionId), params.event)) return;
 
+  let event = params.event;
+  if (event.kind === 'stopped' && !event.crashed) {
+    const handoffStop = await deps.readHandoffStop(childSessionId).catch(() => null);
+    // The session goes on elsewhere and reports from there; only a turn it left halfway is news.
+    if (handoffStop && !handoffStop.cutTurn) return;
+    if (handoffStop) event = { ...event, reason: HANDOFF_CUT_TURN_REASON };
+  }
+
   if (await isMutualNesting({ childSessionId, parentSessionId }, deps)) {
     deps.log(`${LOG_PREFIX} Skipping notice: mutual nesting (the parent reports to this session)`, {
       childSessionId,
@@ -212,7 +226,7 @@ export async function notifyParentSessionBestEffort(
     message: buildChildSessionNoticeMessage({
       childSessionId,
       childSessionTitle: getSessionNotificationTitle(() => metadata),
-      event: params.event,
+      event,
     }),
   }, deps);
 }

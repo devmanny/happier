@@ -246,6 +246,7 @@ import { resolveTerminalHostLaunchFailure, resolveTerminalHostUnavailableSpawnEr
 import { prepareHerdrTerminalContext } from '@/terminal/runtime/prepareHerdrTerminalContext';
 import {
   clearSessionMarkerConnectedServiceRestartIntent,
+  setSessionMarkerHandoffStopIntent,
   readSessionMarkerForPid,
   refreshSessionMarkerRespawn,
   removeSessionMarker,
@@ -8845,6 +8846,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 }),
                 stopSession,
                 isSessionActive: isSessionAlreadyRunning,
+                setSessionMovingAway: async (sessionId, moving) => {
+                  await Promise.all(getCurrentChildren()
+                    .filter((child) => child.happySessionId === sessionId)
+                    .map(async ({ pid }) => {
+                      await setSessionMarkerHandoffStopIntent({ pid, sessionId, moving }).catch((error) => {
+                        // The move goes on; its parent session is told of an ordinary stop.
+                        logger.warn('[DAEMON RUN] Could not tell the runner its session is moving', { sessionId, pid, error });
+                      });
+                    }));
+                },
                 loadLocalSessionMetadata: loadLocalSessionMetadataForHandoff,
                 resolveExistingStateEnvironment: async ({ sessionId, metadata, targetPath }) => {
                   const agentId = resolveCatalogAgentId(resolveAgentIdFromSessionMetadata(metadata));
