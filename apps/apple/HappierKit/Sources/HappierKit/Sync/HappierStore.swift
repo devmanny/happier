@@ -47,6 +47,17 @@ public final class HappierStore {
     public private(set) var linkLostAt: Date?
     /// From the system's path monitor; it only words `offlineNotice`.
     public private(set) var hasNetworkPath = true
+    /// The same monitor's whole answer; nil until it gives the first one.
+    public private(set) var networkPath: NetworkPathStatus?
+    @ObservationIgnored var isLowPowerMode: () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }
+
+    /// Whether the videos an agent sends come down unasked: only on a network that costs nothing
+    /// (not cellular, nor another phone's hotspot, which looks like Wi-Fi), with Low Data Mode and
+    /// Low Power Mode off. Until the system describes the network, they wait.
+    public var downloadsVideosByItself: Bool {
+        guard let networkPath, networkPath.satisfied, !networkPath.isExpensive, !networkPath.isConstrained else { return false }
+        return !isLowPowerMode()
+    }
     public private(set) var server: URL
     /// Observed per session: activity in one session doesn't redraw views showing another.
     public let sessions = KeyedStore<Session>()
@@ -1679,12 +1690,14 @@ public final class HappierStore {
     private func watchNetworkPath(_ monitor: NetworkPathMonitor) {
         pathMonitor?.cancel()
         pathMonitor = monitor
-        monitor.start { [weak self] satisfied in
-            Task { @MainActor in self?.networkPathChanged(satisfied: satisfied) }
+        monitor.start { [weak self] status in
+            Task { @MainActor in self?.networkPathChanged(to: status) }
         }
     }
 
-    private func networkPathChanged(satisfied: Bool) {
+    private func networkPathChanged(to status: NetworkPathStatus) {
+        if networkPath != status { networkPath = status }
+        let satisfied = status.satisfied
         guard satisfied != hasNetworkPath else { return }
         hasNetworkPath = satisfied
         if satisfied {
@@ -3496,9 +3509,9 @@ public final class HappierStore {
         }
     }
 
-    /// Images and short videos come down by themselves, to be seen in the conversation and open at
-    /// once (and still be here if the agent deletes the file it sent). A larger one waits to be
-    /// asked for, and so does a video of unknown size. 16 MB, as the official client's previews.
+    /// Images and short videos come down by themselves (videos where `downloadsVideosByItself`), to
+    /// be seen in the conversation and open at once. A larger one waits to be asked for, and so does
+    /// a video of unknown size. 16 MB, as the official client's previews.
     nonisolated static func downloadsForPreview(_ file: MessageAttachment) -> Bool {
         let limit = 16 * 1024 * 1024
         if file.isVideo { return file.sizeBytes.map { $0 <= limit } ?? false }
@@ -3512,7 +3525,8 @@ public final class HappierStore {
         if let thumbnail = file.thumbnail { return thumbnail }
         guard file.isImage || file.isVideo else { return nil }
         let local = Self.attachmentCacheURL(for: file, sessionId: sessionId)
-        guard FileManager.default.fileExists(atPath: local.path) || Self.downloadsForPreview(file) else { return nil }
+        let comesDown = Self.downloadsForPreview(file) && (file.isImage || downloadsVideosByItself)
+        guard FileManager.default.fileExists(atPath: local.path) || comesDown else { return nil }
         // An image's is kept on disk; a video's is made again, since a JPEG doesn't keep its length.
         let cached = local.appendingPathExtension("thumb.jpg")
         if file.isImage, let data = try? Data(contentsOf: cached) { return await AttachmentThumbnail.make(data: data, mimeType: "image/jpeg") }
