@@ -31,6 +31,7 @@ test('one root-owned all-settled inventory drives local and CI shared-package te
     { id: 'docs:content', args: ['workspace', 'docs', 'check:content'] },
     { id: 'website', args: ['workspace', '@happier-dev/website', 'test'] },
     { id: 'relay-server', args: ['--cwd', 'packages/relay-server', 'test'] },
+    { id: 'apple:scripts', args: ['-s', 'test:apple:scripts'] },
   ]);
   assert.match(commands, /yarn -s test:shared-packages:local/u);
   assert.doesNotMatch(commands, /yarn workspace privacy-kit test\n/u);

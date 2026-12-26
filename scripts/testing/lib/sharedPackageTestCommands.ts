@@ -16,4 +16,5 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   { id: 'docs:content', args: ['workspace', 'docs', 'check:content'] },
   { id: 'website', args: ['workspace', '@happier-dev/website', 'test'] },
   { id: 'relay-server', args: ['--cwd', 'packages/relay-server', 'test'] },
+  { id: 'apple:scripts', args: ['-s', 'test:apple:scripts'] },
 ] as const satisfies readonly CommandSuiteEntry[];

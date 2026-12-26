@@ -142,6 +142,11 @@ export function classifyTestFile(relativePath: string): LaneId | null {
     return UNIT_TEST_RE.test(relativePath) ? 'test' : null;
   }
 
+  // The app's own tests are Swift (HappierKit); this is only its Safari extension's JavaScript.
+  if (relativePath.startsWith('apps/apple/')) {
+    return /^apps\/apple\/tests\/[^/]+\.test\.mjs$/.test(relativePath) ? 'test' : null;
+  }
+
   if (relativePath.startsWith('apps/bootstrap/')) {
     return UNIT_TEST_RE.test(relativePath) ? 'test' : null;
   }
