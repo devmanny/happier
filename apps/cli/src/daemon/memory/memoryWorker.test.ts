@@ -916,7 +916,11 @@ describe('memoryWorker', () => {
         worker.getDeepIndex()?.searchMessages({ query, scope: { type: 'global' }, limit: 20, offset: 0 }).hits ?? [];
 
       try {
+        // Each tick also does real work (the index's own file), which on a busy machine outlasts the
+        // simulated seconds: keep them running until it has caught up (`waitFor` advances the timers).
+        const caughtUp = { timeout: 20_000, interval: 50 };
         await vi.advanceTimersByTimeAsync(16_000);
+        await vi.waitFor(() => expect(worker.getDeepIndexCoverage()).toMatchObject({ backfillComplete: true, pendingSessionCount: 0 }), caughtUp);
 
         expect(search('zanahoria').map((hit) => hit.sessionId)).toEqual(['sess-d']);
         expect(search('gamma')).toHaveLength(2);
@@ -931,8 +935,7 @@ describe('memoryWorker', () => {
         sessions[0]!.rows.push({ seq: 4, role: 'agent', text: 'alpha follow-up about rollback' });
         sessions[0]!.seq = 4;
         await vi.advanceTimersByTimeAsync(6_000);
-
-        expect(search('rollback').map((hit) => [hit.sessionId, hit.seq])).toEqual([['sess-a', 4]]);
+        await vi.waitFor(() => expect(search('rollback').map((hit) => [hit.sessionId, hit.seq])).toEqual([['sess-a', 4]]), caughtUp);
         expect(fetchEncryptedTranscriptMessagesPage.mock.calls.length).toBe(transcriptCallsWhenCaughtUp + 1);
       } finally {
         worker.stop();

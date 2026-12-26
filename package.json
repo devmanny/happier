@@ -71,6 +71,7 @@
     "test": "yarn -s test:unit",
     "test:import-cycles": "yarn workspace @happier-dev/cli test:import-cycles",
     "test:unit": "node --experimental-strip-types scripts/testing/runRootTests.ts unit",
+    "test:apple:scripts": "node --test \"apps/apple/tests/*.test.mjs\"",
     "test:shared-packages:local": "node --experimental-strip-types scripts/testing/runSharedPackageTests.ts",
     "test:cli:slow": "yarn workspace @happier-dev/cli test:slow",
     "test:integration": "node --experimental-strip-types scripts/testing/runRootTests.ts integration",

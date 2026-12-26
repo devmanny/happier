@@ -89,6 +89,7 @@ vi.mock('@/api/api', () => ({
     ApiClient: {
         create: vi.fn(async () => ({
             machineSyncClient: () => harness.apiMachine,
+            push: vi.fn(() => ({})),
         })),
     },
     isMachineContentPublicKeyMismatchError: vi.fn(() => false),
@@ -127,19 +128,20 @@ vi.mock('@/ui/auth', () => ({
     })),
 }));
 
-vi.mock('@/configuration', () => ({
-    configuration: {
-        privateKeyFile: '/tmp/key',
-        happyHomeDir: '/tmp/home',
-        currentCliVersion: '0.0.0-test',
-        publicReleaseRing: 'stable',
-        serverUrl: 'https://api.happier.dev',
-        activeServerDir: '/tmp/server',
-        daemonReattachCatchUpConcurrency: 4,
-        daemonSpawnExistingSessionWaitForExitMs: 5_000,
-        daemonSpawnExistingSessionWaitForExitPollIntervalMs: 50,
-    },
-}));
+vi.mock('@/configuration', async (importOriginal) => {
+    const { configuration } = await importOriginal<typeof import('@/configuration')>();
+    return {
+        configuration: {
+            ...configuration,
+            currentCliVersion: '0.0.0-test',
+            serverUrl: 'https://api.happier.dev',
+            apiServerUrl: 'https://api.happier.dev',
+            daemonReattachCatchUpConcurrency: 4,
+            daemonSpawnExistingSessionWaitForExitMs: 5_000,
+            daemonSpawnExistingSessionWaitForExitPollIntervalMs: 50,
+        },
+    };
+});
 
 vi.mock('@/integrations/caffeinate', () => ({
     startCaffeinate: vi.fn(() => false),
@@ -193,7 +195,8 @@ vi.mock('@/backends/catalog', async () => {
     };
 });
 
-vi.mock('@/persistence', () => ({
+vi.mock('@/persistence', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@/persistence')>(),
     writeDaemonState: vi.fn(),
     writeDaemonStateIfLockOwned: vi.fn(() => true),
     writeConnectedServiceBrokerState: vi.fn(),
@@ -340,6 +343,19 @@ vi.mock('./spawn/resolveSpawnChildEnvironment', () => ({
 
 vi.mock('./automation/automationWorker', () => ({
     startAutomationWorker: harness.startAutomationWorker,
+}));
+
+// The daemon's newer background workers talk to the account over the network from the moment they start.
+vi.mock('@/daemon/agentTasks/taskDueNotifier', () => ({
+    startTaskDueNotifier: vi.fn(() => ({ stop: vi.fn() })),
+}));
+
+vi.mock('@/daemon/agentRooms/agentRoomWorker', () => ({
+    startAgentRoomWorker: vi.fn(() => null),
+}));
+
+vi.mock('@/daemon/agentFiles/agentFileSyncWorker', () => ({
+    startAgentFileSyncWorker: vi.fn(() => null),
 }));
 
 vi.mock('./memory/memoryWorker', () => ({

@@ -129,7 +129,7 @@ describe('createCodexAcpBackend', () => {
 
         await withEnv({
           HAPPIER_VARIANT: 'stable',
-          HAPPIER_HOME_DIR: undefined,
+          HAPPIER_HOME_DIR: dir,
           CODEX_HOME: undefined,
           HAPPIER_CODEX_ACP_BIN: undefined,
           OPENAI_API_KEY: undefined,

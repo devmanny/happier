@@ -320,6 +320,7 @@ vi.mock('@/api/api', () => ({
   ApiClient: {
     create: vi.fn(async () => ({
       machineSyncClient: harness.machineSyncClient,
+      push: vi.fn(() => ({})),
       listConnectedServiceAuthGroups: harness.listConnectedServiceAuthGroups,
       getConnectedServiceAuthGroup: harness.getConnectedServiceAuthGroup,
       getAccountEncryptionMode: harness.getAccountEncryptionMode,
@@ -473,10 +474,11 @@ vi.mock('@/backends/catalog', async (importOriginal) => ({
   notifyTerminalAttachmentRetiredThroughCatalog: vi.fn(async () => {}),
 }));
 
-vi.mock('@/persistence', () => {
+vi.mock('@/persistence', async (importOriginal) => {
   const writeDaemonState = vi.fn();
   const clearDaemonState = vi.fn(async () => true);
   return {
+    ...await importOriginal<typeof import('@/persistence')>(),
     clearDaemonState,
     writeDaemonState,
     writeDaemonStateIfLockOwned: vi.fn((state: unknown) => {
@@ -678,6 +680,19 @@ vi.mock('./spawn/resolveSpawnChildEnvironment', () => ({
 
 vi.mock('./automation/automationWorker', () => ({
   startAutomationWorker: harness.startAutomationWorker,
+}));
+
+// The daemon's newer background workers talk to the account over the network from the moment they start.
+vi.mock('@/daemon/agentTasks/taskDueNotifier', () => ({
+  startTaskDueNotifier: vi.fn(() => ({ stop: vi.fn() })),
+}));
+
+vi.mock('@/daemon/agentRooms/agentRoomWorker', () => ({
+  startAgentRoomWorker: vi.fn(() => null),
+}));
+
+vi.mock('@/daemon/agentFiles/agentFileSyncWorker', () => ({
+  startAgentFileSyncWorker: vi.fn(() => null),
 }));
 
 vi.mock('./memory/memoryWorker', () => ({
