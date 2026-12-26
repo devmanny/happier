@@ -4,7 +4,11 @@ import Foundation
 /// which of Happier's own steps. Happier only ever asks iOS to mix or to lower other audio, so when
 /// it stops instead this is the evidence of why: iOS says whether something else is playing and
 /// nothing more, so it's asked over and over around each step.
-public struct OtherAudioWatch: Sendable {
+///
+/// A class, with its own clock: as a struct kept in the speaker, asking it for the time of a step
+/// while adding that step was two accesses at once, and Swift closed the app (26 Dec 2026).
+@MainActor
+public final class OtherAudioWatch {
     /// Something Happier did to the audio session, and how the session was right after.
     public struct Step: Sendable, Equatable {
         public let name: String
@@ -24,16 +28,24 @@ public struct OtherAudioWatch: Sendable {
     }
 
     private let wasPlaying: Bool
+    private let clock: () -> Double
     private var steps: [Step] = []
     private var stopped: (at: Double, after: String?)?
     private var resumedAt: Double?
 
     /// `othersPlaying`: before Happier touched the session.
-    public init(othersPlaying: Bool) { wasPlaying = othersPlaying }
+    public init(othersPlaying: Bool, seconds: (() -> Double)? = nil) {
+        wasPlaying = othersPlaying
+        let start = ContinuousClock.now
+        clock = seconds ?? { (ContinuousClock.now - start) / .seconds(1) }
+    }
 
-    public mutating func note(_ step: Step) { steps.append(step) }
+    /// Since the reading started.
+    public var seconds: Double { clock() }
 
-    public mutating func sample(othersPlaying: Bool, at seconds: Double) {
+    public func note(_ step: Step) { steps.append(step) }
+
+    public func sample(othersPlaying: Bool, at seconds: Double) {
         guard wasPlaying else { return }
         if stopped == nil {
             if !othersPlaying { stopped = (seconds, steps.last?.name) }

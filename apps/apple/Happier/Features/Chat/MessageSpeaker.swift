@@ -69,7 +69,7 @@ final class MessageSpeaker: NSObject {
     @ObservationIgnored private var raiseTask: Task<Void, Never>?
     #if os(iOS)
     /// Whether a video or music stopped while auto read spoke (`watchOthers`).
-    @ObservationIgnored private var othersWatch: (watch: OtherAudioWatch, since: ContinuousClock.Instant)?
+    @ObservationIgnored private var othersWatch: OtherAudioWatch?
     #endif
     /// The voice sample playing in Settings (`preview`), kept so its end can be told apart.
     @ObservationIgnored private var previewUtterance: AVSpeechUtterance?
@@ -611,29 +611,24 @@ final class MessageSpeaker: NSObject {
     /// when it did. Asked off the main thread: the audio system answers.
     private func watchOthers() {
         guard othersWatch == nil, let store = autoReadStore else { return }
-        othersWatch = (OtherAudioWatch(othersPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying), .now)
+        let watch = OtherAudioWatch(othersPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying)
+        othersWatch = watch
         Task {
             var silent = 0
             while silent < 10 {
                 try? await Task.sleep(for: .milliseconds(500))
                 let playing = await Task.detached { AVAudioSession.sharedInstance().isOtherAudioPlaying }.value
-                othersWatch?.watch.sample(othersPlaying: playing, at: othersWatchSeconds)
+                watch.sample(othersPlaying: playing, at: watch.seconds)
                 silent = speakingText == nil || isPaused ? silent + 1 : 0
             }
-            let report = othersWatch?.watch.report()
             othersWatch = nil
-            if let report { await store.saveDeviceDiagnostic(report, kind: .diagnostic, origin: MetricKitReports.origin()) }
+            if let report = watch.report() { await store.saveDeviceDiagnostic(report, kind: .diagnostic, origin: MetricKitReports.origin()) }
         }
     }
 
-    private var othersWatchSeconds: Double {
-        guard let since = othersWatch?.since else { return 0 }
-        return (ContinuousClock.now - since) / .seconds(1)
-    }
-
     private func noteForOthers(_ step: String) {
-        guard othersWatch != nil else { return }
-        othersWatch?.watch.note(AppAudioSession.step(step, at: othersWatchSeconds))
+        guard let othersWatch else { return }
+        othersWatch.note(AppAudioSession.step(step, at: othersWatch.seconds))
     }
     #endif
 
