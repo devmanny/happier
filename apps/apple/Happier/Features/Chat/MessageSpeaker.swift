@@ -67,6 +67,10 @@ final class MessageSpeaker: NSObject {
     @ObservationIgnored private var restartOnResume = false
     /// Raises other audio shortly after the last message (`raiseOthersSoon`).
     @ObservationIgnored private var raiseTask: Task<Void, Never>?
+    #if os(iOS)
+    /// Whether a video or music stopped while auto read spoke (`watchOthers`).
+    @ObservationIgnored private var othersWatch: OtherAudioWatch?
+    #endif
     /// The voice sample playing in Settings (`preview`), kept so its end can be told apart.
     @ObservationIgnored private var previewUtterance: AVSpeechUtterance?
 
@@ -584,19 +588,49 @@ final class MessageSpeaker: NSObject {
     private func deactivateAudio() {
         #if os(iOS)
         AppAudioSession.end(by: self)
+        noteForOthers("end")
         #endif
     }
 
-    /// Plays with the silent switch on and the app minimized, through the microphone's session
+    /// Plays with the silent switch on and the app minimized, through the app's one session
     /// (`AppAudioSession`), so it keeps Oído's mic and stays off a TV picked for AirPlay. Music or a
     /// video goes on, lower, until the reading ends or pauses (`raiseOthersSoon`); with Oído
     /// listening it stays at its own volume (`AudioSessionPlan.resolve`).
     private func takeAudio() {
         raiseTask?.cancel()
         #if os(iOS)
+        watchOthers()
         _ = try? AppAudioSession.begin(.reading(ducksOthers: true), by: self)
+        noteForOthers("read")
         #endif
     }
+
+    #if os(iOS)
+    /// Auto read is about to speak: notes whether other audio stops meanwhile, until five seconds
+    /// after it's done (other audio is raised after one), and saves it for `happier diagnostics pull`
+    /// when it did. Asked off the main thread: the audio system answers.
+    private func watchOthers() {
+        guard othersWatch == nil, let store = autoReadStore else { return }
+        let watch = OtherAudioWatch(othersPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying)
+        othersWatch = watch
+        Task {
+            var silent = 0
+            while silent < 10 {
+                try? await Task.sleep(for: .milliseconds(500))
+                let playing = await Task.detached { AVAudioSession.sharedInstance().isOtherAudioPlaying }.value
+                watch.sample(othersPlaying: playing, at: watch.seconds)
+                silent = speakingText == nil || isPaused ? silent + 1 : 0
+            }
+            othersWatch = nil
+            if let report = watch.report() { await store.saveDeviceDiagnostic(report, kind: .diagnostic, origin: MetricKitReports.origin()) }
+        }
+    }
+
+    private func noteForOthers(_ step: String) {
+        guard let othersWatch else { return }
+        othersWatch.note(AppAudioSession.step(step, at: othersWatch.seconds))
+    }
+    #endif
 
     /// Nothing is being read any more. Auto read keeps the session for the next message.
     private func releaseAudio() {
@@ -623,6 +657,9 @@ final class MessageSpeaker: NSObject {
     /// The audio session restarted (`AppAudioSession.onRestart`): the silence that keeps auto read
     /// alive in the background, and a sentence being read, stopped with it.
     private func audioSessionRestarted() {
+        #if os(iOS)
+        noteForOthers("raise")
+        #endif
         if keepAlive != nil {
             setKeepAlive(false)
             setKeepAlive(true)

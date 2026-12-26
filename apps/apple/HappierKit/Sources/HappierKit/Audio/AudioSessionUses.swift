@@ -32,11 +32,12 @@ public enum AudioUse: Sendable, Hashable {
 }
 
 /// The audio session's configuration, kept free of AVFoundation so it can be decided and tested
-/// here. Always the play-and-record category in its default mode, without the AirPlay option, for
-/// every use: playback would follow AirPlay to a TV by itself (Apple implies AirPlay for the
-/// output-only categories), while play-and-record reaches non-mirrored AirPlay only with
-/// `.allowAirPlay`, which Happier never sets. One category for everything also means a dictation
-/// take starting under a reply being read doesn't move the route under the microphone.
+/// here. Play-and-record, in its default mode and without the AirPlay option, only while a
+/// microphone is in use: from 26 Nov 2026 it also carried reading aloud alone, and a YouTube video
+/// on the same iPhone then stopped for each message (Manny, 25-26 Dec), though every use mixes.
+/// Playback follows AirPlay to a TV by itself; when it does, reading goes on in play-and-record,
+/// which reaches a TV only if mirrored and can be moved back to the iPhone
+/// (`AudioSessionUses.playbackReachedTV`).
 public struct AudioSessionPlan: Sendable, Equatable {
     public struct Options: OptionSet, Sendable, Hashable {
         public let rawValue: Int
@@ -47,6 +48,9 @@ public struct AudioSessionPlan: Sendable, Equatable {
         public static let allowBluetoothA2DP = Options(rawValue: 1 << 3)
     }
 
+    public enum Category: Sendable, Equatable { case playAndRecord, playback }
+
+    public var category: Category
     public var options: Options
     /// Happier is speaking or dictating. Play-and-record still follows a mirrored screen to the TV
     /// (Apple's category documentation), so while this is set and the output is AirPlay, the
@@ -54,7 +58,8 @@ public struct AudioSessionPlan: Sendable, Equatable {
     /// alone leave the route as the user chose it.
     public var staysOffAirPlay: Bool
 
-    public init(options: Options, staysOffAirPlay: Bool) {
+    public init(category: Category = .playAndRecord, options: Options, staysOffAirPlay: Bool) {
+        self.category = category
         self.options = options
         self.staysOffAirPlay = staysOffAirPlay
     }
@@ -66,10 +71,13 @@ public struct AudioSessionPlan: Sendable, Equatable {
     /// must never inherit a lowering: undoing it would mean ending the session under its recording
     /// (and, in the background, not getting it back). Without a microphone running, the session
     /// can restart to raise it (`AudioSessionUses.Change.restart`).
-    public static func resolve(_ uses: some Sequence<AudioUse>) -> AudioSessionPlan? {
-        var any = false, ducks = true, ownSound = false
+    ///
+    /// `onTV`: playback alone sent Happier's sound to a TV.
+    public static func resolve(_ uses: some Sequence<AudioUse>, onTV: Bool = false) -> AudioSessionPlan? {
+        var any = false, ducks = true, ownSound = false, records = onTV
         for use in uses {
             any = true
+            records = records || use.records
             ducks = ducks && use.ducksOthers
             switch use {
             case .dictating, .reading: ownSound = true
@@ -77,10 +85,12 @@ public struct AudioSessionPlan: Sendable, Equatable {
             }
         }
         guard any else { return nil }
+        let others: Options = ducks ? .duckOthers : .mixWithOthers
+        // Playback already uses the speaker and Bluetooth; iOS refuses those options on it.
+        guard records else { return AudioSessionPlan(category: .playback, options: others, staysOffAirPlay: ownSound) }
         // Bluetooth headphones play in A2DP; the microphone stays the device's own (HFP would
         // drop music to call quality all day).
-        return AudioSessionPlan(options: [ducks ? .duckOthers : .mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP],
-                                staysOffAirPlay: ownSound)
+        return AudioSessionPlan(options: others.union([.defaultToSpeaker, .allowBluetoothA2DP]), staysOffAirPlay: ownSound)
     }
 }
 
@@ -104,6 +114,8 @@ public struct AudioSessionUses<Holder: Hashable & Sendable>: Sendable {
     public private(set) var plan: AudioSessionPlan?
     /// Other audio is down since the session last activated.
     private var lowered = false
+    /// Playback alone sent the sound to a TV since the session last started.
+    private var onTV = false
     /// A restart was asked for and nothing since made it unnecessary.
     public private(set) var restartPending = false
 
@@ -121,10 +133,21 @@ public struct AudioSessionUses<Holder: Hashable & Sendable>: Sendable {
         return reconfigure(recordingBefore: recording) ?? .keep
     }
 
+    /// The session, only playing, followed AirPlay to a TV: how to go on so that Happier's sound can
+    /// be moved back, until the session ends or restarts. Nil when it already records.
+    public mutating func playbackReachedTV() -> AudioSessionPlan? {
+        guard plan?.category == .playback else { return nil }
+        onTV = true
+        plan = AudioSessionPlan.resolve(uses.values, onTV: true)
+        return plan
+    }
+
     /// The restart asked for happened: other audio is back up.
     public mutating func restarted() {
         lowered = false
         restartPending = false
+        onTV = false
+        plan = AudioSessionPlan.resolve(uses.values)
     }
 
     public mutating func end(by holder: Holder) -> Change {
@@ -143,7 +166,7 @@ public struct AudioSessionUses<Holder: Hashable & Sendable>: Sendable {
     /// A holder that records both before and after this change has the microphone running; one
     /// joining hasn't opened it yet, and one leaving has already closed it.
     private mutating func reconfigure(recordingBefore: Set<Holder>) -> Change? {
-        plan = AudioSessionPlan.resolve(uses.values)
+        plan = AudioSessionPlan.resolve(uses.values, onTV: onTV)
         guard let plan else { return nil }
         let ducks = plan.options.contains(.duckOthers)
         lowered = lowered || ducks
