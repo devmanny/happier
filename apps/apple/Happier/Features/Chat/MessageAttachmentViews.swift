@@ -212,8 +212,10 @@ struct MessageAttachmentTile: View {
         .disabled(downloading != nil || file.path == nil)
         .accessibilityLabel(Text(file.name))
         .accessibilityHint(Text("Opens the preview"))
-        // Its size comes with the send's result, a moment after the file itself.
-        .task(id: [file.id, file.sizeBytes.map(String.init)]) {
+        // Again when its size arrives (with the send's result, a moment after the file itself), and
+        // for a video when this device joins a network where it may come down unasked.
+        .task(id: [file.id, file.sizeBytes.map(String.init), file.isVideo && store.downloadsVideosByItself ? "free" : nil]) {
+            guard preview == nil else { return }
             if let local = AttachmentPreviews.cached(file.name) {
                 preview = local
             } else if let thumbnail = await store.attachmentThumbnail(file, in: sessionId) {

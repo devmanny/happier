@@ -707,6 +707,60 @@ private let window = UUID()
         #expect(store.offlineNotice == .noNetwork)
     }
 
+    /// The network as the system tells it. A phone's hotspot joins as Wi-Fi: only its cost gives it away.
+    enum Joined: CaseIterable {
+        case wifi, hotspotOrCellular, lowDataMode, wifiInLowPowerMode, notKnownYet
+        var status: NetworkPathStatus? {
+            switch self {
+            case .wifi, .wifiInLowPowerMode: NetworkPathStatus(satisfied: true)
+            case .hotspotOrCellular: NetworkPathStatus(satisfied: true, isExpensive: true)
+            case .lowDataMode: NetworkPathStatus(satisfied: true, isConstrained: true)
+            case .notKnownYet: nil
+            }
+        }
+    }
+
+    @Test(arguments: Joined.allCases) func aSentVideoComesDownByItselfOnlyOnWiFiThatCostsNothing(joined: Joined) async throws {
+        let relay = Relay(), path = SimulatedNetworkPath()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
+        let store = relay.store(networkPath: path)
+        store.isLowPowerMode = { joined == .wifiInLowPowerMode }
+        await store.refreshSessions()
+        if let status = joined.status {
+            path.send(status)
+            try await until { store.networkPath == status }
+        }
+        func file(_ name: String) -> MessageAttachment {
+            MessageAttachment(name: name, path: "/s/" + name, sizeBytes: 4_008_828, revision: UUID().uuidString)
+        }
+        relay.log.clear()
+
+        _ = await store.attachmentThumbnail(file("propuestas.mp4"), in: "s1")
+        #expect(relay.log.values.contains("download s1") == (joined == .wifi))
+        #expect(store.downloadsVideosByItself == (joined == .wifi))
+
+        // Images still come down anywhere, and what the user taps too.
+        for ask in [{ _ = await store.attachmentThumbnail(file("foto.png"), in: "s1") },
+                    { _ = try? await store.attachmentFile(file("propuestas.mp4"), in: "s1") }] as [@MainActor () async -> Void] {
+            relay.log.clear()
+            await ask()
+            #expect(relay.log.values.contains("download s1"))
+        }
+    }
+
+    @Test func leavingAHotspotForWiFiLetsVideosComeDown() async throws {
+        let path = SimulatedNetworkPath()
+        let store = Relay().store(networkPath: path)
+        store.isLowPowerMode = { false }
+        path.send(NetworkPathStatus(satisfied: true, isExpensive: true))
+        try await until { store.networkPath?.isExpensive == true }
+        #expect(!store.downloadsVideosByItself)
+        path.send(NetworkPathStatus(satisfied: true))
+        try await until { store.downloadsVideosByItself }
+        path.send(NetworkPathStatus(satisfied: false))
+        try await until { !store.downloadsVideosByItself }
+    }
+
     @Test func automaticMachineRefreshesDontRaiseAlerts() async {
         // The relay doesn't answer `/v1/machines` here: a failure.
         let store = Relay().store()
@@ -867,10 +921,11 @@ private final class Flag: @unchecked Sendable {
 /// The system's network path monitor, driven by the test.
 final class SimulatedNetworkPath: NetworkPathMonitor, @unchecked Sendable {
     private let lock = NSLock()
-    private var onChange: (@Sendable (Bool) -> Void)?
-    func start(_ onChange: @escaping @Sendable (Bool) -> Void) { lock.withLock { self.onChange = onChange } }
+    private var onChange: (@Sendable (NetworkPathStatus) -> Void)?
+    func start(_ onChange: @escaping @Sendable (NetworkPathStatus) -> Void) { lock.withLock { self.onChange = onChange } }
     func cancel() { lock.withLock { onChange = nil } }
-    func send(satisfied: Bool) { lock.withLock { onChange }?(satisfied) }
+    func send(_ status: NetworkPathStatus) { lock.withLock { onChange }?(status) }
+    func send(satisfied: Bool) { send(NetworkPathStatus(satisfied: satisfied)) }
 }
 
 final class EventLog: @unchecked Sendable {
@@ -1032,6 +1087,9 @@ private final class Relay: @unchecked Sendable {
             }
         }
         switch event {
+        case "rpc-call" where payload["method"]?.stringValue?.hasSuffix(":daemon.bulkTransfer.download.init") == true:
+            log.add("download " + (payload["method"]?.stringValue?.split(separator: ":").first.map(String.init) ?? ""))
+            return [["ok": true, "result": ["success": false, "error": "not here"]]]
         case "rpc-call" where payload["method"]?.stringValue?.hasPrefix("m1:spawn-happy-session") == true:
             log.add("spawn")
             sessionRows = [try sessionRow(id: "s-new", seq: 0)]
