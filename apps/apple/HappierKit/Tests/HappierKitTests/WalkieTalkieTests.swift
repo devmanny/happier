@@ -44,6 +44,19 @@ struct WalkieTalkieTests {
         #expect(walkie.choices.first?.sessionId == "s1")
     }
 
+    /// Manny, Dec 2026: the pinned ones first, so the crown finds them in the same place.
+    @Test func thePinnedOnesGoFirst() throws {
+        let sessions = try (1...30).map { try session("s\($0)", title: "Chat \($0)", updated: Double(100 - $0)) }
+        let walkie = WalkieContext(targetId: "s25", sessions: sessions, pinned: ["s20", "s3", "gone"], hasComputer: true)
+        #expect(walkie.choices.prefix(4).map(\.sessionId) == ["s20", "s3", "s1", "s2"])
+        #expect(walkie.choices.count == WalkieContext.maxChoices)
+        #expect(walkie.target?.sessionId == "s25")
+        #expect(Set(walkie.choices.map(\.sessionId)).count == walkie.choices.count)
+        // On the watch an open card keeps its place, and pinned ones are first again when it's next opened.
+        #expect(WalkieContext.current(settings: AccountSettings(values: [:]), sessions: sessions, pinned: ["s9"], loaded: true, hasComputer: true, saved: nil)?
+            .choices.first?.sessionId == "s9")
+    }
+
     @Test func aReceiverThatIsGoneIsNoReceiver() throws {
         let sessions = [try session("a", title: "A", updated: 2), try session("b", title: "B", updated: 1, archived: true)]
         #expect(WalkieContext(targetId: "x", sessions: sessions, hasComputer: true).target == nil)

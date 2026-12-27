@@ -21,16 +21,17 @@ public struct WalkieContext: Codable, Equatable, Sendable {
     private static let key = "happier.walkie.v1"
 
     public let targetId: String?
-    /// The most recent conversations, and the receiver wherever it is in the list.
+    /// The pinned conversations, then the most recent ones, and the receiver wherever it is in the list.
     public let choices: [Choice]
     /// Whether the iPhone knows which computer transcribes (Oído's).
     public let hasComputer: Bool
 
     public var target: Choice? { choices.first { $0.sessionId == targetId } }
 
-    /// `sessions` in the order the app lists them. A receiver that was archived or deleted is none.
-    public init(targetId: String?, sessions: [Session], hasComputer: Bool) {
-        let open = sessions.filter { $0.archivedAt == nil }
+    /// `sessions` in the order the app lists them; `pinned`, their ids in the order of the pins. A
+    /// receiver that was archived or deleted is none.
+    public init(targetId: String?, sessions: [Session], pinned: [String] = [], hasComputer: Bool) {
+        let open = SessionPins.pinnedFirst(sessions.filter { $0.archivedAt == nil }, pinned: pinned, id: \.id)
         let target = open.first { $0.id == targetId }
         var chosen = Array(open.prefix(Self.maxChoices))
         if let target, !chosen.contains(where: { $0.id == target.id }) { chosen[chosen.count - 1] = target }
@@ -52,10 +53,10 @@ public struct WalkieContext: Codable, Equatable, Sendable {
 
     /// What to leave the watch now: `saved`, the last one, stands in for what isn't loaded yet
     /// (`settings` nil, or no sessions right after launch), so a launch doesn't undo the receiver.
-    public static func current(settings: AccountSettings?, sessions: [Session], loaded: Bool, hasComputer: Bool,
+    public static func current(settings: AccountSettings?, sessions: [Session], pinned: [String] = [], loaded: Bool, hasComputer: Bool,
                                saved: WalkieContext?) -> WalkieContext? {
         guard loaded else { return saved }
-        return WalkieContext(targetId: settings.map(\.walkieSessionId) ?? saved?.targetId, sessions: sessions, hasComputer: hasComputer)
+        return WalkieContext(targetId: settings.map(\.walkieSessionId) ?? saved?.targetId, sessions: sessions, pinned: pinned, hasComputer: hasComputer)
     }
 
     private init(targetId: String?, choices: [Choice], hasComputer: Bool) {

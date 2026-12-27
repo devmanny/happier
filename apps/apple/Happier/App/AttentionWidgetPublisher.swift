@@ -61,7 +61,7 @@ struct AttentionWidgetPublisher: View {
     #if os(iOS)
     /// Whom the watch's walkie-talkie talks to, and whom else it can pick.
     private var walkie: WalkieContext? {
-        WalkieContext.current(settings: store.accountSettings, sessions: store.sessionList, loaded: store.hasLoadedSessions,
+        WalkieContext.current(settings: store.accountSettings, sessions: store.sessionList, pinned: store.pinnedSessionIds, loaded: store.hasLoadedSessions,
                               hasComputer: oido.machineId != nil, saved: WalkieContext.load())
     }
 
@@ -71,12 +71,15 @@ struct AttentionWidgetPublisher: View {
         struct Receiver: Equatable, Sendable {
             let target: WalkieContext.Choice?
             let hasComputer: Bool
+            /// They go first on the watch.
+            let pinned: [String]
         }
         for await receiver in Observations({ @MainActor [store, oido] in
             let id = store.accountSettings?.walkieSessionId
             let session = id.flatMap { store.sessions[$0] }.flatMap { $0.archivedAt == nil ? $0 : nil }
             return store.hasLoadedSessions && store.accountSettings != nil
-                ? Receiver(target: session.map { .init(sessionId: $0.id, title: $0.title, agentId: $0.agentId) }, hasComputer: oido.machineId != nil)
+                ? Receiver(target: session.map { .init(sessionId: $0.id, title: $0.title, agentId: $0.agentId) }, hasComputer: oido.machineId != nil,
+                           pinned: store.pinnedSessionIds)
                 : nil
         }) where receiver != nil {
             guard let walkie, walkie != WalkieContext.load() else { continue }
