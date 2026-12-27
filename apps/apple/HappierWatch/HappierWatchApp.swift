@@ -28,7 +28,10 @@ struct HappierWatchApp: App {
                 .environment(walkie)
                 .environment(voice)
                 .onChange(of: scenePhase, initial: true) { _, phase in
-                    if phase == .background { wasAway = true }
+                    if phase == .background {
+                        wasAway = true
+                        cards.appLeftTheScreen()
+                    }
                     guard phase == .active else { return }
                     if wasAway { cards.appBecameActive() }
                     wasAway = false

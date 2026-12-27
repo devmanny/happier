@@ -1,6 +1,5 @@
 import HappierKit
 import SwiftUI
-import WatchKit
 
 /// One card per conversation: what the agent answered, listen to it, and hold to talk. The crown (or a
 /// swipe) turns through them. Touching the text goes back through what was said; the name lists them all.
@@ -17,6 +16,7 @@ struct WalkieView: View {
     @Environment(WatchWalkie.self) private var walkie
     @Environment(WatchVoice.self) private var voice
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isLuminanceReduced) private var isDimmed
     @State private var crown = 0.0
     @State private var sheet: Sheet?
     @FocusState private var crownFocused: Bool
@@ -76,6 +76,7 @@ struct WalkieView: View {
         }
         .onChange(of: phone.walkie) { _, _ in cards.contextChanged() }
         .onChange(of: sheet == nil, initial: true) { _, closed in if closed { crownFocused = true } }
+        .onChange(of: isDimmed, initial: true) { _, dimmed in cards.isDimmed = dimmed }
         // Also with the wrist down while it reads what arrives (`WatchVoice.isOn`).
         .task(id: Following(sessionId: cards.selectedId, active: scenePhase == .active || voice.isOn)) {
             guard scenePhase == .active || voice.isOn, let id = cards.selectedId else { return }
@@ -260,45 +261,32 @@ private struct TalkBar: View {
     @GestureState private var holding = false
     /// The finger lifted; without it, the end of `holding` is the system taking the touch away.
     @State private var lifted = false
-    /// The long press on the speaker, whose end is also a tap.
-    @State private var toggledAt = Date.distantPast
 
     private var speaking: Bool { voice.speakingId != nil }
+    private var reads: Bool { cards.readsAnswers }
 
     var body: some View {
         HStack(spacing: 8) {
             Button { left() } label: {
-                Image(systemName: walkie.button.isHandsFree ? "trash.fill" : speaking ? "stop.fill" : "speaker.wave.2.fill")
+                Image(systemName: walkie.button.isHandsFree ? "trash.fill" : reads ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     .font(.body.weight(.semibold))
+                    .symbolEffect(.variableColor.iterative, isActive: speaking)
+                    .foregroundStyle(reads || walkie.button.isHandsFree ? Color.primary : Color.secondary)
                     .frame(width: 46, height: 46)
                     .background(Circle().fill(.fill.secondary))
-                    // Blue ring: what arrives is read by itself.
-                    .overlay { if cards.readsAnswers, !walkie.isBusy { Circle().strokeBorder(.blue, lineWidth: 2) } }
+                    // Blue ring: it talks. Crossed out: it doesn't.
+                    .overlay { if reads, !walkie.isBusy { Circle().strokeBorder(.blue, lineWidth: 2) } }
             }
             .buttonStyle(.plain)
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                guard !walkie.isBusy else { return }
-                cards.readsAnswers.toggle()
-                if !cards.readsAnswers { voice.stop() }
-                WKInterfaceDevice.current().play(cards.readsAnswers ? .success : .stop)
-                toggledAt = .now
-            })
-            .disabled(!walkie.button.isHandsFree && !speaking && cards.selectedWords?.main == nil)
-            .accessibilityLabel(walkie.button.isHandsFree ? Text("Discard") : speaking ? Text("Stop") : Text("Listen"))
+            .disabled(walkie.isBusy && !walkie.button.isHandsFree)
+            .accessibilityLabel(walkie.button.isHandsFree ? Text("Discard") : Text("Read aloud"))
+            .accessibilityValue(walkie.button.isHandsFree ? Text("") : reads ? Text("On") : Text("Off"))
             talk
         }
     }
 
     private func left() {
-        // The end of the long press that just turned reading on or off.
-        guard Date.now.timeIntervalSince(toggledAt) > 2 else { return }
-        if walkie.button.isHandsFree {
-            walkie.cancel()
-        } else if speaking {
-            voice.stop()
-        } else if let words = cards.selectedWords, let main = words.main {
-            voice.speak(main, in: words)
-        }
+        if walkie.button.isHandsFree { walkie.cancel() } else { cards.toggleReading() }
     }
 
     private var talk: some View {
@@ -361,13 +349,11 @@ private struct HistoryView: View {
     @Environment(WatchVoice.self) private var voice
 
     var body: some View {
-        @Bindable var cards = cards
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
                 if let words = cards.selectedWords {
                     ForEach(words.lines) { line in row(line, in: words) }
                 }
-                Toggle("Read what arrives", isOn: $cards.readsAnswers).font(.footnote).padding(.top, 6)
                 Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")")
                     .font(.caption2).foregroundStyle(.tertiary)
             }

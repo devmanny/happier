@@ -28,10 +28,13 @@ final class WatchCards {
     private(set) var saying: [String: Saying] = [:]
     /// Why the card on screen couldn't be brought up to date.
     private(set) var problem: String?
-    /// Read each new message aloud as it arrives, one after another.
+    /// Read each new message aloud as it arrives, one after another. Off (the speaker crossed out), the
+    /// watch never talks unless a message is touched.
     var readsAnswers: Bool {
         didSet { UserDefaults.standard.set(readsAnswers, forKey: Self.readsKey) }
     }
+    /// The wrist is down and the screen dimmed: the app leaving the screen then isn't you closing it.
+    @ObservationIgnored var isDimmed = false
 
     @ObservationIgnored private var heard = WalkieHeard()
     /// Opened from its notification: read once it's here.
@@ -57,6 +60,26 @@ final class WatchCards {
     func appBecameActive() {
         heard.startOver()
         arrange(afterThoseShown: false)
+    }
+
+    /// It left the screen. Closed by hand, it stops talking at once and doesn't start again by itself: you
+    /// may be in a meeting. With the wrist down (watchOS goes back to the clock after a while) it goes on.
+    func appLeftTheScreen() {
+        guard !isDimmed else { return }
+        heard.closed()
+        toRead = nil
+        WatchVoice.shared.stop()
+    }
+
+    /// The speaker: silent, now and from now on; or reading, starting with what's on screen.
+    func toggleReading() {
+        readsAnswers.toggle()
+        if readsAnswers {
+            if let words = selectedWords, let main = words.main { WatchVoice.shared.speak(main, in: words) }
+        } else {
+            WatchVoice.shared.stop()
+        }
+        WKInterfaceDevice.current().play(.click)
     }
 
     /// The iPhone left a new summary: the cards on screen keep their place.
@@ -155,7 +178,7 @@ final class WatchCards {
         problem = nil
         if toRead == sessionId {
             toRead = nil
-            if let main = new.main { WatchVoice.shared.speak(main, in: new) }
+            if readsAnswers, !WatchEar.shared.isOn, let main = new.main { WatchVoice.shared.speak(main, in: new) }
         } else if !fresh.isEmpty {
             // In a meeting (Oído is on) it only taps the wrist.
             if readsAnswers, !WatchEar.shared.isOn { WatchVoice.shared.add(fresh, in: new) } else { WKInterfaceDevice.current().play(.notification) }

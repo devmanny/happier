@@ -212,6 +212,22 @@ struct WalkieTalkieTests {
         #expect(heard.arrived(answered, in: "other").isEmpty)
     }
 
+    /// Manny, Dec 2026: he gives an instruction in a meeting and closes the app; it must not start talking,
+    /// not even when he opens it again.
+    @Test func closingTheAppOwesYouNothingAloud() {
+        var heard = WalkieHeard()
+        let before = WalkieWords(items: [said("1", "Hola.")], working: false)
+        _ = heard.arrived(before, in: "s")
+        heard.sent(to: "s", words: before)
+        heard.closed()
+        #expect(!heard.isWaiting(in: "s"))
+        let answered = WalkieWords(items: [said("1", "Hola."), asked("u", "¿Ya?"), said("2", "Ya.")], working: false)
+        #expect(heard.arrived(answered, in: "s").isEmpty)
+        // Open again, what arrives from then on is news.
+        let more = WalkieWords(items: [said("2", "Ya."), said("3", "Otra cosa.")], working: false)
+        #expect(heard.arrived(more, in: "s").map(\.id) == ["3"])
+    }
+
     // MARK: Nothing said is lost
 
     private let hour = Date(timeIntervalSince1970: 1_794_672_000)

@@ -180,6 +180,9 @@ public struct WalkieHeard: Equatable, Sendable {
     /// The app was opened: what's already there isn't news, except where you're owed an answer.
     public mutating func startOver() { seen = seen.filter { waiting.contains($0.key) } }
 
+    /// The app was closed by hand: nothing is owed aloud any more.
+    public mutating func closed() { self = WalkieHeard() }
+
     public mutating func sent(to sessionId: String, words: WalkieWords?) {
         waiting.insert(sessionId)
         if seen[sessionId] == nil { seen[sessionId] = Self.marks(words?.lines ?? []) }

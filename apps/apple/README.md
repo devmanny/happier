@@ -515,13 +515,15 @@ agent works, owes an answer or is being read. `WalkieWords.main` picks the answe
 skipping the short asides after it ("nothing else found"); touching it shows the latest ones, each read
 aloud with a touch.
 
-What arrives is read aloud in order (`WalkieHeard`): the speaker has a blue ring while that's on, and a
-long press on it turns it off or on. It never reads while Oído listens or you talk. The voice is the watch's
+What arrives is read aloud in order (`WalkieHeard`): the speaker has a blue ring while that's on, and touching
+it crosses it out and silences the watch until it's touched again (which reads what's on screen). Closing the
+app silences it at once too, and it doesn't start by itself when it's opened again; with the wrist down
+(`isLuminanceReduced`) it goes on, for headphones. It never reads while Oído listens or you talk. The voice is the watch's
 own, synthesized ahead into one stream that doesn't stop between messages (`SpeechStream`): with the
 system's own queue the app was suspended between sentences with the wrist down and long messages came
 out in bursts. The stream stays on five minutes after the last word, so what comes next is read with the
 wrist down too, if the iPhone still answers; later, the notification taps the wrist, and touching it opens
-that card and reads it.
+that card and reads it, unless the speaker is crossed out.
 
 Holding **Talk** records until it's let go; sliding up to the top of the screen first cancels, with the whole
 screen in red and a tap on the wrist to say so, and six seconds to undo it. A tap talks hands-free until the next one, as do the **Push to
