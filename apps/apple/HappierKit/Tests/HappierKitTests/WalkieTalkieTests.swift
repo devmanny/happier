@@ -301,6 +301,23 @@ struct WalkieTalkieTests {
         #expect(box.items.isEmpty)
     }
 
+    /// A second of noise nobody can understand never becomes a message: it isn't sent every ten minutes for ever.
+    @Test func afterAFewTimesItWaitsForYou() throws {
+        let box = try outbox(try folder())
+        let recording = try record(box, at: hour)
+        var now = hour
+        for _ in 0..<3 {
+            #expect(box.toSend(now: now) == [recording])
+            box.handedOver(recording, at: now)
+            now += 11 * 60
+        }
+        #expect(box.toSend(now: now).isEmpty)
+        // Still here, and said so.
+        #expect(box.items.count == 1 && box.isLate(recording, now: now))
+        box.sendAgain(recording)
+        #expect(box.toSend(now: now) == [recording])
+    }
+
     @Test func whatYouWereSayingWhenTheAppClosedIsRecovered() throws {
         let folder = try folder()
         let recording = try #require(WalkieRecording(sessionId: "s1", startedAt: hour))

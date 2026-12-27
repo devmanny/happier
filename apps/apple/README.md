@@ -538,7 +538,7 @@ microphone meanwhile.
 **Nothing said is lost.** The recording (`WalkieRecording`, one file however long it is) names the
 conversation it was said to, so changing the receiver afterwards doesn't reroute it, and stays on the watch
 (`WalkieOutbox`) until its message is in that conversation: the watch asks about it with its `words`, and the
-relay finds it by its local id, the recording's. After ten minutes without showing up it's sent again by itself; after
+relay finds it by its local id, the recording's. After ten minutes without showing up it's sent again by itself, up to three times; after
 two, or when the app closed while you talked (it's rebuilt from an uncompressed copy written as you go),
 the card says so and offers to send it or delete it. The iPhone puts it in Oído's spool whole, ahead of
 everything else and without the speech gate, with `mode` `walkie` and `session_id` in its manifest; the

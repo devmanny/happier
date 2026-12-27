@@ -25,12 +25,15 @@ public final class WalkieOutbox {
     private struct State: Codable {
         var handedOverAt: Date?
         var held = false
+        var times: Int?
     }
 
     /// Taken by the iPhone but not in the conversation after this: worth saying so…
     static let lateSeconds = 120.0
     /// …and after this, worth sending again (every step ignores one it already has).
     static let againSeconds = 600.0
+    /// By itself; after that it's kept, and goes when you ask.
+    static let maxTimes = 3
     /// Less than this wasn't talking.
     static let shortestSeconds = 0.4
 
@@ -88,12 +91,14 @@ public final class WalkieOutbox {
     /// What the iPhone should get now: new, or handed over long ago without its message showing up.
     public func toSend(now: Date = .now) -> [WalkieRecording] {
         items.filter { item in
-            !item.isHeld && item.handedOverAt.map { now.timeIntervalSince($0) >= Self.againSeconds } ?? true
+            guard !item.isHeld, states[item.id]?.times ?? 0 < Self.maxTimes else { return false }
+            return item.handedOverAt.map { now.timeIntervalSince($0) >= Self.againSeconds } ?? true
         }.map(\.recording)
     }
 
     public func handedOver(_ recording: WalkieRecording, at date: Date = .now) {
         states[recording.id, default: State()].handedOverAt = date
+        states[recording.id]?.times = (states[recording.id]?.times ?? 0) + 1
         save()
     }
 
