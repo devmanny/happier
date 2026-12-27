@@ -27,51 +27,34 @@ struct WalkieView: View {
 
     private var busy: Bool { walkie.isBusy }
     private var hasComputer: Bool { phone.walkie?.hasComputer == true }
+    private var crownRange: ClosedRange<Double> { WalkieCrown.range(count: cards.cards.count) }
 
     var body: some View {
-        VStack(spacing: 5) {
+        // Over something without a size of its own: what's here never pushes the button from under your finger.
+        Color.clear.overlay(alignment: .topLeading) {
             Group {
                 if busy { TalkingPanel() } else if let card = cards.selected { self.card(card) } else { empty }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if case .cancelled = walkie.state {
-                Button { walkie.undoCancel() } label: {
-                    Label("Deleted · Undo", systemImage: "arrow.uturn.backward")
-                        .font(.footnote.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 30)
-                        .background(Capsule().fill(.orange.opacity(0.35)))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Sends what you said after all")
-            } else if !busy, !walkie.stuck.isEmpty {
-                Button { sheet = .unsent } label: {
-                    Label("^[\(walkie.stuck.count) recording](inflect: true) not sent", systemImage: "exclamationmark.arrow.circlepath")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .frame(maxWidth: .infinity, minHeight: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                StatusLine(hasComputer: hasComputer)
-            }
-            TalkBar(enabled: hasComputer && cards.selected != nil)
+            .padding(.horizontal, 6)
         }
-        .padding(.horizontal, 6)
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
+        // The strip the system leaves free all around for the round corners is a good part of an Ultra's
+        // screen (Manny, Dec 2026): the messages go to the edge, and the buttons follow the corners.
+        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
         // Impossible to miss: the whole screen says that letting go here deletes it.
         .background { if walkie.button.willCancel { Color.red.ignoresSafeArea() } }
         .animation(.easeOut(duration: 0.12), value: walkie.button.willCancel)
         .focusable(!busy)
         .focused($crownFocused)
-        .digitalCrownRotation($crown, from: 0, through: Double(max(cards.cards.count - 1, 1)),
+        .digitalCrownRotation($crown, from: crownRange.lowerBound, through: crownRange.upperBound,
                               by: 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
-        .onChange(of: Int(crown.rounded())) { _, index in
+        .onChange(of: WalkieCrown.index(at: crown)) { _, index in
             guard !busy, cards.cards.indices.contains(index) else { return }
             cards.select(cards.cards[index].sessionId)
         }
         .onChange(of: cards.index, initial: true) { _, index in
-            if Int(crown.rounded()) != index { crown = Double(index) }
+            if WalkieCrown.index(at: crown) != index { crown = WalkieCrown.turn(of: index) }
         }
         .onChange(of: phone.walkie) { _, _ in cards.contextChanged() }
         .onChange(of: sheet == nil, initial: true) { _, closed in if closed { crownFocused = true } }
@@ -98,12 +81,61 @@ struct WalkieView: View {
         }
     }
 
+    /// What's going on, if anything is, and the buttons; the messages pass under them.
+    private var bottom: some View {
+        VStack(spacing: 4) {
+            if case .cancelled = walkie.state {
+                Button { walkie.undoCancel() } label: {
+                    Label("Deleted · Undo", systemImage: "arrow.uturn.backward")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .background(Capsule().fill(.orange.opacity(0.35)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Sends what you said after all")
+            } else if !busy, !walkie.stuck.isEmpty {
+                Button { sheet = .unsent } label: {
+                    Label("^[\(walkie.stuck.count) recording](inflect: true) not sent", systemImage: "exclamationmark.arrow.circlepath")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                StatusLine(hasComputer: hasComputer)
+            }
+            TalkBar(enabled: hasComputer && cards.selected != nil)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+        .background {
+            if !busy {
+                Color.black
+                    .overlay(alignment: .top) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10).offset(y: -10)
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     private func card(_ card: WalkieContext.Choice) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Button { sheet = .conversations } label: {
                 HStack(spacing: 6) {
                     AgentBadge(agentId: card.agentId, size: 20)
                     Text(card.title).font(.headline).lineLimit(1)
+                    Spacer(minLength: 0)
+                    // Here and not above the buttons, where they'd take a line from the messages.
+                    if cards.selectedWords?.working == true {
+                        Image(systemName: "ellipsis").foregroundStyle(.blue).symbolEffect(.variableColor.iterative)
+                            .accessibilityLabel("Working…")
+                    } else if let later = cards.selectedWords?.laterThanMain, later > 0 {
+                        Text("+\(later)").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("+\(later) after this")
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                 .contentShape(Rectangle())
@@ -181,7 +213,7 @@ private struct TalkingPanel: View {
     }
 }
 
-/// One line: what's being sent, what the agent is doing, or what Oído is.
+/// One line, only when there's something to say: what's being sent, or what's wrong.
 private struct StatusLine: View {
     let hasComputer: Bool
     @Environment(WatchCards.self) private var cards
@@ -193,7 +225,7 @@ private struct StatusLine: View {
             .font(.footnote)
             .lineLimit(2)
             .minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity, minHeight: 14)
+            .frame(maxWidth: .infinity)
             .multilineTextAlignment(.center)
     }
 
@@ -217,10 +249,6 @@ private struct StatusLine: View {
                 Text("Oído is paused").foregroundStyle(.orange)
             } else if let id = cards.selectedId, cards.saying[id] != nil {
                 Text("Turning it into text…").foregroundStyle(.secondary)
-            } else if cards.selectedWords?.working == true {
-                Label("Working…", systemImage: "ellipsis").foregroundStyle(.secondary)
-            } else if let later = cards.selectedWords?.laterThanMain, later > 0 {
-                Text("+\(later) after this").foregroundStyle(.secondary)
             }
         }
     }
@@ -246,7 +274,7 @@ private struct TalkBar: View {
                     .font(.body.weight(.semibold))
                     .symbolEffect(.variableColor.iterative, isActive: speaking)
                     .foregroundStyle(reads || walkie.button.isHandsFree ? Color.primary : Color.secondary)
-                    .frame(width: 46, height: 46)
+                    .frame(width: 50, height: 50)
                     .background(Circle().fill(.fill.secondary))
                     // Blue ring: it talks. Crossed out: it doesn't.
                     .overlay { if reads, !walkie.isBusy { Circle().strokeBorder(.blue, lineWidth: 2) } }
@@ -268,7 +296,7 @@ private struct TalkBar: View {
             .font(.body.weight(.semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 46)
+            .frame(height: 50)
             .background(Capsule().fill(walkie.button.willCancel ? Color.black.opacity(0.35) : walkie.isTalking ? Color.red : enabled ? Color.blue : Color.gray))
             .contentShape(Capsule())
             // `holding` also ends when the system takes the touch away (a notification on top), which

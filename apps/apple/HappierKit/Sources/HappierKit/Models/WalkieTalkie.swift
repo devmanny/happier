@@ -95,6 +95,14 @@ public struct WalkieContext: Codable, Equatable, Sendable {
     }
 }
 
+/// The crown over the cards. The system counts turning it up as more, and up is back towards the first
+/// card, as a list scrolls: so the first one is the most, and the rest go down from there.
+public enum WalkieCrown {
+    public static func turn(of index: Int) -> Double { -Double(index) }
+    public static func index(at turn: Double) -> Int { -Int(turn.rounded()) }
+    public static func range(count: Int) -> ClosedRange<Double> { -Double(max(count - 1, 1))...0 }
+}
+
 /// What was said lately in a conversation, for its card on the watch: the iPhone sends it when asked.
 public struct WalkieWords: Codable, Equatable, Sendable {
     public struct Line: Codable, Equatable, Sendable, Identifiable {
