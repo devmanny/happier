@@ -6,8 +6,10 @@ import Testing
 /// The walkie-talkie: one conversation of the account receives what's said while holding the
 /// watch's button.
 struct WalkieTalkieTests {
-    private func session(_ id: String, title: String, updated: Double, archived: Bool = false) throws -> Session {
-        let metadata = String(decoding: try JSONValue.object(["flavor": "claude", "summary": ["text": .string(title), "updatedAt": 1]]).encoded(), as: UTF8.self)
+    private func session(_ id: String, title: String, updated: Double, archived: Bool = false, parent: String? = nil) throws -> Session {
+        var values: [String: JSONValue] = ["flavor": "claude", "summary": ["text": .string(title), "updatedAt": 1]]
+        if let parent { values["spawnedBySessionV1"] = ["v": 1, "parentSessionId": .string(parent)] }
+        let metadata = String(decoding: try JSONValue.object(values).encoded(), as: UTF8.self)
         var row: [String: JSONValue] = ["id": .string(id), "seq": 0, "createdAt": 1, "updatedAt": .number(updated), "active": true,
                                         "activeAt": .number(updated), "encryptionMode": "plain", "metadata": .string(metadata),
                                         "metadataVersion": 1, "agentStateVersion": 1]
@@ -55,6 +57,17 @@ struct WalkieTalkieTests {
         // On the watch an open card keeps its place, and pinned ones are first again when it's next opened.
         #expect(WalkieContext.current(settings: AccountSettings(values: [:]), sessions: sessions, pinned: ["s9"], loaded: true, hasComputer: true, saved: nil)?
             .choices.first?.sessionId == "s9")
+    }
+
+    /// Manny, Dec 2026: he talks to the ones in charge, not to the conversations they started.
+    @Test func theOnesAnotherStartedAreNotOffered() throws {
+        let sessions = [try session("child", title: "Hija", updated: 9, parent: "a"), try session("a", title: "A", updated: 8),
+                        try session("orphan", title: "Sin madre", updated: 7, parent: "gone"),
+                        try session("left", title: "Madre archivada", updated: 6, parent: "old"), try session("old", title: "Old", updated: 5, archived: true)]
+        #expect(WalkieContext(targetId: "a", sessions: sessions, pinned: ["child"], hasComputer: true).choices.map(\.sessionId) == ["a", "orphan", "left"])
+        // Unless you chose one yourself as the receiver, in its own menu.
+        let chosen = WalkieContext(targetId: "child", sessions: sessions, hasComputer: true)
+        #expect(chosen.target?.sessionId == "child" && chosen.choices.count == 4)
     }
 
     @Test func aReceiverThatIsGoneIsNoReceiver() throws {

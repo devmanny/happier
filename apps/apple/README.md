@@ -500,7 +500,7 @@ the watch for the Ultra's Action button (Settings › Action Button › Shortcut
 opens the app (a recording can't start from the background), listens or stops, and taps the wrist.
 
 **Walkie-talkie.** The watch shows one card per conversation (`WatchCards`, `WalkieView`): the crown
-turns through the pinned ones and then the most recent, 15 in all, as they were when the app came to the front,
+turns through the pinned ones and then the most recent, 15 in all without the ones another started, as they were when the app came to the front,
 and the one on screen hears you. The receiver is an account setting (`nativeWalkieSessionV1`), so any
 device can change it: also **Receive Walkie-Talkie** in a conversation's ⓘ menu or its context menu in
 the list, where a small watch marks it. The iPhone leaves the watch the receiver and the list

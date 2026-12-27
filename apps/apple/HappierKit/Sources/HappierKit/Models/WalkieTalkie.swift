@@ -21,7 +21,8 @@ public struct WalkieContext: Codable, Equatable, Sendable {
     private static let key = "happier.walkie.v1"
 
     public let targetId: String?
-    /// The pinned conversations, then the most recent ones, and the receiver wherever it is in the list.
+    /// The pinned conversations, then the most recent ones, without those another one started, and the
+    /// receiver wherever it is in the list.
     public let choices: [Choice]
     /// Whether the iPhone knows which computer transcribes (Oído's).
     public let hasComputer: Bool
@@ -31,7 +32,11 @@ public struct WalkieContext: Codable, Equatable, Sendable {
     /// `sessions` in the order the app lists them; `pinned`, their ids in the order of the pins. A
     /// receiver that was archived or deleted is none.
     public init(targetId: String?, sessions: [Session], pinned: [String] = [], hasComputer: Bool) {
-        let open = SessionPins.pinnedFirst(sessions.filter { $0.archivedAt == nil }, pinned: pinned, id: \.id)
+        let here = sessions.filter { $0.archivedAt == nil }
+        let ids = Set(here.map(\.id))
+        // Those another one here started answer to it, not to you; the one you chose is always there.
+        let heads = here.filter { $0.id == targetId || $0.parentSessionId.map(ids.contains) != true }
+        let open = SessionPins.pinnedFirst(heads, pinned: pinned, id: \.id)
         let target = open.first { $0.id == targetId }
         var chosen = Array(open.prefix(Self.maxChoices))
         if let target, !chosen.contains(where: { $0.id == target.id }) { chosen[chosen.count - 1] = target }

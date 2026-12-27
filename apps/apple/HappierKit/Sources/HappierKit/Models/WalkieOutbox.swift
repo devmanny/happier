@@ -97,8 +97,10 @@ public final class WalkieOutbox {
     }
 
     public func handedOver(_ recording: WalkieRecording, at date: Date = .now) {
-        states[recording.id, default: State()].handedOverAt = date
-        states[recording.id]?.times = (states[recording.id]?.times ?? 0) + 1
+        var state = states[recording.id] ?? State()
+        state.handedOverAt = date
+        state.times = (state.times ?? 0) + 1
+        states[recording.id] = state
         save()
     }
 
