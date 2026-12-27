@@ -53,6 +53,12 @@ final class PhoneLink: NSObject {
         if aimedAt == sessionId { aimedAt = nil }
     }
 
+    /// For the phone whenever it's near; nobody waits for it.
+    func leave(_ message: WatchMessage) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        WCSession.default.transferUserInfo(message.dictionary)
+    }
+
     /// Asks the phone; it wakes up to do it even in your pocket. Errors are the phone's words.
     func send(_ message: WatchMessage) async -> WatchReply {
         let session = WCSession.default

@@ -78,7 +78,10 @@ struct WalkieView: View {
         // The finger on the messages must not take the crown to them.
         .onChange(of: crownFocused) { _, focused in if !focused, sheet == nil, !busy { crownFocused = true } }
         .onChange(of: busy) { _, busy in if !busy { crownFocused = true } }
-        .onChange(of: isDimmed, initial: true) { _, dimmed in cards.isDimmed = dimmed }
+        .onChange(of: isDimmed, initial: true) { _, dimmed in
+            cards.isDimmed = dimmed
+            voice.note(dimmed ? "dimmed" : "bright")
+        }
         // Also with the wrist down while it reads what arrives (`WatchVoice.isOn`).
         .task(id: Following(sessionId: cards.selectedId, active: scenePhase == .active || voice.isOn)) {
             guard scenePhase == .active || voice.isOn, let id = cards.selectedId else { return }

@@ -15,6 +15,8 @@ public enum WatchMessage: Equatable, Sendable {
     case words(sessionId: String, confirming: [String])
     /// What was said before that (`WalkieWords.olderFrom`).
     case olderWords(sessionId: String, before: Int)
+    /// What happened while the watch read aloud and went quiet, for a report; never what it read.
+    case trace([String])
 
     /// Property-list form for `WCSession.sendMessage`.
     public var dictionary: [String: Any] {
@@ -31,6 +33,8 @@ public enum WatchMessage: Equatable, Sendable {
             ["action": "words", "sessionId": sessionId, "confirming": recordings]
         case .olderWords(let sessionId, let seq):
             ["action": "olderWords", "sessionId": sessionId, "before": seq]
+        case .trace(let events):
+            ["action": "trace", "events": events]
         }
     }
 
@@ -52,6 +56,9 @@ public enum WatchMessage: Equatable, Sendable {
         case "walkieTarget":
             guard let sessionId = text("sessionId") else { return nil }
             self = .walkieTarget(sessionId: sessionId)
+        case "trace":
+            guard let events = dictionary["events"] as? [String], !events.isEmpty else { return nil }
+            self = .trace(events)
         case "olderWords":
             guard let sessionId = text("sessionId"), let seq = dictionary["before"] as? Int else { return nil }
             self = .olderWords(sessionId: sessionId, before: seq)
@@ -70,7 +77,7 @@ public enum WatchMessage: Equatable, Sendable {
             PushTap(sessionId: sessionId, permission: .init(allow: allow, requestId: requestId, tool: tool))
         case .reply(let sessionId, let text):
             PushTap(sessionId: sessionId, permission: nil, reply: text)
-        case .newSession, .walkieTarget, .words, .olderWords:
+        case .newSession, .walkieTarget, .words, .olderWords, .trace:
             nil
         }
     }

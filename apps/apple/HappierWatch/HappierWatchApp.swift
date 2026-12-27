@@ -28,6 +28,7 @@ struct HappierWatchApp: App {
                 .environment(walkie)
                 .environment(voice)
                 .onChange(of: scenePhase, initial: true) { _, phase in
+                    voice.note("phase \(phase)\(cards.isDimmed ? ", dimmed" : "")")
                     if phase == .background {
                         wasAway = true
                         cards.appLeftTheScreen()

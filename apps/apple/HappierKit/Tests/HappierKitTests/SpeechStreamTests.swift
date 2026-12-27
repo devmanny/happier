@@ -4,7 +4,7 @@ import os
 import Testing
 @testable import HappierKit
 
-struct SpeechStreamTests {
+@Suite(.serialized) struct SpeechStreamTests {
     @Test func aLongMessageIsReadAFewSentencesAtATime() {
         let markdown = "**Listo.** Ya cambié el encabezado.\n\n- Quedó el botón\n- Quedó la foto\n\n" + String(repeating: "Esta es otra frase más. ", count: 40)
         let pieces = SpokenText.pieces(markdown: markdown)
@@ -44,6 +44,79 @@ struct SpeechStreamTests {
         // A tenth of a second each: the pauses between sentences, nothing longer.
         #expect(last - first > 40)
         #expect(longest < 12)
+    }
+
+    /// Says each piece with a tone, and ends it as the documentation says: an empty buffer, and only
+    /// afterwards the delegate, by when the next piece is already being written.
+    private final class DocumentedSynthesizer: AVSpeechSynthesizer, @unchecked Sendable {
+        static let written = OSAllocatedUnfairLock(initialState: [String]())
+        /// This one never says anything.
+        nonisolated(unsafe) static var mute: String?
+        override func write(_ utterance: AVSpeechUtterance, toBufferCallback bufferCallback: @escaping AVSpeechSynthesizer.BufferCallback) {
+            nonisolated(unsafe) let utterance = utterance, callback = bufferCallback
+            Self.written.withLock { $0.append(utterance.speechString) }
+            if utterance.speechString == Self.mute { return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) {
+                let format = AVAudioFormat(standardFormatWithSampleRate: 22_050, channels: 1)!
+                let tone = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 6_615)!
+                tone.frameLength = 6_615
+                for i in 0..<6_615 { tone.floatChannelData![0][i] = 0.3 * sin(Float(i) * 0.1) }
+                callback(tone)
+                let end = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1)!
+                end.frameLength = 0
+                callback(end)
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { self.delegate?.speechSynthesizer?(self, didFinish: utterance) }
+            }
+        }
+    }
+
+    /// Manny, 27 Dec 2026, on the watch: "it stays on one phrase and says nothing else".
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil), .timeLimit(.minutes(1)))
+    func everyPieceIsHeardWhicheverWayTheSystemSaysItEnded() async throws {
+        let order = OSAllocatedUnfairLock(initialState: [String?]())
+        let stream = SpeechStream(volume: 0, makeSynthesizer: { DocumentedSynthesizer() }) { id in order.withLock { $0.append(id) } }
+        let loud = OSAllocatedUnfairLock(initialState: 0)
+        stream.player.installTap(onBus: 0, bufferSize: 2_400, format: nil) { @Sendable buffer, _ in
+            guard let samples = buffer.floatChannelData?[0] else { return }
+            let count = (0..<Int(buffer.frameLength)).count { abs(samples[$0]) > 0.002 }
+            loud.withLock { $0 += count }
+        }
+        try stream.start()
+        stream.say(.init(id: "a", pieces: (1...10).map { "Frase \($0)." }, voiceId: nil, language: "es-MX", rate: 0.5))
+        for _ in 0..<200 where order.withLock({ $0.last }) != .some(nil) { try await Task.sleep(for: .milliseconds(50)) }
+        stream.stop()
+        // Ten pieces of three tenths of a second.
+        let seconds = Double(loud.withLock { $0 }) / SpeechStream.sampleRate
+        #expect(seconds > 2.7, "heard \(seconds) s of 3")
+    }
+
+    /// A notification's sound, a call, Siri: it goes on from the phrase it was in. And a phrase the
+    /// synthesizer never answers for doesn't take the rest with it.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil), .timeLimit(.minutes(1)))
+    func itGoesOnAfterAnInterruptionAndPastAPieceThatNeverComes() async throws {
+        let order = OSAllocatedUnfairLock(initialState: [String?]()), trace = OSAllocatedUnfairLock(initialState: [String]())
+        DocumentedSynthesizer.mute = "Tema 6."
+        defer { DocumentedSynthesizer.mute = nil }
+        let stream = SpeechStream(volume: 0, patience: 0.5, makeSynthesizer: { DocumentedSynthesizer() }, onTrace: { line in trace.withLock { $0.append(line) } }) { id in
+            order.withLock { $0.append(id) }
+        }
+        try stream.start()
+        stream.say(.init(id: "a", pieces: (1...8).map { "Tema \($0)." }, voiceId: nil, language: "es-MX", rate: 0.5))
+        try await Task.sleep(for: .milliseconds(800))
+        stream.interrupt()
+        // Said meanwhile: it waits its turn.
+        stream.say(.init(id: "b", pieces: ["Y ya."], voiceId: nil, language: "es-MX", rate: 0.5))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(order.withLock { $0 } == ["a"])
+        try stream.resume()
+        for _ in 0..<300 where order.withLock({ $0.last }) != .some(nil) { try await Task.sleep(for: .milliseconds(50)) }
+        stream.stop()
+        #expect(order.withLock { $0 } == ["a", "b", nil])
+        let written = DocumentedSynthesizer.written.withLock { $0.filter { $0.hasPrefix("Tema") || $0 == "Y ya." } }
+        for piece in (1...8).map({ "Tema \($0)." }) + ["Y ya."] { #expect(written.contains(piece)) }
+        #expect(written.filter { $0 == "Tema 6." }.count >= 2)
+        let lines = trace.withLock { $0 }
+        #expect(lines.contains { $0.hasPrefix("interrupted at 0.") } && lines.contains("resumed") && lines.contains { $0.hasPrefix("stuck at 0.5") } && lines.last == "all said", "\(lines)")
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil), .timeLimit(.minutes(1)))

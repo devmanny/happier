@@ -31,12 +31,15 @@ public final class SpeechStream: @unchecked Sendable {
     private static let startSeconds = 0.4, resumeSeconds = 3.0
     /// A long message isn't held whole in memory.
     private static let aheadSeconds = 40.0
+    /// A piece that gives nothing for this long isn't coming.
+    private let patience: Double
 
     /// Everything below is touched only on this queue.
     private let queue = DispatchQueue(label: "dev.happier.speech-stream", qos: .userInitiated)
     private let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
-    private var synthesizer = AVSpeechSynthesizer()
+    private let makeSynthesizer: @Sendable () -> AVSpeechSynthesizer
+    private var synthesizer: AVSpeechSynthesizer
     private var ending: Ending?
     private let format = AVAudioFormat(standardFormatWithSampleRate: SpeechStream.sampleRate, channels: 1)!
     private let onSpeaking: @Sendable (String?) -> Void
@@ -51,22 +54,39 @@ public final class SpeechStream: @unchecked Sendable {
     private var ranOut = false
     private var heardId: String?
     private var running = false
+    /// The piece being heard: where to go on from after an interruption.
+    private var heardAt = (message: 0, piece: 0)
+    private var interrupted = false
+    /// Since when the piece being synthesized has given nothing, and whether it was tried again.
+    private var lastSign = Date.distantPast, triedAgain = false, synthesizingGave = false
+    /// What happened, without a word of what was said: for a report when it goes quiet (`onTrace`).
+    private let onTrace: (@Sendable (String) -> Void)?
     /// Changes when everything is said or forgotten: a buffer from before then doesn't count.
     private var epoch = 0
     private var observer: NSObjectProtocol?
 
     /// `onSpeaking`: the message heard from now on, nil when all have been said. Called on a queue of its own.
-    public init(volume: Float = 1, onSpeaking: @escaping @Sendable (String?) -> Void) {
+    public convenience init(onTrace: (@Sendable (String) -> Void)? = nil, onSpeaking: @escaping @Sendable (String?) -> Void) {
+        self.init(volume: 1, onTrace: onTrace, onSpeaking: onSpeaking)
+    }
+
+    init(volume: Float, patience: Double = 6, makeSynthesizer: @escaping @Sendable () -> AVSpeechSynthesizer = { AVSpeechSynthesizer() },
+         onTrace: (@Sendable (String) -> Void)? = nil, onSpeaking: @escaping @Sendable (String?) -> Void) {
         self.onSpeaking = onSpeaking
+        self.onTrace = onTrace
+        self.patience = patience
+        self.makeSynthesizer = makeSynthesizer
+        synthesizer = makeSynthesizer()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
         engine.mainMixerNode.outputVolume = volume
         // Headphones came or went: the engine stops itself, and what was being said goes on.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             self?.queue.async {
-                guard let self, self.running, !self.engine.isRunning else { return }
-                do { try self.engine.start() } catch { Self.log.error("speech engine: \(String(describing: error), privacy: .public)") }
-                if self.playing { self.player.play() }
+                guard let self, self.running, !self.interrupted, !self.engine.isRunning else { return }
+                self.onTrace?("output changed")
+                self.halt()
+                do { try self.goOnFromHere() } catch { Self.log.error("speech engine: \(String(describing: error), privacy: .public)") }
             }
         }
     }
@@ -90,7 +110,8 @@ public final class SpeechStream: @unchecked Sendable {
         guard !message.pieces.isEmpty else { return }
         queue.async {
             self.messages.append(message)
-            if self.synthesizing == nil { self.synthesize(message: self.messages.count - 1, piece: 0) }
+            self.onTrace?("say \(message.pieces.count) pieces")
+            if self.synthesizing == nil, !self.interrupted { self.synthesize(message: self.messages.count - 1, piece: 0) }
         }
     }
 
@@ -105,23 +126,55 @@ public final class SpeechStream: @unchecked Sendable {
         }
     }
 
+    /// Something else took the audio (a call, Siri, a notification's sound): quiet, keeping the place.
+    public func interrupt() {
+        queue.sync {
+            guard running, !interrupted else { return }
+            interrupted = true
+            onTrace?("interrupted at \(heardAt.message).\(heardAt.piece) of \(messages.count)")
+            halt()
+        }
+    }
+
+    /// Goes on from the piece it was in.
+    public func resume() throws {
+        try queue.sync {
+            guard running, interrupted else { return }
+            try goOnFromHere()
+            interrupted = false
+            onTrace?("resumed")
+        }
+    }
+
+    private func goOnFromHere() throws {
+        if !engine.isRunning { try engine.start() }
+        if messages.indices.contains(heardAt.message) { synthesize(message: heardAt.message, piece: heardAt.piece) }
+    }
+
     private func forget() {
+        halt()
+        messages = []
+        heardAt = (0, 0)
+        heardId = nil
+        interrupted = false
+    }
+
+    /// Nothing of what's on its way counts any more.
+    private func halt() {
         turn += 1
         epoch += 1
         if synthesizing != nil {
             // Stopped halfway, it cuts the next piece short too: a new one.
             synthesizer.delegate = nil
             synthesizer.stopSpeaking(at: .immediate)
-            synthesizer = AVSpeechSynthesizer()
+            synthesizer = makeSynthesizer()
         }
         player.stop()
-        messages = []
         synthesizing = nil
         next = nil
         ahead = 0
         playing = false
         ranOut = false
-        heardId = nil
     }
 
     // MARK: Synthesizing ahead
@@ -135,7 +188,10 @@ public final class SpeechStream: @unchecked Sendable {
         utterance.rate = source.rate
         // The end comes as an empty buffer on some systems and only to the delegate on others.
         let done: @Sendable () -> Void = { [weak self] in self?.queue.async { self?.pieceDone(turn) } }
-        ending = Ending(done)
+        // On those where it's both, the delegate hears of it once the next piece is under way.
+        ending = Ending(utterance, done)
+        lastSign = .now
+        watch(turn)
         synthesizer.delegate = ending
         synthesizer.write(utterance) { [weak self] buffer in
             guard let self, let buffer = buffer as? AVAudioPCMBuffer else { return }
@@ -143,22 +199,49 @@ public final class SpeechStream: @unchecked Sendable {
             nonisolated(unsafe) let copy = buffer.copy() as? AVAudioPCMBuffer
             self.queue.async {
                 guard turn == self.turn, let copy, let converted = self.convert(copy) else { return }
-                self.schedule(converted, of: source.id)
+                self.lastSign = .now
+                self.schedule(converted, of: source.id, at: (message, piece))
             }
         }
     }
 
     private final class Ending: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+        private let utterance: ObjectIdentifier
         private let done: @Sendable () -> Void
-        init(_ done: @escaping @Sendable () -> Void) { self.done = done }
-        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { done() }
-        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { done() }
+        init(_ utterance: AVSpeechUtterance, _ done: @escaping @Sendable () -> Void) {
+            self.utterance = ObjectIdentifier(utterance)
+            self.done = done
+        }
+        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { ended(utterance) }
+        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { ended(utterance) }
+        private func ended(_ utterance: AVSpeechUtterance) {
+            if ObjectIdentifier(utterance) == self.utterance { done() }
+        }
+    }
+
+    /// The synthesizer may never say it's done, nor anything at all: the piece is tried once more with
+    /// another one, and then left out rather than everything after it.
+    private func watch(_ turn: Int) {
+        queue.asyncAfter(deadline: .now() + self.patience / 2) { [weak self] in
+            guard let self, turn == self.turn, let (message, piece) = self.synthesizing, self.next == nil else { return }
+            guard Date.now.timeIntervalSince(self.lastSign) >= self.patience else { return self.watch(turn) }
+            self.onTrace?("stuck at \(message).\(piece)")
+            self.synthesizer.delegate = nil
+            self.synthesizer.stopSpeaking(at: .immediate)
+            self.synthesizer = self.makeSynthesizer()
+            if self.triedAgain || self.synthesizingGave { return self.pieceDone(turn) }
+            self.triedAgain = true
+            self.synthesize(message: message, piece: piece)
+        }
     }
 
     private func pieceDone(_ turn: Int) {
         guard turn == self.turn, let (message, piece) = synthesizing else { return }
         // Said once: a second end for the same piece changes nothing.
         self.turn += 1
+        triedAgain = false
+        if !synthesizingGave { onTrace?("nothing for \(message).\(piece)") }
+        synthesizingGave = false
         if piece + 1 < messages[message].pieces.count {
             next = (message, piece + 1)
         } else if message + 1 < messages.count {
@@ -178,7 +261,20 @@ public final class SpeechStream: @unchecked Sendable {
             self.next = nil
             synthesize(message: next.message, piece: next.piece)
         }
+        if synthesizing == nil, self.next == nil, ahead == 0 { return allSaid() }
         play()
+    }
+
+    private func allSaid() {
+        guard !messages.isEmpty else { return }
+        epoch += 1
+        player.stop()
+        playing = false
+        ranOut = false
+        messages = []
+        heardAt = (0, 0)
+        onTrace?("all said")
+        hear(nil)
     }
 
     private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
@@ -202,33 +298,26 @@ public final class SpeechStream: @unchecked Sendable {
 
     // MARK: Playing
 
-    private func schedule(_ buffer: AVAudioPCMBuffer, of id: String) {
+    private func schedule(_ buffer: AVAudioPCMBuffer, of id: String, at place: (message: Int, piece: Int)) {
         guard buffer.frameLength > 0 else { return }
+        synthesizingGave = true
         let frames = AVAudioFramePosition(buffer.frameLength), epoch = epoch
         ahead += frames
         if heardId == nil { hear(id) }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            self?.queue.async { self?.played(frames, of: id, epoch: epoch) }
+            self?.queue.async { self?.played(frames, of: id, at: place, epoch: epoch) }
         }
         play()
     }
 
-    private func played(_ frames: AVAudioFramePosition, of id: String, epoch: Int) {
+    private func played(_ frames: AVAudioFramePosition, of id: String, at place: (message: Int, piece: Int), epoch: Int) {
         // From before a stop.
         guard epoch == self.epoch else { return }
         ahead -= frames
+        heardAt = place
         if heardId != id { hear(id) }
-        if ahead == 0 {
-            if synthesizing == nil, next == nil {
-                // All said.
-                self.epoch += 1
-                player.stop()
-                playing = false
-                ranOut = false
-                messages = []
-                hear(nil)
-                return
-            }
+        if ahead == 0, synthesizing != nil || next != nil {
+            onTrace?("ran out at \(place.message).\(place.piece)")
             // The synthesizer fell behind: a few seconds ready before going on, not word by word.
             player.pause()
             playing = false

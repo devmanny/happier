@@ -67,6 +67,13 @@ final class WatchBridge: NSObject {
             words.languages = MessageSpeaker.readingLanguages
             words.rate = MessageSpeaker.shared.rate
             return .words(words)
+        case .trace(let events):
+            let report: JSONValue = ["kind": "watchWentQuiet", "events": .array(events.map(JSONValue.string))]
+            if let data = try? JSONEncoder().encode(report) {
+                store.restore()
+                await store.saveDeviceDiagnostic(data, kind: .diagnostic, origin: MetricKitReports.origin())
+            }
+            return .done(sessionId: nil)
         case .olderWords(let sessionId, let seq):
             guard let words = await store.olderWalkieWords(sessionId, before: seq) else { return .failed(String(localized: "Couldn't read that conversation.")) }
             return .words(words)

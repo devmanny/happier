@@ -106,6 +106,7 @@ final class WatchCards {
     /// may be in a meeting. With the wrist down (watchOS goes back to the clock after a while) it goes on.
     func appLeftTheScreen() {
         guard !isDimmed else { return }
+        WatchVoice.shared.note("left the screen, closed by hand")
         heard.closed()
         toRead = nil
         WatchVoice.shared.stop()

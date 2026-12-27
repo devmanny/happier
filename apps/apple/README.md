@@ -522,7 +522,9 @@ app silences it at once too, and it doesn't start by itself when it's opened aga
 (`isLuminanceReduced`) it goes on, for headphones. It never reads while Oído listens or you talk. The voice is the watch's
 own, synthesized ahead into one stream that doesn't stop between messages (`SpeechStream`): with the
 system's own queue the app was suspended between sentences with the wrist down and long messages came
-out in bursts. The stream stays on five minutes after the last word, so what comes next is read with the
+out in bursts. A notification's sound or Siri only pauses it, a phrase the synthesizer never answers for is left out
+rather than all that follows, and when it goes quiet by itself the iPhone saves what happened, never what was
+read, with its reports (`watchWentQuiet` in `happier diagnostics pull`). The stream stays on five minutes after the last word, so what comes next is read with the
 wrist down too, if the iPhone still answers; later, the notification taps the wrist, and touching it opens
 that card and reads it, unless the speaker is crossed out.
 

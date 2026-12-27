@@ -190,6 +190,8 @@ struct WalkieTalkieTests {
         let older = WatchMessage.olderWords(sessionId: "s1", before: 40)
         #expect(WatchMessage(dictionary: older.dictionary) == older)
         #expect(WatchMessage(dictionary: ["action": "olderWords", "sessionId": "s1"]) == nil)
+        let trace = WatchMessage.trace(["0.1 say 3 pieces", "2.0 interrupted at 0.1 of 1"])
+        #expect(WatchMessage(dictionary: trace.dictionary) == trace && trace.pushTap == nil)
     }
 
     // MARK: Going back with the finger
