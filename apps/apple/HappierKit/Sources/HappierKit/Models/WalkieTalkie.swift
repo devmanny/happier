@@ -257,15 +257,25 @@ public struct WalkieRecording: Equatable, Sendable {
 
 /// The walkie-talkie's button: hold it to talk and let go to send; or tap it to talk hands-free
 /// until the next tap, for something long. The Action button can't be held, so it does the latter. A
-/// touch the system takes away (a notification on top) isn't letting go: it goes on hands-free.
+/// touch the system takes away (a notification on top) isn't letting go: it goes on hands-free. Sliding up
+/// to the top of the screen and letting go there cancels.
 public struct WalkieButton: Equatable, Sendable {
-    public enum Action: Equatable, Sendable { case start, send }
+    public enum Action: Equatable, Sendable { case start, send, cancel }
+
+    /// How much of the screen the finger crosses to cancel: from the button at the bottom to the top part,
+    /// too far for one that just moved. Once there, it takes coming well back to undo it.
+    static let cancelShare = 0.55
+    private static let backShare = 0.4
 
     /// Let go sooner than this and it was a tap.
     static let tapSeconds = 0.35
 
     public private(set) var isTalking = false
     public private(set) var isHandsFree = false
+    /// Letting go now cancels.
+    public private(set) var willCancel = false
+    /// How much of the way up the finger is, 0 to 1.
+    public private(set) var cancelProgress = 0.0
     private var pressedAt: Double?
     /// The touch taken away, and since when it had been held.
     private var lost: (at: Double, since: Double)?
@@ -277,6 +287,14 @@ public struct WalkieButton: Equatable, Sendable {
 
     public static func == (a: Self, b: Self) -> Bool {
         a.isTalking == b.isTalking && a.isHandsFree == b.isHandsFree && a.pressedAt == b.pressedAt && a.lost?.at == b.lost?.at
+            && a.willCancel == b.willCancel && a.cancelProgress == b.cancelProgress
+    }
+
+    /// The finger, held down, is this far above where it started, as a share of the screen's height.
+    public mutating func moved(up share: Double) {
+        guard isTalking, pressedAt != nil else { return }
+        willCancel = share >= (willCancel ? Self.backShare : Self.cancelShare)
+        cancelProgress = willCancel ? 1 : max(0, min(share / Self.cancelShare, 1))
     }
 
     public mutating func touchLost(at time: Double) {
@@ -284,6 +302,8 @@ public struct WalkieButton: Equatable, Sendable {
         lost = (time, pressedAt)
         self.pressedAt = nil
         isHandsFree = true
+        willCancel = false
+        cancelProgress = 0
     }
 
     public mutating func pressed(at time: Double) -> Action? {
@@ -305,6 +325,10 @@ public struct WalkieButton: Equatable, Sendable {
     public mutating func released(at time: Double) -> Action? {
         guard let pressedAt else { return nil }
         self.pressedAt = nil
+        guard !willCancel else {
+            reset()
+            return .cancel
+        }
         guard time - pressedAt >= Self.tapSeconds else {
             isHandsFree = true
             return nil

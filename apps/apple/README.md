@@ -523,7 +523,8 @@ out in bursts. The stream stays on five minutes after the last word, so what com
 wrist down too, if the iPhone still answers; later, the notification taps the wrist, and touching it opens
 that card and reads it.
 
-Holding **Talk** records until it's let go; a tap talks hands-free until the next one, as do the **Push to
+Holding **Talk** records until it's let go; sliding up to the top of the screen first cancels, with the whole
+screen in red and a tap on the wrist to say so, and six seconds to undo it. A tap talks hands-free until the next one, as do the **Push to
 Talk** complication (`happier-watch://talk`), control (`TalkControl`: the Ultra's Action button, under Settings
 › Action Button, and Control Center) and App Shortcut, all through `ToggleWalkieIntent`. A tap on the wrist
 says the microphone is on. A touch the system takes away (a notification on top) isn't letting go: it goes

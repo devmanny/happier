@@ -18,6 +18,8 @@ final class WatchWalkie {
         /// Recorded; the iPhone doesn't have it yet.
         case sending
         case sent
+        /// Cancelled a moment ago: it can still be sent.
+        case cancelled(WalkieRecording)
         case failed(String)
     }
 
@@ -26,6 +28,8 @@ final class WatchWalkie {
     private static let tail = Duration.milliseconds(250)
     /// Less than this wasn't talking.
     private static let shortestSeconds = 0.4
+    /// How long a cancelled one can be brought back.
+    private static let undoSeconds = 6.0
 
     private(set) var state: State = .idle
     private(set) var button = WalkieButton()
@@ -39,6 +43,8 @@ final class WatchWalkie {
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var recorder: WalkieRecorder?
     @ObservationIgnored private var recovering: Task<Void, Never>?
+    /// Cancelled and still there to bring back, with how long they are.
+    @ObservationIgnored private var cancelledSeconds: [String: Double] = [:]
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     private init() {
@@ -84,18 +90,51 @@ final class WatchWalkie {
         button.touchLost(at: ProcessInfo.processInfo.systemUptime)
     }
 
+    /// The finger, still down, is this far above where it started: at the top, letting go cancels.
+    func moved(up distance: Double) {
+        let before = button.willCancel
+        button.moved(up: distance / WKInterfaceDevice.current().screenBounds.height)
+        if button.willCancel != before { WKInterfaceDevice.current().play(button.willCancel ? .failure : .click) }
+    }
+
     /// The Action button and VoiceOver: start, or send.
     func toggle(for sessionId: String?) {
         perform(button.toggled(), for: sessionId)
     }
 
-    /// Throws away what's being said.
+    /// Throws away what's being said, after a few seconds to change your mind.
     func cancel() {
         button.reset()
-        guard let recorder = close() else { return }
-        outbox?.abandon(recorder.recording, writer: recorder.writer)
-        state = .idle
-        WKInterfaceDevice.current().play(.failure)
+        guard let recorder = close(), let outbox else { return }
+        let recording = recorder.recording
+        WKInterfaceDevice.current().play(.stop)
+        guard recorder.writer.seconds >= Self.shortestSeconds, (try? outbox.finish(recording, writer: recorder.writer)) != nil else {
+            outbox.abandon(recording, writer: recorder.writer)
+            state = .idle
+            return
+        }
+        // Held, not deleted yet: if the app is closed now, it's there to decide.
+        outbox.hold([recording])
+        cancelledSeconds[recording.id] = recorder.writer.seconds
+        state = .cancelled(recording)
+        refresh()
+        Task {
+            try? await Task.sleep(for: .seconds(Self.undoSeconds))
+            guard cancelledSeconds[recording.id] != nil else { return }
+            cancelledSeconds[recording.id] = nil
+            outbox.discard(recording)
+            if state == .cancelled(recording) { state = .idle }
+            refresh()
+        }
+    }
+
+    /// It wasn't meant to be cancelled: it goes.
+    func undoCancel() {
+        guard case .cancelled(let recording) = state, let seconds = cancelledSeconds.removeValue(forKey: recording.id) else { return }
+        outbox?.sendAgain(recording)
+        WatchCards.shared.said(recording, seconds: seconds)
+        state = .sending
+        sendWaiting()
     }
 
     private func perform(_ action: WalkieButton.Action?, for sessionId: String?) {
@@ -108,6 +147,7 @@ final class WatchWalkie {
                 try? await Task.sleep(for: Self.tail)
                 if recorder === ending { finish() }
             }
+        case .cancel: cancel()
         case nil: break
         }
     }
@@ -262,7 +302,7 @@ final class WatchWalkie {
     }
 
     private func refresh() {
-        waiting = outbox?.items ?? []
+        waiting = (outbox?.items ?? []).filter { cancelledSeconds[$0.id] == nil }
         stuck = waiting.filter { $0.isHeld || outbox?.isLate($0.recording) == true }
     }
 

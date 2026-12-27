@@ -35,7 +35,17 @@ struct WalkieView: View {
                 if busy { TalkingPanel() } else if let card = cards.selected { self.card(card) } else { empty }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if !busy, !walkie.stuck.isEmpty {
+            if case .cancelled = walkie.state {
+                Button { walkie.undoCancel() } label: {
+                    Label("Deleted · Undo", systemImage: "arrow.uturn.backward")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .background(Capsule().fill(.orange.opacity(0.35)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Sends what you said after all")
+            } else if !busy, !walkie.stuck.isEmpty {
                 Button { sheet = .unsent } label: {
                     Label("^[\(walkie.stuck.count) recording](inflect: true) not sent", systemImage: "exclamationmark.arrow.circlepath")
                         .font(.footnote.weight(.semibold))
@@ -50,6 +60,9 @@ struct WalkieView: View {
             TalkBar(enabled: hasComputer && cards.selected != nil)
         }
         .padding(.horizontal, 6)
+        // Impossible to miss: the whole screen says that letting go here deletes it.
+        .background { if walkie.button.willCancel { Color.red.ignoresSafeArea() } }
+        .animation(.easeOut(duration: 0.12), value: walkie.button.willCancel)
         .focusable(!busy)
         .focused($crownFocused)
         .digitalCrownRotation($crown, from: 0, through: Double(max(cards.cards.count - 1, 1)),
@@ -158,8 +171,29 @@ private struct TalkingPanel: View {
     @Environment(WatchWalkie.self) private var walkie
 
     var body: some View {
+        if walkie.button.willCancel {
+            VStack(spacing: 8) {
+                Image(systemName: "trash.fill").font(.system(size: 58, weight: .bold))
+                Text("Let go to delete").font(.headline)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            talking
+        }
+    }
+
+    private var talking: some View {
         VStack(spacing: 6) {
-            Text(cards.selected?.title ?? "").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            if walkie.button.isHandsFree {
+                Text(cards.selected?.title ?? "").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                // Where to slide to; it grows as the finger comes up.
+                Label("Slide up to cancel", systemImage: "chevron.up")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(walkie.button.cancelProgress > 0.3 ? Color.white : Color.secondary)
+                    .scaleEffect(1 + 0.25 * walkie.button.cancelProgress)
+            }
             Image(systemName: "waveform")
                 .font(.system(size: 40, weight: .semibold))
                 .foregroundStyle(.red)
@@ -195,7 +229,10 @@ private struct StatusLine: View {
         case .sending: Text("Sending…").foregroundStyle(.secondary)
         case .sent: Label("Sent", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
         case .failed(let message): Text(message).foregroundStyle(.red)
-        case .starting, .talking: Text(walkie.button.isHandsFree ? "Tap to send" : "Let go to send").foregroundStyle(.secondary)
+        case .cancelled: EmptyView()
+        case .starting, .talking:
+            Text(walkie.button.willCancel ? "Come back down to send" : walkie.button.isHandsFree ? "Tap to send" : "Let go to send")
+                .foregroundStyle(walkie.button.willCancel ? Color.white : Color.secondary)
         case .idle:
             if !hasComputer {
                 Text("Choose the computer in Settings › Oído on your iPhone.").foregroundStyle(.secondary)
@@ -270,11 +307,13 @@ private struct TalkBar: View {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .frame(height: 46)
-            .background(Capsule().fill(walkie.isTalking ? Color.red : enabled ? Color.blue : Color.gray))
+            .background(Capsule().fill(walkie.button.willCancel ? Color.black.opacity(0.35) : walkie.isTalking ? Color.red : enabled ? Color.blue : Color.gray))
             .contentShape(Capsule())
             // `holding` also ends when the system takes the touch away (a notification on top), which
             // `onEnded` doesn't report: you're still talking.
-            .gesture(DragGesture(minimumDistance: 0).updating($holding) { _, held, _ in held = true }.onEnded { _ in lifted = true })
+            .gesture(DragGesture(minimumDistance: 0).updating($holding) { _, held, _ in held = true }
+                .onChanged { walkie.moved(up: -$0.translation.height) }
+                .onEnded { _ in lifted = true })
             .onChange(of: holding) { _, held in
                 if held {
                     lifted = false

@@ -344,6 +344,38 @@ struct WalkieTalkieTests {
         #expect(!button.isTalking)
     }
 
+    /// Manny, Dec 2026: slide up to cancel, but never because the finger moved a little.
+    @Test func slidingAllTheWayUpAndLettingGoCancels() {
+        var button = WalkieButton()
+        _ = button.pressed(at: 10)
+        button.moved(up: 0.3)
+        #expect(!button.willCancel)
+        #expect(button.cancelProgress > 0.5 && button.cancelProgress < 1)
+        button.moved(up: WalkieButton.cancelShare)
+        #expect(button.willCancel && button.cancelProgress == 1)
+        // A tremble at the edge doesn't flicker; coming back down does undo it.
+        button.moved(up: WalkieButton.cancelShare - 0.05)
+        #expect(button.willCancel)
+        button.moved(up: 0.2)
+        #expect(!button.willCancel)
+        button.moved(up: 0.8)
+        #expect(button.released(at: 14) == .cancel)
+        #expect(!button.isTalking && !button.willCancel)
+
+        // Letting go on the button, or a little above it, sends.
+        _ = button.pressed(at: 20)
+        button.moved(up: 0.25)
+        #expect(button.released(at: 24) == .send)
+        // Hands-free, or with the touch taken away up there, nothing is cancelled.
+        _ = button.pressed(at: 30)
+        button.moved(up: 0.8)
+        button.touchLost(at: 32)
+        #expect(button.isTalking && !button.willCancel)
+        #expect(button.pressed(at: 40) == .send)
+        button.moved(up: 0.8)
+        #expect(!button.willCancel)
+    }
+
     @Test func aCancelledMessageLeavesTheButtonReady() {
         var button = WalkieButton()
         _ = button.pressed(at: 10)
