@@ -48,6 +48,9 @@ final class WatchCards {
     @ObservationIgnored private var toRead: String?
     @ObservationIgnored private var target: String?
     @ObservationIgnored private var aiming: Task<Void, Never>?
+    /// You already turned the crown or opened the list since the app came to the front: the cards stay
+    /// where they are. Until then, the phone may still be catching up and its order is the good one.
+    @ObservationIgnored private var keepsPlaces = false
 
     private var phone: PhoneLink { .shared }
 
@@ -56,7 +59,8 @@ final class WatchCards {
         if let data = UserDefaults.standard.data(forKey: Self.wordsKey), let saved = try? JSONDecoder().decode([String: WalkieWords].self, from: data) {
             words = saved
         }
-        arrange(afterThoseShown: false)
+        arrange()
+        startThread()
     }
 
     var selected: WalkieContext.Choice? { cards.first { $0.sessionId == selectedId } }
@@ -99,8 +103,13 @@ final class WatchCards {
     /// The app is in front again: the most recent conversations first, and what's there isn't news.
     func appBecameActive() {
         heard.startOver()
-        arrange(afterThoseShown: false)
+        keepsPlaces = false
+        arrange()
+        startThread()
     }
+
+    /// The list is open: nothing moves under your finger.
+    func listAppeared() { keepsPlaces = true }
 
     /// It left the screen. Closed by hand, it stops talking at once and doesn't start again by itself: you
     /// may be in a meeting. With the wrist down (watchOS goes back to the clock after a while) it goes on.
@@ -126,12 +135,12 @@ final class WatchCards {
     /// The iPhone left a new summary: the cards on screen keep their place.
     func contextChanged() {
         // Not under your finger: when you finish talking.
-        if !WatchWalkie.shared.isBusy { arrange(afterThoseShown: true) }
+        if !WatchWalkie.shared.isBusy { arrange() }
     }
 
-    private func arrange(afterThoseShown: Bool) {
+    private func arrange() {
         let before = selectedId
-        cards = WalkieContext.arranged(phone.walkie?.choices ?? [], after: afterThoseShown ? cards : [])
+        cards = WalkieContext.arranged(phone.walkie?.choices ?? [], after: keepsPlaces ? cards : [])
         // The receiver was changed on another device.
         let receiver = phone.walkie?.targetId
         if receiver != target, aiming == nil {
@@ -139,13 +148,14 @@ final class WatchCards {
             if let receiver { selectedId = receiver }
         }
         if !cards.contains(where: { $0.sessionId == selectedId }) { selectedId = receiver ?? cards.first?.sessionId }
-        if !afterThoseShown || selectedId != before { startThread() }
+        if selectedId != before { startThread() }
     }
 
     /// The crown, a swipe or the list: shown now, and the receiver on every device once it stays.
-    func select(_ sessionId: String) {
+    func select(_ sessionId: String, byHand: Bool = true) {
         guard sessionId != selectedId, cards.contains(where: { $0.sessionId == sessionId }) else { return }
         WatchVoice.shared.stop()
+        if byHand { keepsPlaces = true }
         problem = nil
         selectedId = sessionId
         startThread()
@@ -181,7 +191,7 @@ final class WatchCards {
     /// Its notification was tapped.
     func open(_ sessionId: String) {
         toRead = sessionId
-        if sessionId == selectedId { Task { await refresh(sessionId) } } else { select(sessionId) }
+        if sessionId == selectedId { Task { await refresh(sessionId) } } else { select(sessionId, byHand: false) }
     }
 
     /// Keeps the card on screen up to date while the app is in front.

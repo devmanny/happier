@@ -1251,6 +1251,7 @@ public final class HappierStore {
         openRequest = nil
         messageRequest = nil
         pinnedSessionIds = []
+        hasLoadedOrganization = false
         sessionGroups = []
         sessionGroupIds = [:]
         sessionGroupsAvailable = false
@@ -3814,6 +3815,9 @@ public final class HappierStore {
 
     /// Pinned session ids in pin order (shared with the official app through the account).
     public private(set) var pinnedSessionIds: [String] = []
+    /// Whether the pins and groups have been read: they come after the sessions, so until then no
+    /// pins means "not known yet".
+    public private(set) var hasLoadedOrganization = false
 
     // MARK: - Session groups
 
@@ -3867,6 +3871,7 @@ public final class HappierStore {
             } while true
             organizationStale = false
             if pinnedSessionIds != organization.pinnedIds { pinnedSessionIds = organization.pinnedIds }
+            if !hasLoadedOrganization { hasLoadedOrganization = true }
             let groups = sessionGroupsAvailable ? organization.groups : []
             let groupIds = sessionGroupsAvailable ? organization.groupIds : [:]
             if sessionGroups != groups { sessionGroups = groups }

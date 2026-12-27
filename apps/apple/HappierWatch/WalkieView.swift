@@ -301,23 +301,34 @@ private struct ConversationList: View {
 
     var body: some View {
         List {
-            ForEach(cards.cards) { choice in
-                Button {
-                    cards.select(choice.sessionId)
-                    dismiss()
-                } label: {
-                    HStack(spacing: 8) {
-                        AgentBadge(agentId: choice.agentId, size: 24)
-                        Text(choice.title).font(.footnote).lineLimit(2)
-                        Spacer(minLength: 0)
-                        if choice.sessionId == cards.selectedId { Image(systemName: "checkmark").foregroundStyle(.blue) }
-                    }
-                }
+            let pinned = cards.cards.filter { $0.pinned == true }, others = cards.cards.filter { $0.pinned != true }
+            if pinned.isEmpty || others.isEmpty {
+                rows(cards.cards)
+            } else {
+                Section("Pinned") { rows(pinned) }
+                Section("Recent") { rows(others) }
             }
             Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")")
                 .font(.caption2).foregroundStyle(.tertiary).listRowBackground(Color.clear)
         }
         .navigationTitle("Talk To")
+        .onAppear { cards.listAppeared() }
+    }
+
+    private func rows(_ choices: [WalkieContext.Choice]) -> some View {
+        ForEach(choices) { choice in
+            Button {
+                cards.select(choice.sessionId)
+                dismiss()
+            } label: {
+                HStack(spacing: 8) {
+                    AgentBadge(agentId: choice.agentId, size: 24)
+                    Text(choice.title).font(.footnote).lineLimit(2)
+                    Spacer(minLength: 0)
+                    if choice.sessionId == cards.selectedId { Image(systemName: "checkmark").foregroundStyle(.blue) }
+                }
+            }
+        }
     }
 }
 

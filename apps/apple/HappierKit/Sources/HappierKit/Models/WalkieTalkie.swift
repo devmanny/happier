@@ -7,12 +7,15 @@ public struct WalkieContext: Codable, Equatable, Sendable {
         public let sessionId: String
         public let title: String
         public let agentId: String?
+        /// Nil from an iPhone app that didn't tell them apart yet.
+        public let pinned: Bool?
         public var id: String { sessionId }
 
-        public init(sessionId: String, title: String, agentId: String?) {
+        public init(sessionId: String, title: String, agentId: String?, pinned: Bool? = nil) {
             self.sessionId = sessionId
             self.title = title
             self.agentId = agentId
+            self.pinned = pinned
         }
     }
 
@@ -29,39 +32,45 @@ public struct WalkieContext: Codable, Equatable, Sendable {
 
     public var target: Choice? { choices.first { $0.sessionId == targetId } }
 
-    /// `sessions` in the order the app lists them; `pinned`, their ids in the order of the pins. A
-    /// receiver that was archived or deleted is none.
-    public init(targetId: String?, sessions: [Session], pinned: [String] = [], hasComputer: Bool) {
+    /// `sessions` in the order the app lists them, by `date`; the pinned ones go as its Pinned section
+    /// has them. A receiver that was archived or deleted is none.
+    public init(targetId: String?, sessions: [Session], pinned: [String] = [], date: (Session) -> Date = \.sortDate, hasComputer: Bool) {
         let here = sessions.filter { $0.archivedAt == nil }
         let ids = Set(here.map(\.id))
         // Those another one here started answer to it, not to you; the one you chose is always there.
         let heads = here.filter { $0.id == targetId || $0.parentSessionId.map(ids.contains) != true }
-        let open = SessionPins.pinnedFirst(heads, pinned: pinned, id: \.id)
+        let listed = SessionSidebar.groups(here, pinned: pinned, date: date).pinned.map(\.id)
+        let open = SessionPins.pinnedFirst(heads, pinned: listed, id: \.id)
+        let onTop = Set(listed)
         let target = open.first { $0.id == targetId }
         var chosen = Array(open.prefix(Self.maxChoices))
         if let target, !chosen.contains(where: { $0.id == target.id }) { chosen[chosen.count - 1] = target }
         self.targetId = target?.id
-        choices = chosen.map { Choice(sessionId: $0.id, title: $0.title, agentId: $0.agentId) }
+        choices = chosen.map { Choice(sessionId: $0.id, title: $0.title, agentId: $0.agentId, pinned: onTop.contains($0.id)) }
         self.hasComputer = hasComputer
     }
 
     /// The cards in the order they're on screen: the ones there keep their place while you look at
-    /// them, with new ones after them. `previous` empty starts over, the most recent first.
+    /// them, with new ones after them, and the pinned ones are always on top. `previous` empty starts
+    /// over, in the order of the list.
     public static func arranged(_ choices: [Choice], after previous: [Choice]) -> [Choice] {
         let byId = Dictionary(choices.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
         let shown = Set(previous.map(\.sessionId))
-        return previous.compactMap { byId[$0.sessionId] } + choices.filter { !shown.contains($0.sessionId) }
+        let all = previous.compactMap { byId[$0.sessionId] } + choices.filter { !shown.contains($0.sessionId) }
+        return all.filter { $0.pinned == true } + all.filter { $0.pinned != true }
     }
 
     /// Signed out: nobody to talk to.
     public static let none = WalkieContext(targetId: nil, sessions: [], hasComputer: false)
 
     /// What to leave the watch now: `saved`, the last one, stands in for what isn't loaded yet
-    /// (`settings` nil, or no sessions right after launch), so a launch doesn't undo the receiver.
-    public static func current(settings: AccountSettings?, sessions: [Session], pinned: [String] = [], loaded: Bool, hasComputer: Bool,
-                               saved: WalkieContext?) -> WalkieContext? {
+    /// (`settings` or `pinned` nil, or no sessions right after launch), so a launch doesn't undo the
+    /// receiver nor the pins.
+    public static func current(settings: AccountSettings?, sessions: [Session], pinned: [String]? = [], date: (Session) -> Date = \.sortDate,
+                               loaded: Bool, hasComputer: Bool, saved: WalkieContext?) -> WalkieContext? {
         guard loaded else { return saved }
-        return WalkieContext(targetId: settings.map(\.walkieSessionId) ?? saved?.targetId, sessions: sessions, pinned: pinned, hasComputer: hasComputer)
+        let pinned = pinned ?? saved?.choices.filter { $0.pinned == true }.map(\.sessionId) ?? []
+        return WalkieContext(targetId: settings.map(\.walkieSessionId) ?? saved?.targetId, sessions: sessions, pinned: pinned, date: date, hasComputer: hasComputer)
     }
 
     private init(targetId: String?, choices: [Choice], hasComputer: Bool) {

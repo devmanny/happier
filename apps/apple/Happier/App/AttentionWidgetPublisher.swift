@@ -61,8 +61,9 @@ struct AttentionWidgetPublisher: View {
     #if os(iOS)
     /// Whom the watch's walkie-talkie talks to, and whom else it can pick.
     private var walkie: WalkieContext? {
-        WalkieContext.current(settings: store.accountSettings, sessions: store.sessionList, pinned: store.pinnedSessionIds, loaded: store.hasLoadedSessions,
-                              hasComputer: oido.machineId != nil, saved: WalkieContext.load())
+        WalkieContext.current(settings: store.accountSettings, sessions: store.sessionList, pinned: store.hasLoadedOrganization ? store.pinnedSessionIds : nil,
+                              date: { [store] in store.listDate($0) }, loaded: store.hasLoadedSessions, hasComputer: oido.machineId != nil,
+                              saved: WalkieContext.load())
     }
 
     /// A new receiver goes to the watch at once, not at the widgets' pace: it's changed by hand, and
@@ -71,15 +72,15 @@ struct AttentionWidgetPublisher: View {
         struct Receiver: Equatable, Sendable {
             let target: WalkieContext.Choice?
             let hasComputer: Bool
-            /// They go first on the watch.
-            let pinned: [String]
+            /// They go first on the watch; nil until they're known.
+            let pinned: [String]?
         }
         for await receiver in Observations({ @MainActor [store, oido] in
             let id = store.accountSettings?.walkieSessionId
             let session = id.flatMap { store.sessions[$0] }.flatMap { $0.archivedAt == nil ? $0 : nil }
             return store.hasLoadedSessions && store.accountSettings != nil
                 ? Receiver(target: session.map { .init(sessionId: $0.id, title: $0.title, agentId: $0.agentId) }, hasComputer: oido.machineId != nil,
-                           pinned: store.pinnedSessionIds)
+                           pinned: store.hasLoadedOrganization ? store.pinnedSessionIds : nil)
                 : nil
         }) where receiver != nil {
             guard let walkie, walkie != WalkieContext.load() else { continue }

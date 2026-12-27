@@ -46,17 +46,35 @@ struct WalkieTalkieTests {
         #expect(walkie.choices.first?.sessionId == "s1")
     }
 
-    /// Manny, Dec 2026: the pinned ones first, so the crown finds them in the same place.
-    @Test func thePinnedOnesGoFirst() throws {
-        let sessions = try (1...30).map { try session("s\($0)", title: "Chat \($0)", updated: Double(100 - $0)) }
-        let walkie = WalkieContext(targetId: "s25", sessions: sessions, pinned: ["s20", "s3", "gone"], hasComputer: true)
-        #expect(walkie.choices.prefix(4).map(\.sessionId) == ["s20", "s3", "s1", "s2"])
+    /// Manny, Dec 2026: the pinned ones first, in the order the iPhone lists them: by their latest
+    /// activity, that of the conversations they started included, not by when they were pinned.
+    @Test func thePinnedOnesGoFirstInTheOrderOfTheList() throws {
+        var sessions = try (1...30).map { try session("s\($0)", title: "Chat \($0)", updated: Double(100 - $0)) }
+        let pinned = ["s20", "s3", "s25", "gone"]
+        let walkie = WalkieContext(targetId: "s28", sessions: sessions, pinned: pinned, hasComputer: true)
+        #expect(walkie.choices.prefix(5).map(\.sessionId) == ["s3", "s20", "s25", "s1", "s2"])
+        #expect(walkie.choices.filter { $0.pinned == true }.map(\.sessionId) == ["s3", "s20", "s25"])
         #expect(walkie.choices.count == WalkieContext.maxChoices)
-        #expect(walkie.target?.sessionId == "s25")
+        #expect(walkie.target?.sessionId == "s28")
         #expect(Set(walkie.choices.map(\.sessionId)).count == walkie.choices.count)
-        // On the watch an open card keeps its place, and pinned ones are first again when it's next opened.
-        #expect(WalkieContext.current(settings: AccountSettings(values: [:]), sessions: sessions, pinned: ["s9"], loaded: true, hasComputer: true, saved: nil)?
-            .choices.first?.sessionId == "s9")
+        // One it started just answered.
+        sessions.insert(try session("child", title: "Hija", updated: 200, parent: "s25"), at: 0)
+        let after = WalkieContext(targetId: "s28", sessions: sessions, pinned: pinned, hasComputer: true)
+        #expect(after.choices.prefix(4).map(\.sessionId) == ["s25", "s3", "s20", "s1"])
+        #expect(after.choices.prefix(3).map(\.sessionId) == SessionSidebar.groups(sessions, pinned: pinned).pinned.map(\.id))
+    }
+
+    /// The iPhone, just woken by the watch, knows the conversations before the pins: "not known yet"
+    /// isn't "none", or the watch loses them until it's next opened.
+    @Test func pinsNotKnownYetAreTheOnesFromBefore() throws {
+        let sessions = try (1...5).map { try session("s\($0)", title: "Chat \($0)", updated: Double(100 - $0)) }
+        let settings = AccountSettings(values: [:])
+        let saved = WalkieContext(targetId: nil, sessions: sessions, pinned: ["s4", "s5"], hasComputer: true)
+        let waking = WalkieContext.current(settings: settings, sessions: sessions, pinned: nil, loaded: true, hasComputer: true, saved: saved)
+        #expect(waking?.choices.map(\.sessionId) == ["s4", "s5", "s1", "s2", "s3"])
+        // Known, and there are none.
+        let none = WalkieContext.current(settings: settings, sessions: sessions, pinned: [], loaded: true, hasComputer: true, saved: saved)
+        #expect(none?.choices.map(\.sessionId) == ["s1", "s2", "s3", "s4", "s5"])
     }
 
     /// Manny, Dec 2026: he talks to the ones in charge, not to the conversations they started.
@@ -122,6 +140,16 @@ struct WalkieTalkieTests {
         // "c" answered and went first, "d" is new, "b" is gone: what's on screen doesn't jump.
         #expect(WalkieContext.arranged(try choices(["d", "c", "a"]), after: before).map(\.sessionId) == ["a", "c", "d"])
         #expect(WalkieContext.arranged(try choices(["c", "a"]), after: []).map(\.sessionId) == ["c", "a"])
+        // Pinned meanwhile: on top all the same.
+        let pinned = WalkieContext(targetId: nil, sessions: try ["a", "b", "c", "d"].map { try session($0, title: $0, updated: 1) }, pinned: ["c", "d"], hasComputer: true)
+        let shown = WalkieContext.arranged(pinned.choices, after: before).map(\.sessionId)
+        #expect(Set(shown.prefix(2)) == ["c", "d"] && Array(shown.suffix(2)) == ["a", "b"])
+    }
+
+    /// The summary of an iPhone app from before the pins were told apart.
+    @Test func aChoiceWithoutItsPinIsRead() throws {
+        let choice = try JSONDecoder().decode(WalkieContext.Choice.self, from: Data(#"{"sessionId":"a","title":"A"}"#.utf8))
+        #expect(choice.pinned == nil)
     }
 
     // MARK: What was said there
