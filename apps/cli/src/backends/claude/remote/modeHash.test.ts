@@ -285,7 +285,7 @@ describe('hashClaudeEnhancedModeForQueue', () => {
         expect(next).not.toBe(base);
     });
 
-    it('does not change when reasoning effort is set to high (provider default; Agent SDK enabled)', () => {
+    it('changes when an effort is chosen, also the model default (Claude Code may start at another; Agent SDK enabled)', () => {
         const base = hashClaudeEnhancedModeForQueue(makeMode({
             claudeRemoteAgentSdkEnabled: true,
             claudeRemoteSettingSourcesV2: ['project'],
@@ -299,7 +299,7 @@ describe('hashClaudeEnhancedModeForQueue', () => {
             reasoningEffort: 'high',
         }));
 
-        expect(next).toBe(base);
+        expect(next).not.toBe(base);
     });
 
     it('changes when claudeRemoteDisableTodos changes (Agent SDK disabled)', () => {

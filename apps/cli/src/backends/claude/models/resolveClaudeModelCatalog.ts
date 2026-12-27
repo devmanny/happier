@@ -6,10 +6,13 @@ import {
 import { parseBooleanEnv, type ConnectedServiceBindingsV1 } from '@happier-dev/protocol';
 
 import { buildDiscoveredClaudeModelDescriptor } from './deriveDiscoveredClaudeModel';
+import { readClaudeConfiguredEffortLevels } from '@/backends/claude/utils/readClaudeConfiguredEffortLevels';
+import { resolveConfiguredClaudeConfigDir } from '@/backends/claude/utils/resolveConfiguredClaudeConfigDir';
 import { fetchAnthropicModels, type AnthropicModelEntry } from './fetchAnthropicModels';
 import type { Credentials } from '@/persistence';
 import {
   resolveClaudeModelProbeTarget,
+  type ClaudeModelProbeTarget,
 } from './resolveClaudeModelProbeTarget';
 
 export {
@@ -145,6 +148,30 @@ function isClaudeDynamicModelProbeEnabled(params: ResolveClaudeModelCatalogParam
 }
 
 /**
+ * The level each model starts at is the one configured in Claude Code's own settings, when the model
+ * has it. It belongs to the config dir, not to the account, so it's applied over the cached catalog.
+ */
+async function withConfiguredEffort(
+  resolution: ClaudeModelCatalogResolution,
+  claudeConfigDir: string,
+): Promise<ClaudeModelCatalogResolution> {
+  const configured = await readClaudeConfiguredEffortLevels(claudeConfigDir);
+  if (configured.size === 0) return resolution;
+  return {
+    ...resolution,
+    models: resolution.models.map((model) => {
+      const level = configured.get(model.id.toLowerCase()) ?? configured.get(normalizeDatedId(model.id));
+      if (!level || !resolveClaudeEffortLevelsFromModelDescriptor(model).includes(level)) return model;
+      return {
+        ...model,
+        modelOptions: model.modelOptions?.map((option) =>
+          option.id === 'reasoning_effort' ? { ...option, currentValue: level } : option),
+      };
+    }),
+  };
+}
+
+/**
  * The models this account can run. A successful Models API response owns membership; static rows
  * enrich matching returned ids. The curated catalog is used only until the first success, after
  * which a failed refresh keeps the last successful dynamic snapshot. Never throws.
@@ -152,11 +179,14 @@ function isClaudeDynamicModelProbeEnabled(params: ResolveClaudeModelCatalogParam
 export async function resolveClaudeModelCatalogResolution(
   params: ResolveClaudeModelCatalogParams,
 ): Promise<ClaudeModelCatalogResolution> {
+  const ambientConfigDir = resolveConfiguredClaudeConfigDir({ env: params.processEnv ?? process.env });
   if (!isClaudeDynamicModelProbeEnabled(params)) {
-    return { models: resolveStaticClaudeModels(), source: 'static', refreshError: false };
+    return await withConfiguredEffort(
+      { models: resolveStaticClaudeModels(), source: 'static', refreshError: false },
+      ambientConfigDir,
+    );
   }
 
-  const nowMs = params.nowMs ?? (() => Date.now());
   // Resolving the target first is what lets the cache key carry the credential identity. It is env
   // reads plus at most one local credential-file read — cheap next to the network fetch it guards,
   // and this runs at session start and on model change, not on a hot path.
@@ -171,8 +201,21 @@ export async function resolveClaudeModelCatalogResolution(
   // No resolvable credential is an absence of identity, not an identity of its own. Caching under a
   // placeholder key would let one unreadable credential file evict a valid catalog for the whole
   // failure TTL, so degrade to the curated catalog for this call only and leave the cache untouched.
-  if (!target) return { models: resolveStaticClaudeModels(), source: 'static', refreshError: true };
+  if (!target) {
+    return await withConfiguredEffort(
+      { models: resolveStaticClaudeModels(), source: 'static', refreshError: true },
+      ambientConfigDir,
+    );
+  }
+  return await withConfiguredEffort(await resolveAccountCatalog(params, target), target.claudeConfigDir);
+}
 
+/** The account's catalog, from the cache or the Models API. */
+async function resolveAccountCatalog(
+  params: ResolveClaudeModelCatalogParams,
+  target: ClaudeModelProbeTarget,
+): Promise<ClaudeModelCatalogResolution> {
+  const nowMs = params.nowMs ?? (() => Date.now());
   const cacheKey = target.cacheIdentity;
   const cached = catalogCache.get(cacheKey);
   if (!params.bypassCache && cached && cached.expiresAtMs > nowMs()) return cached.resolution;

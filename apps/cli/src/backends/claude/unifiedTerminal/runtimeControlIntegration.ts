@@ -6,7 +6,7 @@ import type {
 
 import type { InFlightConfigApplyOutcome } from '@/agent/runtime/permission/bindPermissionModeQueue';
 import {
-  resolveClaudeEffectiveEffortForModel,
+  resolveClaudeEffortForModel,
   resolveClaudeUltracodeForModel,
   resolveModeEffortLevelsForModel,
 } from '@/backends/claude/utils/claudeEffort';
@@ -172,7 +172,7 @@ export function mapEnhancedModeToDesiredRuntimeConfig(mode: EnhancedMode): Claud
   } = {};
   const model = normalizeNonEmptyString(mode.model);
   if (model !== undefined) desired.model = model;
-  const reasoningEffort = resolveClaudeEffectiveEffortForModel({
+  const reasoningEffort = resolveClaudeEffortForModel({
     modelId: mode.model,
     effort: mode.reasoningEffort,
     supportedLevels: resolveModeEffortLevelsForModel(mode, mode.model),

@@ -210,4 +210,39 @@ import Testing
         #expect(controls.slashCommands.map(\.command).prefix(3) == ["review", "compact", "clear"])
         #expect(!controls.slashCommands.contains { $0.command == "ignored" })
     }
+
+    /// Manny, Dec 2026: Opus 5.6 ran at Extra High and the app said High. The runtime couldn't list the
+    /// account's models when it started (`updatedAt` 0), but it does know the effort it runs with.
+    @Test func theEffortShownIsTheOneTheRuntimeSaysItRunsWith() throws {
+        let levels: JSONValue = .array(["low", "medium", "high", "xhigh", "max"].map { ["value": .string($0), "name": .string($0)] })
+        func metadata(updatedAt: Double, effort: String?) -> JSONValue {
+            var values: [String: JSONValue] = [
+                "sessionModelsV1": ["v": 1, "provider": "claude", "updatedAt": .number(updatedAt), "currentModelId": "claude-opus-5-6", "availableModels": [
+                    ["id": "claude-opus-5-6", "name": "Opus 5.6", "modelOptions": [["id": "reasoning_effort", "currentValue": "xhigh", "options": levels]]],
+                ]],
+                "modelOverrideV1": ["v": 1, "updatedAt": 3, "modelId": "claude-opus-5-6"],
+            ]
+            if let effort { values["sessionConfigOptionOverridesV1"] = ["v": 1, "updatedAt": 4, "overrides": ["reasoning_effort": ["value": .string(effort), "updatedAt": 4]]] }
+            return .object(values)
+        }
+        let listed = SessionControls.MachineListing(models: [ModelChoice(id: "claude-opus-5-6", name: "Opus 5.6", description: nil,
+            effortLevels: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high", supportsUltracode: true)], at: .now)
+        for updatedAt in [0.0, 1_000] {
+            #expect(SessionControls(metadata: metadata(updatedAt: updatedAt, effort: nil), agentId: "claude").displayEffort == "xhigh")
+            #expect(SessionControls(metadata: metadata(updatedAt: updatedAt, effort: nil), agentId: "claude", listedByMachine: listed).displayEffort == "xhigh")
+            // What you chose still goes first.
+            #expect(SessionControls(metadata: metadata(updatedAt: updatedAt, effort: "low"), agentId: "claude", listedByMachine: listed).displayEffort == "low")
+        }
+        // A runtime that says nothing about it leaves the machine's word: Claude's own settings.
+        let configured = SessionControls.MachineListing(models: [ModelChoice(id: "claude-opus-5-6", name: "Opus 5.6", description: nil,
+            effortLevels: ["high", "xhigh"], defaultEffort: "xhigh", supportsUltracode: true)], at: .now)
+        #expect(SessionControls(metadata: [
+            "sessionModelsV1": ["v": 1, "provider": "claude", "updatedAt": 0, "currentModelId": "claude-opus-5-6", "availableModels": [["id": "claude-opus-5-6", "name": "Opus 5.6"]]],
+            "modelOverrideV1": ["v": 1, "updatedAt": 3, "modelId": "claude-opus-5-6"],
+        ], agentId: "claude", listedByMachine: configured).displayEffort == "xhigh")
+        // A failed list still isn't one: the models offered are the machine's.
+        #expect(SessionControls(metadata: metadata(updatedAt: 0, effort: nil), agentId: "claude", listedByMachine: listed).models.map(\.id) == ["claude-opus-5-6"])
+        // Without any report, the built-in catalog knows the model's levels.
+        #expect(SessionControls(metadata: ["modelOverrideV1": ["v": 1, "updatedAt": 3, "modelId": "claude-opus-5-6"]], agentId: "claude").effortModel?.effortLevels.contains("xhigh") == true)
+    }
 }

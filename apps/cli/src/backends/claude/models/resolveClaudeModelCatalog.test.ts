@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createEnvKeyScope } from '@/testkit/env/envScope';
@@ -387,6 +391,54 @@ describe('resolveClaudeModelCatalog', () => {
     expect(staleAccountA).toEqual({ ...accountA, refreshError: true });
     expect(staleAccountA.models.map((model) => model.id)).toEqual(['claude-account-a']);
     expect(fetchAnthropicModelsMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('the effort Claude Code is configured to start each model with', () => {
+  let configDir = '';
+  beforeEach(async () => { configDir = await mkdtemp(join(tmpdir(), 'claude-config-')); });
+  afterEach(async () => { await rm(configDir, { recursive: true, force: true }); });
+
+  const startsAt = async (modelId: string, processEnv: NodeJS.ProcessEnv): Promise<unknown> => {
+    const models = await resolveClaudeModelCatalog({ timeoutMs: 1_000, processEnv });
+    return models.find((model) => model.id === modelId)
+      ?.modelOptions?.find((option) => option.id === 'reasoning_effort')?.currentValue;
+  };
+  const configure = (settings: unknown) => writeFile(join(configDir, 'settings.json'), JSON.stringify(settings));
+
+  it('is the level shown for the model, listed by the account or curated', async () => {
+    await configure({ effortLevel: 'low', modelSettings: { 'claude-opus-5-6': { effortLevel: 'xhigh' }, 'claude-opus-9': { effortLevel: 'xhigh' } } });
+    const curatedOnly = { CLAUDE_CONFIG_DIR: configDir };
+    expect(await startsAt('claude-opus-5-6', curatedOnly)).toBe('xhigh');
+    expect(await startsAt('claude-sonnet-5-6', curatedOnly)).toBe('high');
+
+    fetchAnthropicModelsMock.mockResolvedValue([{ id: 'claude-opus-9', capabilities: fullEffort() }]);
+    expect(await startsAt('claude-opus-9', { CLAUDE_CONFIG_DIR: configDir, ANTHROPIC_API_KEY: 'sk-ant-key' })).toBe('xhigh');
+  });
+
+  it('is read for each config dir and each time, whatever account catalog is cached', async () => {
+    fetchAnthropicModelsMock.mockResolvedValue([{ id: 'claude-opus-9', capabilities: fullEffort() }]);
+    const env = { CLAUDE_CONFIG_DIR: configDir, ANTHROPIC_API_KEY: 'sk-ant-key' };
+    await configure({ modelSettings: { 'claude-opus-9': { effortLevel: 'xhigh' } } });
+    expect(await startsAt('claude-opus-9', env)).toBe('xhigh');
+    await configure({ modelSettings: { 'claude-opus-9': { effortLevel: 'low' } } });
+    expect(await startsAt('claude-opus-9', env)).toBe('low');
+    expect(await startsAt('claude-opus-9', { ...env, CLAUDE_CONFIG_DIR: join(configDir, 'other') })).toBe('high');
+    expect(fetchAnthropicModelsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays the model default when the file says nothing usable', async () => {
+    const env = { CLAUDE_CONFIG_DIR: configDir };
+    for (const settings of [{}, null, [], { modelSettings: 'x' }, { modelSettings: { 'claude-opus-5-6': null } },
+      { modelSettings: { 'claude-opus-5-6': { effortLevel: 'enormous' } } }]) {
+      await configure(settings);
+      expect(await startsAt('claude-opus-5-6', env)).toBe('high');
+    }
+    // A level the model doesn't have.
+    await configure({ modelSettings: { 'claude-sonnet-4-6': { effortLevel: 'max' } } });
+    expect(await startsAt('claude-sonnet-4-6', env)).toBe('high');
+    await writeFile(join(configDir, 'settings.json'), '{ not json');
+    expect(await startsAt('claude-opus-5-6', env)).toBe('high');
   });
 });
 

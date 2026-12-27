@@ -149,15 +149,27 @@ const CLAUDE_STATIC_MODELS = Object.freeze(([
     contextWindowTokens: 1_000_000,
   },
   {
+    id: 'claude-opus-5-6',
+    name: 'Opus 5.6',
+    description: 'Latest Opus model for long-running agentic coding and knowledge work.',
+    contextWindowTokens: 1_000_000,
+  },
+  {
+    id: 'claude-sonnet-5-6',
+    name: 'Sonnet 5.6',
+    description: 'Latest balanced Claude model with the best combination of speed and intelligence.',
+    contextWindowTokens: 1_000_000,
+  },
+  {
     id: 'claude-opus-5-5',
     name: 'Opus 5.5',
-    description: 'Latest Opus model for long-running agentic coding and knowledge work.',
+    description: 'Prior Opus model for long-running agentic coding and knowledge work.',
     contextWindowTokens: 1_000_000,
   },
   {
     id: 'claude-sonnet-5-5',
     name: 'Sonnet 5.5',
-    description: 'Latest balanced Claude model with the best combination of speed and intelligence.',
+    description: 'Prior balanced Claude model for everyday coding and agentic work.',
     contextWindowTokens: 1_000_000,
   },
   {

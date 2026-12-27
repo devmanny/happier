@@ -51,7 +51,7 @@ describe('probeClaudeInstalledRuntimeCapabilities', () => {
     });
 
     await expect(probeClaudeInstalledRuntimeCapabilities({ cwd: '/', timeoutMs: 250 }, probe, INSTALLED_CLI))
-      .resolves.toEqual({ supportsEffort: true, supportsUltracode: false });
+      .resolves.toEqual({ supportsEffort: true, supportsUltracode: false, conclusive: false });
   });
 
   it('recognizes unknown-value warnings that use double quotes', async () => {
@@ -72,7 +72,7 @@ describe('probeClaudeInstalledRuntimeCapabilities', () => {
     });
 
     await expect(probeClaudeInstalledRuntimeCapabilities({ cwd: '/', timeoutMs: 250 }, probe, INSTALLED_CLI))
-      .resolves.toEqual({ supportsEffort: true, supportsUltracode: false });
+      .resolves.toEqual({ supportsEffort: true, supportsUltracode: false, conclusive: false });
   });
 
   it('spawns one probe set for concurrent and repeated callers of the same installed binary', async () => {
@@ -127,13 +127,13 @@ describe('probeClaudeInstalledRuntimeCapabilities', () => {
     const probe = vi.fn(async () => null);
 
     await expect(probeClaudeInstalledRuntimeCapabilities({ cwd: '/gone', timeoutMs: 250 }, probe, INSTALLED_CLI))
-      .resolves.toEqual({ supportsEffort: false, supportsUltracode: false });
+      .resolves.toEqual({ supportsEffort: false, supportsUltracode: false, conclusive: false });
     expect(probe).toHaveBeenCalledTimes(1);
 
     // A spawn that never produced parser output is not evidence about the binary. Caching it would
     // pin `supportsEffort: false` onto a runtime that does support it for the whole TTL.
     await expect(probeClaudeInstalledRuntimeCapabilities({ cwd: '/present', timeoutMs: 250 }, probe, INSTALLED_CLI))
-      .resolves.toEqual({ supportsEffort: false, supportsUltracode: false });
+      .resolves.toEqual({ supportsEffort: false, supportsUltracode: false, conclusive: false });
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
@@ -143,7 +143,7 @@ describe('probeClaudeInstalledRuntimeCapabilities', () => {
     ));
 
     await expect(probeClaudeInstalledRuntimeCapabilities({ cwd: '/w', timeoutMs: 250 }, probe, INSTALLED_CLI))
-      .resolves.toEqual({ supportsEffort: true, supportsUltracode: false });
+      .resolves.toEqual({ supportsEffort: true, supportsUltracode: false, conclusive: false });
     expect(probe).toHaveBeenCalledTimes(3);
 
     await probeClaudeInstalledRuntimeCapabilities({ cwd: '/w', timeoutMs: 250 }, probe, INSTALLED_CLI);
