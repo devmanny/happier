@@ -26,6 +26,13 @@ final class WatchCards {
     /// What you just said in each conversation, until its message shows up there: how long it was, and
     /// your last message from before.
     private(set) var saying: [String: Saying] = [:]
+    /// The conversation on the card: the latest messages, and before them the ones the finger loaded.
+    private(set) var thread: [WalkieWords.Line] = []
+    /// Where what's before `thread` goes on; nil at its beginning.
+    private(set) var olderFrom: Int?
+    private(set) var isLoadingOlder = false
+    /// The speaker is crossed out and a message was touched: say why it's silent.
+    private(set) var showsMuted = false
     /// Why the card on screen couldn't be brought up to date.
     private(set) var problem: String?
     /// Read each new message aloud as it arrives, one after another. Off (the speaker crossed out), the
@@ -55,6 +62,39 @@ final class WatchCards {
     var selected: WalkieContext.Choice? { cards.first { $0.sessionId == selectedId } }
     var index: Int { cards.firstIndex { $0.sessionId == selectedId } ?? 0 }
     var selectedWords: WalkieWords? { selectedId.flatMap { words[$0] } }
+
+    private func startThread() {
+        thread = selectedWords?.lines ?? []
+        olderFrom = selectedWords?.olderFrom
+        isLoadingOlder = false
+    }
+
+    /// The finger reached the oldest one here.
+    func loadOlder() async {
+        guard let sessionId = selectedId, let from = olderFrom, !isLoadingOlder else { return }
+        isLoadingOlder = true
+        let reply = await phone.send(.olderWords(sessionId: sessionId, before: from))
+        guard sessionId == selectedId else { return }
+        isLoadingOlder = false
+        guard case .words(let older) = reply else { return }
+        thread = WalkieWords.thread(thread, withOlder: older.lines)
+        // Never the same place twice.
+        olderFrom = older.olderFrom.flatMap { $0 < from ? $0 : nil }
+    }
+
+    /// A message was touched: read it, or stop. Never with the speaker crossed out.
+    func touched(_ line: WalkieWords.Line) {
+        guard let words = selectedWords else { return }
+        guard readsAnswers else {
+            showsMuted = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                showsMuted = false
+            }
+            return
+        }
+        WatchVoice.shared.toggle(line, in: words)
+    }
 
     /// The app is in front again: the most recent conversations first, and what's there isn't news.
     func appBecameActive() {
@@ -89,6 +129,7 @@ final class WatchCards {
     }
 
     private func arrange(afterThoseShown: Bool) {
+        let before = selectedId
         cards = WalkieContext.arranged(phone.walkie?.choices ?? [], after: afterThoseShown ? cards : [])
         // The receiver was changed on another device.
         let receiver = phone.walkie?.targetId
@@ -97,6 +138,7 @@ final class WatchCards {
             if let receiver { selectedId = receiver }
         }
         if !cards.contains(where: { $0.sessionId == selectedId }) { selectedId = receiver ?? cards.first?.sessionId }
+        if !afterThoseShown || selectedId != before { startThread() }
     }
 
     /// The crown, a swipe or the list: shown now, and the receiver on every device once it stays.
@@ -105,17 +147,13 @@ final class WatchCards {
         WatchVoice.shared.stop()
         problem = nil
         selectedId = sessionId
+        startThread()
         aiming?.cancel()
         aiming = Task {
             try? await Task.sleep(for: .seconds(0.8))
             guard !Task.isCancelled else { return }
             aim()
         }
-    }
-
-    func step(_ delta: Int) {
-        let next = index + delta
-        if cards.indices.contains(next) { select(cards[next].sessionId) }
     }
 
     /// The card on screen is who hears you.
@@ -176,6 +214,10 @@ final class WatchCards {
         let fresh = heard.arrived(new, in: sessionId)
         guard sessionId == selectedId else { return }
         problem = nil
+        let updated = WalkieWords.thread(thread, updatedWith: new.lines)
+        // Started over: what was loaded before isn't there any more.
+        if updated.first?.id == new.lines.first?.id { olderFrom = new.olderFrom }
+        thread = updated
         if toRead == sessionId {
             toRead = nil
             if readsAnswers, !WatchEar.shared.isOn, let main = new.main { WatchVoice.shared.speak(main, in: new) }

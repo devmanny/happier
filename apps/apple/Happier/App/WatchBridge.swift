@@ -67,6 +67,9 @@ final class WatchBridge: NSObject {
             words.languages = MessageSpeaker.readingLanguages
             words.rate = MessageSpeaker.shared.rate
             return .words(words)
+        case .olderWords(let sessionId, let seq):
+            guard let words = await store.olderWalkieWords(sessionId, before: seq) else { return .failed(String(localized: "Couldn't read that conversation.")) }
+            return .words(words)
         case .walkieTarget(let sessionId):
             return await store.setWalkieSession(sessionId) ? .done(sessionId: sessionId) : .failed(store.accountSettingsError ?? store.notConnectedMessage)
         }

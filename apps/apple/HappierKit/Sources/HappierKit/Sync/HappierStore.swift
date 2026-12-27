@@ -4640,6 +4640,39 @@ public final class HappierStore {
         }
     }
 
+    /// What was said in a conversation before `seq`, for the watch's finger. A long stretch of tools has no
+    /// words: it looks a few pages back for some.
+    public func olderWalkieWords(_ sessionId: String, before seq: Int) async -> WalkieWords? {
+        guard await sessionForNotification(sessionId), let api, let session = sessions[sessionId] else { return nil }
+        do {
+            var items: [ChatItem] = [], before: Int? = seq
+            for _ in 0..<5 {
+                guard let from = before else { break }
+                let page = try await api.messages(sessionId: sessionId, beforeSeq: from, limit: 100)
+                let rows = page.rows.compactMap { try? TranscriptMessage(row: $0, session: session) }
+                var transcript = Transcript()
+                transcript.apply(rows)
+                items = transcript.items + items
+                before = page.hasMore ? page.nextBeforeSeq ?? rows.map(\.seq).min() : nil
+                if WalkieWords(items: items, working: false).lines.count >= 6 { break }
+            }
+            var words = WalkieWords(items: items, working: false)
+            // The ones that didn't fit are asked for next.
+            let first = items.first { item in
+                switch item {
+                case .userText(let said): said.sessionMessageOrigin == nil && !said.text.isEmpty
+                case .agentText(let said): !said.isThinking && !said.text.isEmpty
+                default: false
+                }
+            }
+            if words.lines.isEmpty || first?.id == words.lines.first?.id { words.olderFrom = before }
+            return words
+        } catch {
+            log.error("walkie-talkie older words: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
     /// Reads the latest message of each background subagent whose thread hasn't been seen (it may
     /// have run while the app was closed), so the list knows which ones have finished.
     public func refreshSubagentStatus(_ sessionId: String) async {

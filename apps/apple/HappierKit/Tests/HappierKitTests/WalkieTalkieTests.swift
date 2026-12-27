@@ -113,8 +113,8 @@ struct WalkieTalkieTests {
 
     // MARK: What was said there
 
-    private func said(_ id: String, _ text: String, thinking: Bool = false) -> ChatItem {
-        .agentText(AgentText(id: id, text: text, isThinking: thinking, createdAt: .now))
+    private func said(_ id: String, _ text: String, thinking: Bool = false, seq: Int? = nil) -> ChatItem {
+        .agentText(AgentText(id: id, seq: seq, text: text, isThinking: thinking, createdAt: .now))
     }
 
     private func asked(_ id: String, _ text: String) -> ChatItem {
@@ -174,6 +174,34 @@ struct WalkieTalkieTests {
         let words = WalkieWords(items: [said("1", "Listo.")], working: true)
         #expect(WatchReply(dictionary: WatchReply.words(words).dictionary) == .words(words))
         #expect(WatchReply(dictionary: WatchReply.done(sessionId: "s1").dictionary) == .done(sessionId: "s1"))
+        let older = WatchMessage.olderWords(sessionId: "s1", before: 40)
+        #expect(WatchMessage(dictionary: older.dictionary) == older)
+        #expect(WatchMessage(dictionary: ["action": "olderWords", "sessionId": "s1"]) == nil)
+    }
+
+    // MARK: Going back with the finger
+
+    @Test func theCardOpensWhereTheAnswerStarts() {
+        // Yours and its answer right below: from yours.
+        #expect(WalkieWords(items: [said("1", answer), asked("u", "¿Y lo otro?"), said("2", "Ya.")], working: false).anchorId == "u")
+        // A few notes first: from the answer.
+        #expect(WalkieWords(items: [asked("u", "¿Y?"), said("1", "Reviso."), said("2", "Ya casi."), said("3", answer)], working: false).anchorId == "3")
+        // Not answered yet: from yours.
+        #expect(WalkieWords(items: [said("1", answer), asked("u", "¿Y lo otro?")], working: true).anchorId == "u")
+        #expect(WalkieWords(items: [said("1", answer), said("2", "Nada más.")], working: false).anchorId == "1")
+    }
+
+    @Test func whatWasLoadedStaysAsNewMessagesPushItOut() {
+        func lines(_ seqs: ClosedRange<Int>) -> [WalkieWords.Line] { seqs.map { .init(id: "\($0)", text: "Mensaje \($0)", mine: false, seq: $0) } }
+        let queued = WalkieWords.Line(id: "q", text: "Una cosa más", mine: true)
+        // 1–4 were loaded with the finger; 5–8 came with the card, with one of yours waiting.
+        var thread = WalkieWords.thread(lines(1...8) + [queued], updatedWith: lines(7...10))
+        #expect(thread.map(\.id) == (1...10).map(String.init))
+        // Older ones go before, once each.
+        thread = WalkieWords.thread(lines(5...8), withOlder: lines(1...5))
+        #expect(thread.map(\.id) == (1...8).map(String.init))
+        // Too long without looking: what's in between isn't here, so it starts over rather than skip it.
+        #expect(WalkieWords.thread(lines(1...4), updatedWith: lines(20...22)).map(\.id) == ["20", "21", "22"])
     }
 
     // MARK: Reading answers aloud

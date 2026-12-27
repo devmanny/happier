@@ -499,8 +499,8 @@ starts again when the app is back in front. "Oído" (`ToggleOidoIntent`) is also
 the watch for the Ultra's Action button (Settings › Action Button › Shortcut), Siri and Shortcuts: it
 opens the app (a recording can't start from the background), listens or stops, and taps the wrist.
 
-**Walkie-talkie.** The watch shows one card per conversation (`WatchCards`, `WalkieView`): the crown or a
-swipe turns through the pinned ones and then the most recent, 15 in all, as they were when the app came to the front,
+**Walkie-talkie.** The watch shows one card per conversation (`WatchCards`, `WalkieView`): the crown
+turns through the pinned ones and then the most recent, 15 in all, as they were when the app came to the front,
 and the one on screen hears you. The receiver is an account setting (`nativeWalkieSessionV1`), so any
 device can change it: also **Receive Walkie-Talkie** in a conversation's ⓘ menu or its context menu in
 the list, where a small watch marks it. The iPhone leaves the watch the receiver and the list
@@ -512,8 +512,9 @@ A card shows what you said last, in blue, and what the agent answered. While it'
 asks the iPhone for the last messages (`WatchMessage.words` → `HappierStore.walkieWords`, read without
 opening the conversation, with yours still waiting for the agent), every 25 s, or every 5 s while the
 agent works, owes an answer or is being read. `WalkieWords.main` picks the answer since your last message,
-skipping the short asides after it ("nothing else found"); touching it shows the latest ones, each read
-aloud with a touch.
+skipping the short asides after it ("nothing else found"), and the card opens there (`anchorId`). The finger
+moves inside the conversation, never to another one: down to the rest of a long answer, up to older messages,
+which load on the way (`WatchMessage.olderWords`). Touching one reads it aloud, unless the speaker is crossed out.
 
 What arrives is read aloud in order (`WalkieHeard`): the speaker has a blue ring while that's on, and touching
 it crosses it out and silences the watch until it's touched again (which reads what's on screen). Closing the

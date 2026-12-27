@@ -1,12 +1,11 @@
 import HappierKit
 import SwiftUI
 
-/// One card per conversation: what the agent answered, listen to it, and hold to talk. The crown (or a
-/// swipe) turns through them. Touching the text goes back through what was said; the name lists them all.
+/// One card per conversation: what the agent answered, listen to it, and hold to talk. The crown turns
+/// through the conversations, and only it; the finger moves inside this one. The name lists them all.
 struct WalkieView: View {
     private enum Sheet: Identifiable {
         case conversations
-        case history
         case unsent
         var id: Self { self }
     }
@@ -76,6 +75,9 @@ struct WalkieView: View {
         }
         .onChange(of: phone.walkie) { _, _ in cards.contextChanged() }
         .onChange(of: sheet == nil, initial: true) { _, closed in if closed { crownFocused = true } }
+        // The finger on the messages must not take the crown to them.
+        .onChange(of: crownFocused) { _, focused in if !focused, sheet == nil, !busy { crownFocused = true } }
+        .onChange(of: busy) { _, busy in if !busy { crownFocused = true } }
         .onChange(of: isDimmed, initial: true) { _, dimmed in cards.isDimmed = dimmed }
         // Also with the wrist down while it reads what arrives (`WatchVoice.isOn`).
         .task(id: Following(sessionId: cards.selectedId, active: scenePhase == .active || voice.isOn)) {
@@ -88,7 +90,6 @@ struct WalkieView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .conversations: ConversationList()
-            case .history: HistoryView()
             case .unsent: UnsentView()
             }
         }
@@ -106,43 +107,11 @@ struct WalkieView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Lists the conversations")
-            Button { sheet = .history } label: {
-                Group {
-                    if let said = cards.saying[card.sessionId] {
-                        // On its way: yours, before it's text.
-                        MineBubble { Label { Text(Duration.seconds(said.seconds), format: .time(pattern: .minuteSecond)).monospacedDigit() } icon: { Image(systemName: "waveform") } }
-                    } else if let words = cards.selectedWords, words.asked != nil || words.main != nil {
-                        VStack(alignment: .leading, spacing: 5) {
-                            if let asked = words.asked { MineBubble { Text(SpokenText.from(markdown: asked.text)).lineLimit(words.isAnswered ? 1 : 4) } }
-                            if words.isAnswered, let main = words.main {
-                                Text(SpokenText.from(markdown: main.text)).foregroundStyle(.primary.opacity(0.85))
-                            }
-                        }
-                    } else if let problem = cards.problem {
-                        Text(problem).foregroundStyle(.secondary)
-                    } else if cards.selectedWords != nil {
-                        Text("Nothing said here yet.").foregroundStyle(.secondary)
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity)
-                    }
-                }
-                .font(.caption)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(cards.selectedWords?.lines.isEmpty != false)
-            .accessibilityHint("Shows the messages before it")
+            ThreadView(sessionId: card.sessionId)
         }
         .id(card.sessionId)
         .transition(.opacity)
         .animation(.snappy(duration: 0.2), value: card.sessionId)
-        // Along with the crown; short moves are taps.
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
-            guard abs(drag.translation.height) > abs(drag.translation.width) else { return }
-            cards.step(drag.translation.height < 0 ? 1 : -1)
-        })
     }
 
     private var empty: some View {
@@ -235,7 +204,9 @@ private struct StatusLine: View {
             Text(walkie.button.willCancel ? "Come back down to send" : walkie.button.isHandsFree ? "Tap to send" : "Let go to send")
                 .foregroundStyle(walkie.button.willCancel ? Color.white : Color.secondary)
         case .idle:
-            if !hasComputer {
+            if cards.showsMuted {
+                Label("The speaker is off", systemImage: "speaker.slash.fill").foregroundStyle(.orange)
+            } else if !hasComputer {
                 Text("Choose the computer in Settings › Oído on your iPhone.").foregroundStyle(.secondary)
             } else if case .failed(let message) = ear.state {
                 Text(message).foregroundStyle(.red)
@@ -326,57 +297,111 @@ private struct ConversationList: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        List(cards.cards) { choice in
-            Button {
-                cards.select(choice.sessionId)
-                dismiss()
-            } label: {
-                HStack(spacing: 8) {
-                    AgentBadge(agentId: choice.agentId, size: 24)
-                    Text(choice.title).font(.footnote).lineLimit(2)
-                    Spacer(minLength: 0)
-                    if choice.sessionId == cards.selectedId { Image(systemName: "checkmark").foregroundStyle(.blue) }
+        List {
+            ForEach(cards.cards) { choice in
+                Button {
+                    cards.select(choice.sessionId)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 8) {
+                        AgentBadge(agentId: choice.agentId, size: 24)
+                        Text(choice.title).font(.footnote).lineLimit(2)
+                        Spacer(minLength: 0)
+                        if choice.sessionId == cards.selectedId { Image(systemName: "checkmark").foregroundStyle(.blue) }
+                    }
                 }
             }
+            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")")
+                .font(.caption2).foregroundStyle(.tertiary).listRowBackground(Color.clear)
         }
         .navigationTitle("Talk To")
     }
 }
 
-/// What was said lately, the newest at the bottom; touching a message reads it aloud.
-private struct HistoryView: View {
+/// The conversation under the finger: it opens where the last answer starts, and goes back up through the
+/// older ones, loaded on the way. The crown isn't for this: it changes conversation.
+private struct ThreadView: View {
+    private static let sayingId = "saying"
+
+    let sessionId: String
     @Environment(WatchCards.self) private var cards
     @Environment(WatchVoice.self) private var voice
+    @State private var position = ScrollPosition(idType: String.self)
+    /// The finger moved it: new messages don't take it away from there.
+    @State private var isBrowsing = false
+    /// Yours that are shown whole.
+    @State private var opened: Set<String> = []
+
+    private var saying: WatchCards.Saying? { cards.saying[sessionId] }
+    private var anchor: String? { saying == nil ? cards.selectedWords?.anchorId : Self.sayingId }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                if let words = cards.selectedWords {
-                    ForEach(words.lines) { line in row(line, in: words) }
+            LazyVStack(alignment: .leading, spacing: 6) {
+                if cards.olderFrom != nil, !cards.thread.isEmpty {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                        .onAppear { Task { await cards.loadOlder() } }
+                        // Still here after some came: there may be more.
+                        .id(cards.olderFrom)
                 }
-                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")")
-                    .font(.caption2).foregroundStyle(.tertiary)
+                ForEach(cards.thread) { line in row(line).id(line.id) }
+                if let saying {
+                    // On its way: yours, before it's text.
+                    MineBubble {
+                        Label { Text(Duration.seconds(saying.seconds), format: .time(pattern: .minuteSecond)).monospacedDigit() } icon: { Image(systemName: "waveform") }
+                    }
+                    .id(Self.sayingId)
+                }
+                if cards.thread.isEmpty, saying == nil { nothing }
             }
-            .padding(.horizontal, 4)
+            .scrollTargetLayout()
+            .font(.caption)
         }
-        .defaultScrollAnchor(.bottom)
-        .navigationTitle(cards.selected?.title ?? "")
+        .scrollPosition($position, anchor: .top)
+        // The crown stays with the conversations (`WalkieView`).
+        .focusable(false)
+        .onScrollPhaseChange { _, phase in if phase == .interacting { isBrowsing = true } }
+        .onChange(of: anchor, initial: true) { _, anchor in
+            guard let anchor, !isBrowsing || anchor == Self.sayingId else { return }
+            isBrowsing = false
+            position.scrollTo(id: anchor, anchor: .top)
+        }
     }
 
-    private func row(_ line: WalkieWords.Line, in words: WalkieWords) -> some View {
-        Button { voice.toggle(line, in: words) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(SpokenText.from(markdown: line.text)).font(.caption).multilineTextAlignment(.leading)
-                if voice.speakingId == line.id {
-                    Image(systemName: "speaker.wave.2.fill").font(.caption2).symbolEffect(.variableColor.iterative)
-                }
-            }
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(line.mine ? AnyShapeStyle(Color.blue.opacity(0.45)) : AnyShapeStyle(.fill.tertiary)))
-            .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
+    @ViewBuilder private var nothing: some View {
+        if let problem = cards.problem {
+            Text(problem).foregroundStyle(.secondary)
+        } else if cards.selectedWords != nil {
+            Text("Nothing said here yet.").foregroundStyle(.secondary)
+        } else {
+            ProgressView().frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Reads it aloud")
+    }
+
+    @ViewBuilder private func row(_ line: WalkieWords.Line) -> some View {
+        if line.mine {
+            // You know what you said: two lines, whole with a touch.
+            Button { if opened.remove(line.id) == nil { opened.insert(line.id) } } label: {
+                MineBubble { Text(SpokenText.from(markdown: line.text)).lineLimit(opened.contains(line.id) ? nil : 2) }
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button { cards.touched(line) } label: {
+                HStack(alignment: .top, spacing: 4) {
+                    Text(SpokenText.from(markdown: line.text))
+                        .foregroundStyle(voice.speakingId == line.id ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(0.85)))
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if voice.speakingId == line.id {
+                        Image(systemName: "speaker.wave.2.fill").font(.caption2).foregroundStyle(.blue).symbolEffect(.variableColor.iterative)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Reads it aloud")
+        }
     }
 }
 

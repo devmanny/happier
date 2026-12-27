@@ -88,11 +88,14 @@ public struct WalkieWords: Codable, Equatable, Sendable {
         public let text: String
         /// Yours rather than the agent's.
         public let mine: Bool
+        /// Its place in the conversation; nil while it waits for the agent.
+        public let seq: Int?
 
-        public init(id: String, text: String, mine: Bool) {
+        public init(id: String, text: String, mine: Bool, seq: Int? = nil) {
             self.id = id
             self.text = text
             self.mine = mine
+            self.seq = seq
         }
     }
 
@@ -111,6 +114,8 @@ public struct WalkieWords: Codable, Equatable, Sendable {
     public var rate: Double?
     /// Of the recordings the watch asked about, the ones whose message is already there.
     public var arrived: [String]?
+    /// Where to go on from for what's before these (`WatchMessage.olderWords`); nil at the beginning.
+    public var olderFrom: Int?
 
     /// `items` oldest first, as the conversation has them; `queued`, yours still waiting for the agent.
     public init(items: [ChatItem], queued: [Line] = [], working: Bool) {
@@ -120,9 +125,9 @@ public struct WalkieWords: Codable, Equatable, Sendable {
             guard lines.count < Self.maxLines else { break }
             let line: Line
             switch item {
-            case .agentText(let said) where !said.isThinking: line = Line(id: said.id, text: Self.trimmed(said.text), mine: false)
+            case .agentText(let said) where !said.isThinking: line = Line(id: said.id, text: Self.trimmed(said.text), mine: false, seq: said.seq)
             // Another conversation's message isn't yours.
-            case .userText(let said) where said.sessionMessageOrigin == nil: line = Line(id: said.id, text: Self.trimmed(said.text), mine: true)
+            case .userText(let said) where said.sessionMessageOrigin == nil: line = Line(id: said.id, text: Self.trimmed(said.text), mine: true, seq: said.seq)
             default: continue
             }
             guard !line.text.isEmpty else { continue }
@@ -132,6 +137,7 @@ public struct WalkieWords: Codable, Equatable, Sendable {
         }
         self.lines = lines.reversed()
         self.working = working
+        olderFrom = lines.last(where: { $0.seq != nil })?.seq
     }
 
     private static func trimmed(_ text: String) -> String {
@@ -156,6 +162,24 @@ public struct WalkieWords: Codable, Equatable, Sendable {
         guard let asked = lines.lastIndex(where: \.mine) else { return true }
         guard let main, let answer = lines.firstIndex(of: main) else { return false }
         return answer > asked
+    }
+
+    /// Where the card opens: what you asked with its answer below, or the answer itself when it said
+    /// other things first.
+    public var anchorId: String? {
+        guard let asked = lines.lastIndex(where: \.mine) else { return main?.id }
+        guard isAnswered, let main, let answer = lines.firstIndex(of: main), answer > asked + 1 else { return lines[asked].id }
+        return main.id
+    }
+
+    /// The conversation on the card, with what the finger has loaded, brought up to date.
+    public static func thread(_ thread: [Line], updatedWith latest: [Line]) -> [Line] {
+        guard let first = latest.first?.seq, thread.contains(where: { line in latest.contains { $0.id == line.id } }) else { return latest }
+        return thread.filter { ($0.seq ?? .max) < first } + latest
+    }
+
+    public static func thread(_ thread: [Line], withOlder older: [Line]) -> [Line] {
+        older.filter { line in !thread.contains { $0.id == line.id } } + thread
     }
 
     /// How many things it said after `main`.
