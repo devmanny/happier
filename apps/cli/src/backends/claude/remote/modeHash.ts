@@ -95,7 +95,7 @@ export function hashClaudeEnhancedModeForQueue(mode: EnhancedMode): string {
     });
 
     // Spawn-only config for Claude: effort is a query-start option in the Agent SDK and has no dynamic setter.
-    // We normalize effort to the effective value the provider would actually apply (treating "high" as default).
+    // We normalize effort to the level that would be asked for (clamped to the model's); unset leaves it to Claude Code.
     const supportedLevels = resolveModeEffortLevelsForModel(mode, mode.model);
     const resolvedEffort = resolveClaudeEffortForModel({
         modelId: mode.model,

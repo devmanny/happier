@@ -46,7 +46,7 @@ public struct ModelChoice: Identifiable, Equatable, Sendable, Codable {
     public let name: String
     public let description: String?
     public let effortLevels: [String]
-    public let defaultEffort: String?
+    public var defaultEffort: String?
     public let supportsUltracode: Bool
     /// Context window size, when the agent reports it with its models.
     public var contextWindowTokens: Int? = nil
@@ -92,8 +92,9 @@ public struct SessionControls: Equatable, Sendable {
         self.agentId = agentId
         let provider = Self.providerMatches(agentId: agentId)
 
-        let state = Self.newest(metadata, "sessionModelsV1", "acpSessionModelsV1")
-            .flatMap { state in provider(state["provider"]?.stringValue) && (state["updatedAt"]?.doubleValue ?? 0) > 0 ? state : nil }
+        let published = Self.newest(metadata, "sessionModelsV1", "acpSessionModelsV1").flatMap { provider($0["provider"]?.stringValue) ? $0 : nil }
+        // Zero: the runtime couldn't list the account's models, so its list isn't one.
+        let state = published.flatMap { ($0["updatedAt"]?.doubleValue ?? 0) > 0 ? $0 : nil }
         let dynamic = state?["availableModels"]?.arrayValue?.compactMap { Self.dynamicModel($0, agentId: agentId) }
         let reported = dynamic ?? (agentId == "claude" ? ClaudeCatalog.models : [])
         let current = state?["currentModelId"]?.stringValue
@@ -113,15 +114,25 @@ public struct SessionControls: Equatable, Sendable {
         // `modelOptions.ts`). A model the runtime reported keeps what it said about it, and the ones
         // the session is set to and running stay offered though the machine doesn't list them.
         let reportedAt = (state?["updatedAt"]?.doubleValue ?? 0) / 1_000
+        var offered: [ModelChoice]
         if let listedByMachine, reportedAt <= listedByMachine.at.timeIntervalSince1970 {
-            let known = Dictionary(reported.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let known = Dictionary((dynamic ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let listed = Set(listedByMachine.models.map(\.id))
             let inUse = [selected, appliedId, current]
-            models = listedByMachine.models.map { known[$0.id] ?? $0 }
+            offered = listedByMachine.models.map { known[$0.id] ?? $0 }
                 + reported.filter { inUse.contains($0.id) && !listed.contains($0.id) }
         } else {
-            models = reported
+            offered = reported
         }
+        // The runtime does know the effort it runs with (Claude's own settings may say another one
+        // than the model's default), whether or not it could list the models: that's what shows
+        // until you choose one.
+        if let running = published?["availableModels"]?.arrayValue?.first(where: { $0["id"] == published?["currentModelId"] }),
+           let level = running["modelOptions"]?.arrayValue?.first(where: { $0["id"] == "reasoning_effort" })?["currentValue"]?.stringValue,
+           let index = offered.firstIndex(where: { $0.id == running["id"]?.stringValue }), offered[index].effortLevels.contains(level) {
+            offered[index].defaultEffort = level
+        }
+        models = offered
 
         let overrides = Self.newest(metadata, "sessionConfigOptionOverridesV1", "acpConfigOptionOverridesV1")?["overrides"]
         effort = overrides?["reasoning_effort"]?["value"]?.stringValue?.lowercased()
@@ -258,7 +269,8 @@ public struct SessionControls: Equatable, Sendable {
     static let claudeLargeWindow = 1_000_000
     /// Claude models that always run with the 1M window.
     static let claudeAlwaysLargeWindow: Set<String> = [
-        "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-sonnet-5", "claude-fable-5",
+        "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5",
+        "claude-sonnet-5", "claude-fable-5",
         "claude-opus-4-8", "claude-opus-4-7",
     ]
 
@@ -346,8 +358,10 @@ enum ClaudeCatalog {
     static let models: [ModelChoice] = [
         model("claude-fable-5-2", "Fable 5.2", full, "For your hardest challenges"),
         model("claude-fable-5-1", "Fable 5.1", full),
-        model("claude-opus-5-5", "Opus 5.5", full, "For complex work and everyday tasks", defaultEffort: "medium"),
-        model("claude-sonnet-5-5", "Sonnet 5.5", full, "More efficient for simpler tasks"),
+        model("claude-opus-5-6", "Opus 5.6", full, "For complex work and everyday tasks"),
+        model("claude-sonnet-5-6", "Sonnet 5.6", full, "More efficient for simpler tasks"),
+        model("claude-opus-5-5", "Opus 5.5", full, defaultEffort: "medium"),
+        model("claude-sonnet-5-5", "Sonnet 5.5", full),
         model("claude-opus-5", "Opus 5", full),
         model("claude-sonnet-5", "Sonnet 5", full),
         model("claude-fable-5", "Fable 5", full),

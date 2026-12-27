@@ -20,6 +20,12 @@ describe('claude effort support', () => {
     expect(isClaudeUltracodeSupportedModelId('claude-fable-5-2')).toBe(true);
     expect(isClaudeUltracodeSupportedModelId('claude-opus-5-5')).toBe(true);
   });
+  it.each(['claude-opus-5-6', 'claude-sonnet-5-6'])('knows the effort controls of %s without asking the Models API', (modelId) => {
+    expect(resolveClaudeEffortLevelsForModelId(modelId)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(resolveClaudeDefaultEffortLevelForModelId(modelId)).toBe('high');
+    expect(isClaudeUltracodeSupportedModelId(modelId)).toBe(true);
+  });
+
   it('marks Fable 5 as effort+max capable with xhigh support and high default effort', () => {
     expect(isClaudeEffortSupportedModelId('claude-fable-5')).toBe(true);
     expect(isClaudeEffortMaxSupportedModelId('claude-fable-5')).toBe(true);

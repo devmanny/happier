@@ -1,10 +1,16 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { createClaudeSessionModelsReconciler, reconcileClaudeSessionModelsState } from '../sessionModels/reconcileClaudeSessionModelsState';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Metadata } from '@/api/types';
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { buildClaudeSessionModelsMetadataFromSupportedModels } from '@/backends/claude/remote/buildClaudeSessionModelsMetadataFromSupportedModels';
 
+import { createEnvKeyScope } from '@/testkit/env/envScope';
+import { resetClaudeModelCatalogCacheForTests } from '../models/resolveClaudeModelCatalog';
+import type { ClaudeInstalledRuntimeCapabilities } from './probeClaudeInstalledRuntimeCapabilities';
 import { publishClaudeSessionModelsMetadataBestEffort } from './publishClaudeSessionModelsMetadataBestEffort';
 
 describe('publishClaudeSessionModelsMetadataBestEffort', () => {
@@ -28,6 +34,81 @@ describe('publishClaudeSessionModelsMetadataBestEffort', () => {
     });
     expect(state.metadata.sessionConfigOptionOverridesV1?.overrides.reasoning_effort)
       .toEqual({ updatedAt: 1, value: 'low' });
+  });
+
+  describe('without evidence that the model lacks effort', () => {
+    let envScope = createEnvKeyScope(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'HAPPIER_CLAUDE_DYNAMIC_MODEL_PROBE_ENABLED']);
+    afterEach(() => {
+      envScope.restore();
+      envScope = createEnvKeyScope(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'HAPPIER_CLAUDE_DYNAMIC_MODEL_PROBE_ENABLED']);
+      resetClaudeModelCatalogCacheForTests();
+    });
+
+    async function overridesAfterPublishing(params: Readonly<{
+      currentModelId: string;
+      capabilities: ClaudeInstalledRuntimeCapabilities;
+      accountSettings?: Readonly<Record<string, unknown>>;
+    }>): Promise<Record<string, unknown>> {
+      const chosen = {
+        v: 1 as const, updatedAt: 1,
+        overrides: { reasoning_effort: { updatedAt: 1, value: 'xhigh' }, ultracode: { updatedAt: 1, value: 'true' } },
+      };
+      const state: { metadata: Metadata } = {
+        metadata: createTestMetadata({ sessionConfigOptionOverridesV1: chosen, acpConfigOptionOverridesV1: chosen }),
+      };
+      await publishClaudeSessionModelsMetadataBestEffort({
+        cwd: '/', timeoutMs: 250, currentModelId: params.currentModelId,
+        ...(params.accountSettings ? { accountSettings: params.accountSettings } : {}),
+        probeInstalledRuntimeCapabilities: async () => params.capabilities,
+        session: {
+          ensureMetadataSnapshot: async () => state.metadata,
+          updateMetadata: async (updater) => { state.metadata = updater(state.metadata); },
+        },
+      });
+      expect(state.metadata.sessionModelsV1?.currentModelId).toBe(params.currentModelId);
+      expect(state.metadata.acpConfigOptionOverridesV1).toEqual(state.metadata.sessionConfigOptionOverridesV1);
+      return state.metadata.sessionConfigOptionOverridesV1?.overrides ?? {};
+    }
+
+    const recognizesBoth = { supportsEffort: true, supportsUltracode: true };
+
+    it('keeps what the user chose when the Models API could not be asked about a newer model', async () => {
+      expect(Object.keys(await overridesAfterPublishing({
+        currentModelId: 'claude-opus-9', capabilities: recognizesBoth,
+        accountSettings: { claudeDynamicModelProbeEnabled: false },
+      }))).toEqual(['reasoning_effort', 'ultracode']);
+    });
+
+    it('keeps what the user chose when the installed CLI never answered the capability probe', async () => {
+      expect(Object.keys(await overridesAfterPublishing({
+        currentModelId: 'claude-opus-5-5', capabilities: { supportsEffort: false, supportsUltracode: false, conclusive: false },
+        accountSettings: { claudeDynamicModelProbeEnabled: false },
+      }))).toEqual(['reasoning_effort', 'ultracode']);
+    });
+
+    it('retires the choice when the Models API lists the model without those controls', async () => {
+      const server = createServer((_request, response) => {
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify({ data: [
+          { id: 'claude-opus-9', capabilities: { effort: { supported: false } } },
+          { id: 'claude-sonnet-9', capabilities: { effort: { supported: true, low: { supported: true }, high: { supported: true } } } },
+        ] }));
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      try {
+        process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        process.env.ANTHROPIC_API_KEY = 'test-key';
+        delete process.env.HAPPIER_CLAUDE_DYNAMIC_MODEL_PROBE_ENABLED;
+        expect(await overridesAfterPublishing({ currentModelId: 'claude-opus-9', capabilities: recognizesBoth })).toEqual({});
+        expect(Object.keys(await overridesAfterPublishing({ currentModelId: 'claude-sonnet-9', capabilities: recognizesBoth })))
+          .toEqual(['reasoning_effort']);
+        // The account's list doesn't name this one: nothing was said about it.
+        expect(Object.keys(await overridesAfterPublishing({ currentModelId: 'claude-opus-10', capabilities: recognizesBoth })))
+          .toEqual(['reasoning_effort', 'ultracode']);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
   });
 
   it('retires effort overrides the runtime can no longer apply', async () => {
