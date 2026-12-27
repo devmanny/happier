@@ -81,6 +81,8 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         let sessionId = Self.tap(notification, action: PushNotifications.defaultAction, reply: nil)?.sessionId
         nonisolated(unsafe) let answer = completionHandler
         Task { @MainActor in
+            // Not on top of you while you talk: it's in Notification Center.
+            guard !WatchWalkie.shared.isBusy else { return answer([.list]) }
             guard let sessionId, sessionId == WatchCards.shared.selectedId else { return answer([.banner, .sound]) }
             answer([])
             await WatchCards.shared.refresh(sessionId)

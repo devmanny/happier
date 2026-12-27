@@ -140,6 +140,12 @@ private let window = UUID()
         #expect(words.lines.contains { $0.mine })
         // Reading it on the wrist doesn't open the conversation here.
         #expect(store.transcripts["s1"] == nil)
+
+        // What was said on the wrist has arrived once the relay has it, waiting its turn included.
+        relay.pendingRows = [Relay.queuedPendingRow("r1")]
+        let after = try #require(await store.walkieWords("s1", confirming: ["r1", "r2"]))
+        #expect(after.arrived == ["r1"])
+        #expect(after.asked?.text == "mensaje r1" && !after.isAnswered)
     }
 
     // MARK: A session's terminal

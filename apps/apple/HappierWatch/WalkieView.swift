@@ -1,5 +1,6 @@
 import HappierKit
 import SwiftUI
+import WatchKit
 
 /// One card per conversation: what the agent answered, listen to it, and hold to talk. The crown (or a
 /// swipe) turns through them. Touching the text goes back through what was said; the name lists them all.
@@ -7,6 +8,7 @@ struct WalkieView: View {
     private enum Sheet: Identifiable {
         case conversations
         case history
+        case unsent
         var id: Self { self }
     }
 
@@ -24,7 +26,7 @@ struct WalkieView: View {
         let active: Bool
     }
 
-    private var busy: Bool { walkie.isTalking || walkie.state == .starting }
+    private var busy: Bool { walkie.isBusy }
     private var hasComputer: Bool { phone.walkie?.hasComputer == true }
 
     var body: some View {
@@ -33,7 +35,18 @@ struct WalkieView: View {
                 if busy { TalkingPanel() } else if let card = cards.selected { self.card(card) } else { empty }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            StatusLine(hasComputer: hasComputer)
+            if !busy, !walkie.stuck.isEmpty {
+                Button { sheet = .unsent } label: {
+                    Label("^[\(walkie.stuck.count) recording](inflect: true) not sent", systemImage: "exclamationmark.arrow.circlepath")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                StatusLine(hasComputer: hasComputer)
+            }
             TalkBar(enabled: hasComputer && cards.selected != nil)
         }
         .padding(.horizontal, 6)
@@ -50,8 +63,9 @@ struct WalkieView: View {
         }
         .onChange(of: phone.walkie) { _, _ in cards.contextChanged() }
         .onChange(of: sheet == nil, initial: true) { _, closed in if closed { crownFocused = true } }
-        .task(id: Following(sessionId: cards.selectedId, active: scenePhase == .active)) {
-            guard scenePhase == .active, let id = cards.selectedId else { return }
+        // Also with the wrist down while it reads what arrives (`WatchVoice.isOn`).
+        .task(id: Following(sessionId: cards.selectedId, active: scenePhase == .active || voice.isOn)) {
+            guard scenePhase == .active || voice.isOn, let id = cards.selectedId else { return }
             await cards.follow(id)
         }
         .toolbar {
@@ -61,6 +75,7 @@ struct WalkieView: View {
             switch sheet {
             case .conversations: ConversationList()
             case .history: HistoryView()
+            case .unsent: UnsentView()
             }
         }
     }
@@ -79,8 +94,16 @@ struct WalkieView: View {
             .accessibilityHint("Lists the conversations")
             Button { sheet = .history } label: {
                 Group {
-                    if let main = cards.selectedWords?.main {
-                        Text(SpokenText.from(markdown: main.text)).foregroundStyle(.primary.opacity(0.85))
+                    if let said = cards.saying[card.sessionId] {
+                        // On its way: yours, before it's text.
+                        MineBubble { Label { Text(Duration.seconds(said.seconds), format: .time(pattern: .minuteSecond)).monospacedDigit() } icon: { Image(systemName: "waveform") } }
+                    } else if let words = cards.selectedWords, words.asked != nil || words.main != nil {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let asked = words.asked { MineBubble { Text(SpokenText.from(markdown: asked.text)).lineLimit(words.isAnswered ? 1 : 4) } }
+                            if words.isAnswered, let main = words.main {
+                                Text(SpokenText.from(markdown: main.text)).foregroundStyle(.primary.opacity(0.85))
+                            }
+                        }
                     } else if let problem = cards.problem {
                         Text(problem).foregroundStyle(.secondary)
                     } else if cards.selectedWords != nil {
@@ -111,6 +134,21 @@ struct WalkieView: View {
     private var empty: some View {
         ContentUnavailableView("Open Happier on your iPhone", systemImage: "iphone",
                                description: Text("Your conversations show up here."))
+    }
+}
+
+/// Something of yours, as in the iPhone's conversation: blue and to the right.
+private struct MineBubble<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.blue.opacity(0.55)))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 18)
     }
 }
 
@@ -165,6 +203,8 @@ private struct StatusLine: View {
                 Text(message).foregroundStyle(.red)
             } else if ear.state == .interrupted, cards.selectedWords?.lines.isEmpty != false {
                 Text("Oído is paused").foregroundStyle(.orange)
+            } else if let id = cards.selectedId, cards.saying[id] != nil {
+                Text("Turning it into text…").foregroundStyle(.secondary)
             } else if cards.selectedWords?.working == true {
                 Label("Working…", systemImage: "ellipsis").foregroundStyle(.secondary)
             } else if let later = cards.selectedWords?.laterThanMain, later > 0 {
@@ -181,6 +221,10 @@ private struct TalkBar: View {
     @Environment(WatchWalkie.self) private var walkie
     @Environment(WatchVoice.self) private var voice
     @GestureState private var holding = false
+    /// The finger lifted; without it, the end of `holding` is the system taking the touch away.
+    @State private var lifted = false
+    /// The long press on the speaker, whose end is also a tap.
+    @State private var toggledAt = Date.distantPast
 
     private var speaking: Bool { voice.speakingId != nil }
 
@@ -191,8 +235,17 @@ private struct TalkBar: View {
                     .font(.body.weight(.semibold))
                     .frame(width: 46, height: 46)
                     .background(Circle().fill(.fill.secondary))
+                    // Blue ring: what arrives is read by itself.
+                    .overlay { if cards.readsAnswers, !walkie.isBusy { Circle().strokeBorder(.blue, lineWidth: 2) } }
             }
             .buttonStyle(.plain)
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                guard !walkie.isBusy else { return }
+                cards.readsAnswers.toggle()
+                if !cards.readsAnswers { voice.stop() }
+                WKInterfaceDevice.current().play(cards.readsAnswers ? .success : .stop)
+                toggledAt = .now
+            })
             .disabled(!walkie.button.isHandsFree && !speaking && cards.selectedWords?.main == nil)
             .accessibilityLabel(walkie.button.isHandsFree ? Text("Discard") : speaking ? Text("Stop") : Text("Listen"))
             talk
@@ -200,6 +253,8 @@ private struct TalkBar: View {
     }
 
     private func left() {
+        // The end of the long press that just turned reading on or off.
+        guard Date.now.timeIntervalSince(toggledAt) > 2 else { return }
         if walkie.button.isHandsFree {
             walkie.cancel()
         } else if speaking {
@@ -217,11 +272,18 @@ private struct TalkBar: View {
             .frame(height: 46)
             .background(Capsule().fill(walkie.isTalking ? Color.red : enabled ? Color.blue : Color.gray))
             .contentShape(Capsule())
-            // `holding` also ends when the system takes the touch away, which `onEnded` doesn't report.
-            .gesture(DragGesture(minimumDistance: 0).updating($holding) { _, held, _ in held = true })
+            // `holding` also ends when the system takes the touch away (a notification on top), which
+            // `onEnded` doesn't report: you're still talking.
+            .gesture(DragGesture(minimumDistance: 0).updating($holding) { _, held, _ in held = true }.onEnded { _ in lifted = true })
             .onChange(of: holding) { _, held in
-                guard enabled else { return }
-                if held { walkie.press(for: cards.receiverForTalking()) } else { walkie.letGo() }
+                if held {
+                    lifted = false
+                    if enabled { walkie.press(for: cards.receiverForTalking()) }
+                } else if lifted {
+                    walkie.letGo()
+                } else {
+                    walkie.touchLost()
+                }
             }
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
@@ -266,7 +328,9 @@ private struct HistoryView: View {
                 if let words = cards.selectedWords {
                     ForEach(words.lines) { line in row(line, in: words) }
                 }
-                Toggle("Read answers aloud", isOn: $cards.readsAnswers).font(.footnote).padding(.top, 6)
+                Toggle("Read what arrives", isOn: $cards.readsAnswers).font(.footnote).padding(.top, 6)
+                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")")
+                    .font(.caption2).foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 4)
         }
@@ -288,6 +352,35 @@ private struct HistoryView: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Reads it aloud")
+    }
+}
+
+/// What you said that isn't in its conversation: it's all here, to send again without saying it again.
+private struct UnsentView: View {
+    @Environment(WatchCards.self) private var cards
+    @Environment(WatchWalkie.self) private var walkie
+
+    var body: some View {
+        List {
+            ForEach(walkie.waiting) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(cards.cards.first { $0.sessionId == item.recording.sessionId }?.title ?? String(localized: "Conversation"))
+                        .font(.footnote.weight(.semibold)).lineLimit(1)
+                    Text(item.recording.startedAt, format: .dateTime.weekday().hour().minute()).font(.caption2).foregroundStyle(.secondary)
+                    Text(item.isHeld ? "The app closed while you talked. What you said is saved." : item.handedOverAt == nil ? "Waiting for your iPhone" : "Not in the conversation yet")
+                        .font(.caption2).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Send") { walkie.sendAgain(item) }.tint(.blue)
+                        Button("Delete", role: .destructive) { walkie.discard(item) }
+                    }
+                    .font(.footnote)
+                    .buttonStyle(.bordered)
+                }
+                .padding(.vertical, 4)
+            }
+            if walkie.waiting.isEmpty { Label("All sent", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+        }
+        .navigationTitle("Not Sent")
     }
 }
 

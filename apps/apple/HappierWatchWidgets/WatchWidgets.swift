@@ -1,3 +1,4 @@
+import AppIntents
 import HappierKit
 import SwiftUI
 import WidgetKit
@@ -8,6 +9,7 @@ import WidgetKit
 struct HappierWatchWidgets: WidgetBundle {
     var body: some Widget {
         TalkWidget()
+        TalkControl()
         NeedsYouWidget()
         WorkingWidget()
         UsageWidget()
@@ -46,6 +48,17 @@ struct TalkWidget: Widget {
         .configurationDisplayName("Push to Talk")
         .description("Starts talking to the conversation you chose.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
+    }
+}
+
+/// The same as a control: what the Ultra's Action button and Control Center can be set to (watchOS 26).
+struct TalkControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "happier.watch.talk.control") {
+            ControlWidgetButton(action: ToggleWalkieIntent()) { Label("Push to Talk", systemImage: "mic.fill") }
+        }
+        .displayName("Push to Talk")
+        .description("Starts talking to the conversation you chose. Press again to send.")
     }
 }
 

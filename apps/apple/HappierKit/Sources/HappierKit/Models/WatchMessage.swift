@@ -10,8 +10,9 @@ public enum WatchMessage: Equatable, Sendable {
     case newSession(text: String)
     /// Whom the walkie-talkie talks to from now on (`AccountSettings.walkieSessionId`).
     case walkieTarget(sessionId: String)
-    /// What was said lately in a conversation (`WatchReply.words`).
-    case words(sessionId: String)
+    /// What was said lately in a conversation (`WatchReply.words`), and whether what was said to it on
+    /// the watch (`WalkieRecording.id`) is already there.
+    case words(sessionId: String, confirming: [String])
 
     /// Property-list form for `WCSession.sendMessage`.
     public var dictionary: [String: Any] {
@@ -24,8 +25,8 @@ public enum WatchMessage: Equatable, Sendable {
             ["action": "newSession", "text": text]
         case .walkieTarget(let sessionId):
             ["action": "walkieTarget", "sessionId": sessionId]
-        case .words(let sessionId):
-            ["action": "words", "sessionId": sessionId]
+        case .words(let sessionId, let recordings):
+            ["action": "words", "sessionId": sessionId, "confirming": recordings]
         }
     }
 
@@ -49,7 +50,7 @@ public enum WatchMessage: Equatable, Sendable {
             self = .walkieTarget(sessionId: sessionId)
         case "words":
             guard let sessionId = text("sessionId") else { return nil }
-            self = .words(sessionId: sessionId)
+            self = .words(sessionId: sessionId, confirming: dictionary["confirming"] as? [String] ?? [])
         default:
             return nil
         }

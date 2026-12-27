@@ -87,6 +87,12 @@ public struct WalkieWords: Codable, Equatable, Sendable {
         public let text: String
         /// Yours rather than the agent's.
         public let mine: Bool
+
+        public init(id: String, text: String, mine: Bool) {
+            self.id = id
+            self.text = text
+            self.mine = mine
+        }
     }
 
     private static let maxLines = 12
@@ -102,11 +108,13 @@ public struct WalkieWords: Codable, Equatable, Sendable {
     /// How this iPhone reads aloud (Settings › Read Aloud), so the watch does the same.
     public var languages: [String]?
     public var rate: Double?
+    /// Of the recordings the watch asked about, the ones whose message is already there.
+    public var arrived: [String]?
 
-    /// `items` oldest first, as the conversation has them.
-    public init(items: [ChatItem], working: Bool) {
-        var lines: [Line] = []
-        var bytes = 0
+    /// `items` oldest first, as the conversation has them; `queued`, yours still waiting for the agent.
+    public init(items: [ChatItem], queued: [Line] = [], working: Bool) {
+        var lines: [Line] = queued.suffix(3).reversed().map { Line(id: $0.id, text: Self.trimmed($0.text), mine: $0.mine) }
+        var bytes = lines.reduce(0) { $0 + $1.text.utf8.count }
         for item in items.reversed() {
             guard lines.count < Self.maxLines else { break }
             let line: Line
@@ -139,6 +147,16 @@ public struct WalkieWords: Codable, Equatable, Sendable {
         return turns.last?.last { $0.text.count >= Self.asideCharacters } ?? last
     }
 
+    /// Your last message there.
+    public var asked: Line? { lines.last { $0.mine } }
+
+    /// Whether `main` is what it answered to `asked`, and not what it had said before.
+    public var isAnswered: Bool {
+        guard let asked = lines.lastIndex(where: \.mine) else { return true }
+        guard let main, let answer = lines.firstIndex(of: main) else { return false }
+        return answer > asked
+    }
+
     /// How many things it said after `main`.
     public var laterThanMain: Int {
         guard let main, let index = lines.firstIndex(of: main) else { return 0 }
@@ -146,36 +164,49 @@ public struct WalkieWords: Codable, Equatable, Sendable {
     }
 }
 
-/// Which answers the watch reads aloud by itself: the ones that arrive while you look at their
-/// conversation, and the one to what you just said there, even if you looked away meanwhile.
+/// What the watch reads aloud by itself, in order: each thing the agent says as it arrives while you
+/// follow its conversation, and what it answered to you even if you looked away meanwhile.
 public struct WalkieHeard: Equatable, Sendable {
-    /// The last answer seen in each conversation ("" before it has said anything).
-    private var seen: [String: String] = [:]
-    /// Conversations you talked to, with the last answer they had then.
-    private var waiting: [String: String] = [:]
+    /// What was already there or has been read, by id and by text (a message can change id once stored).
+    private var seen: [String: Set<String>] = [:]
+    /// Conversations you talked to and owe you an answer.
+    private var waiting: Set<String> = []
+    /// Texts still growing when last seen.
+    private var growing: [String: String] = [:]
 
     public init() {}
 
-    /// The app was opened: what's already there isn't news.
-    public mutating func startOver() { seen = [:] }
+    /// The app was opened: what's already there isn't news, except where you're owed an answer.
+    public mutating func startOver() { seen = seen.filter { waiting.contains($0.key) } }
 
     public mutating func sent(to sessionId: String, words: WalkieWords?) {
-        waiting[sessionId] = words?.main?.id ?? ""
+        waiting.insert(sessionId)
+        if seen[sessionId] == nil { seen[sessionId] = Self.marks(words?.lines ?? []) }
     }
 
-    public func isWaiting(in sessionId: String) -> Bool { waiting[sessionId] != nil }
+    public func isWaiting(in sessionId: String) -> Bool { waiting.contains(sessionId) }
 
-    /// What to read now, if anything. Nothing while the agent works: its answer isn't there yet.
-    public mutating func arrived(_ words: WalkieWords, in sessionId: String) -> WalkieWords.Line? {
-        let before = waiting[sessionId] ?? seen[sessionId]
-        guard let before else {
-            seen[sessionId] = words.main?.id ?? ""
-            return nil
+    private static func marks(_ lines: [WalkieWords.Line]) -> Set<String> {
+        Set(lines.filter { !$0.mine }.flatMap { [$0.id, $0.text] })
+    }
+
+    /// What to read now, oldest first.
+    public mutating func arrived(_ words: WalkieWords, in sessionId: String) -> [WalkieWords.Line] {
+        guard let before = seen[sessionId] else {
+            seen[sessionId] = Self.marks(words.lines)
+            return []
         }
-        guard !words.working, let main = words.main, main.id != before else { return nil }
-        seen[sessionId] = main.id
-        waiting[sessionId] = nil
-        return main
+        var fresh = words.lines.filter { !$0.mine && !before.contains($0.id) && !before.contains($0.text) }
+        // The last thing said may still be coming: once it's the same twice, or the agent is done.
+        if words.working, let last = fresh.last, last == words.lines.last, growing[sessionId] != last.text {
+            growing[sessionId] = last.text
+            fresh.removeLast()
+        } else {
+            growing[sessionId] = nil
+        }
+        seen[sessionId] = before.union(Self.marks(fresh))
+        if !words.working, !fresh.isEmpty { waiting.remove(sessionId) }
+        return fresh
     }
 }
 
@@ -224,7 +255,8 @@ public struct WalkieRecording: Equatable, Sendable {
 }
 
 /// The walkie-talkie's button: hold it to talk and let go to send; or tap it to talk hands-free
-/// until the next tap, for something long. The Action button can't be held, so it does the latter.
+/// until the next tap, for something long. The Action button can't be held, so it does the latter. A
+/// touch the system takes away (a notification on top) isn't letting go: it goes on hands-free.
 public struct WalkieButton: Equatable, Sendable {
     public enum Action: Equatable, Sendable { case start, send }
 
@@ -234,11 +266,33 @@ public struct WalkieButton: Equatable, Sendable {
     public private(set) var isTalking = false
     public private(set) var isHandsFree = false
     private var pressedAt: Double?
+    /// The touch taken away, and since when it had been held.
+    private var lost: (at: Double, since: Double)?
+
+    /// A touch back this soon is the same finger, which never left.
+    static let sameTouchSeconds = 1.0
 
     public init() {}
 
+    public static func == (a: Self, b: Self) -> Bool {
+        a.isTalking == b.isTalking && a.isHandsFree == b.isHandsFree && a.pressedAt == b.pressedAt && a.lost?.at == b.lost?.at
+    }
+
+    public mutating func touchLost(at time: Double) {
+        guard isTalking, let pressedAt else { return }
+        lost = (time, pressedAt)
+        self.pressedAt = nil
+        isHandsFree = true
+    }
+
     public mutating func pressed(at time: Double) -> Action? {
         guard !isTalking else {
+            if let lost, time - lost.at < Self.sameTouchSeconds {
+                pressedAt = lost.since
+                self.lost = nil
+                isHandsFree = false
+                return nil
+            }
             reset()
             return .send
         }

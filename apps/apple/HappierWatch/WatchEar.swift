@@ -70,6 +70,8 @@ final class WatchEar {
     /// Listens, also after a call paused it. Only with the app in front (a tap, or the shortcut, which opens it).
     func start() async {
         guard !isListening else { return }
+        // It would hear the watch reading.
+        WatchVoice.shared.stop()
         UserDefaults.standard.set(true, forKey: Self.wantsKey)
         state = .starting
         guard await AVAudioApplication.requestRecordPermission() else {

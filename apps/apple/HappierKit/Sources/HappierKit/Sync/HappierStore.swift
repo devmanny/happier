@@ -4600,20 +4600,40 @@ public final class HappierStore {
 
     /// What was said lately in a conversation, for the Apple Watch, without opening it here. Read from
     /// the relay unless it's open and live: woken for this in the background, what's loaded is old.
-    public func walkieWords(_ sessionId: String) async -> WalkieWords? {
-        guard await sessionForNotification(sessionId) else { return nil }
-        if connection == .online, let transcript = transcripts[sessionId], transcript.isLoaded, let session = sessions[sessionId] {
-            return WalkieWords(items: transcript.items, working: session.status(at: presenceDate()) == .working)
-        }
-        guard let api else { return nil }
+    /// `recordings`: what was said there on the watch, to know which are already messages.
+    public func walkieWords(_ sessionId: String, confirming recordings: [String] = []) async -> WalkieWords? {
+        guard await sessionForNotification(sessionId), let api, var session = sessions[sessionId] else { return nil }
         do {
-            // Its row now says whether it's still working; without it, the one here will do.
-            let row = try? await api.session(id: sessionId)
-            guard let session = row.flatMap({ try? Session(row: $0, keys: keys) }) ?? sessions[sessionId] else { return nil }
-            let page = try await api.messages(sessionId: sessionId, limit: 60)
             var transcript = Transcript()
-            transcript.apply(page.rows.compactMap { try? TranscriptMessage(row: $0, session: session) })
-            return WalkieWords(items: transcript.items, working: session.status(at: presenceDate()) == .working)
+            if connection == .online, let open = transcripts[sessionId], open.isLoaded {
+                transcript = open
+            } else {
+                // Its row now says whether it's still working; without it, the one here will do.
+                let row = try? await api.session(id: sessionId)
+                session = row.flatMap { try? Session(row: $0, keys: keys) } ?? session
+                let page = try await api.messages(sessionId: sessionId, limit: 60)
+                transcript.apply(page.rows.compactMap { try? TranscriptMessage(row: $0, session: session) })
+            }
+            // Yours the agent hasn't taken yet.
+            let rows = (try? await api.pending(sessionId: sessionId)) ?? []
+            let queued = PendingMessage.list(rows, session: session)
+                .filter { $0.state != .discarded && $0.sessionMessageOrigin == nil && $0.sessionNotice == nil }
+            var words = WalkieWords(items: transcript.items, queued: queued.map { .init(id: $0.localId, text: $0.text, mine: true) },
+                                    working: session.status(at: presenceDate()) == .working)
+            var arrived: [String] = []
+            for id in recordings {
+                let ids = [id, PendingMessage.sentAsNewLocalId(sessionId: sessionId, localId: id)]
+                if queued.contains(where: { ids.contains($0.localId) }) {
+                    arrived.append(id)
+                } else {
+                    for id in ids where (try? await api.hasMessage(sessionId: sessionId, localId: id)) == true {
+                        arrived.append(ids[0])
+                        break
+                    }
+                }
+            }
+            words.arrived = arrived
+            return words
         } catch {
             log.error("walkie-talkie words: \(String(describing: error), privacy: .public)")
             return nil

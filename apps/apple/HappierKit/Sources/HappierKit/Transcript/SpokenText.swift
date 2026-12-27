@@ -21,6 +21,20 @@ public enum SpokenText {
         }
     }
 
+    /// The same text in a few sentences at a time, the first ones by themselves so reading starts right
+    /// away: for `SpeechStream`, where each piece costs a moment to begin.
+    public static func pieces(markdown: String, characters: Int = 300) -> [String] {
+        var pieces: [String] = []
+        for sentence in sentences(markdown: markdown) {
+            if pieces.count > 1, let last = pieces.last, last.count + sentence.count < characters {
+                pieces[pieces.count - 1] = last + (last.last?.isPunctuation == true ? " " : ". ") + sentence
+            } else {
+                pieces.append(sentence)
+            }
+        }
+        return pieces
+    }
+
     private static func from(segments: [MarkdownSegments.Segment]) -> String {
         var parts: [String] = []
         for segment in segments {

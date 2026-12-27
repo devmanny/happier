@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import HappierKit
@@ -140,8 +141,21 @@ struct WalkieTalkieTests {
         #expect(words.lines.count > 1)
     }
 
+    @Test func whatYouSaidShowsAboveItsAnswerAndByItselfUntilThen() {
+        let waiting = WalkieWords(items: [said("1", answer), asked("u", "¿Y lo otro?")], working: true)
+        #expect(waiting.asked?.text == "¿Y lo otro?")
+        #expect(!waiting.isAnswered)
+        let answered = WalkieWords(items: [said("1", answer), asked("u", "¿Y lo otro?"), said("2", "Ya.")], working: false)
+        #expect(answered.asked?.id == "u" && answered.isAnswered)
+        // Waiting its turn while the agent works: it's yours already.
+        let queued = WalkieWords(items: [asked("u", "¿Y lo otro?"), said("2", "Ya.")], queued: [.init(id: "q", text: "Una cosa más", mine: true)], working: true)
+        #expect(queued.asked?.id == "q" && !queued.isAnswered)
+        #expect(queued.main?.id == "2")
+        #expect(WalkieWords(items: [said("1", "Hola.")], working: false).isAnswered)
+    }
+
     @Test func theWatchAsksForWhatWasSaid() {
-        let message = WatchMessage.words(sessionId: "s1")
+        let message = WatchMessage.words(sessionId: "s1", confirming: ["r1", "r2"])
         #expect(WatchMessage(dictionary: message.dictionary) == message)
         #expect(message.pushTap == nil)
         let words = WalkieWords(items: [said("1", "Listo.")], working: true)
@@ -151,16 +165,22 @@ struct WalkieTalkieTests {
 
     // MARK: Reading answers aloud
 
-    @Test func newAnswersAreReadButNotWhatWasThereWhenYouLooked() {
+    @Test func eachNewMessageIsReadInOrderButNotWhatWasThereWhenYouLooked() {
         var heard = WalkieHeard()
         let first = WalkieWords(items: [said("1", "Hola.")], working: false)
-        #expect(heard.arrived(first, in: "s") == nil)
-        #expect(heard.arrived(first, in: "s") == nil)
-        // Still working: what it says on the way isn't the answer yet.
-        #expect(heard.arrived(WalkieWords(items: [said("1", "Hola."), said("2", "Voy.")], working: true), in: "s") == nil)
-        let done = WalkieWords(items: [said("1", "Hola."), said("2", "Voy."), said("3", "Listo.")], working: false)
-        #expect(heard.arrived(done, in: "s")?.id == "3")
-        #expect(heard.arrived(done, in: "s") == nil)
+        #expect(heard.arrived(first, in: "s").isEmpty)
+        #expect(heard.arrived(first, in: "s").isEmpty)
+        // On the way: read as soon as it isn't being written any more.
+        let writing = WalkieWords(items: [said("1", "Hola."), said("2", "Voy a rev")], working: true)
+        #expect(heard.arrived(writing, in: "s").isEmpty)
+        let more = WalkieWords(items: [said("1", "Hola."), said("2", "Voy a revisar."), said("3", "Ya casi.")], working: true)
+        #expect(heard.arrived(more, in: "s").map(\.id) == ["2"])
+        #expect(heard.arrived(more, in: "s").map(\.id) == ["3"])
+        let done = WalkieWords(items: [said("1", "Hola."), said("2", "Voy a revisar."), said("3", "Ya casi."), said("4", "Listo."), said("5", "Nada más.")], working: false)
+        #expect(heard.arrived(done, in: "s").map(\.id) == ["4", "5"])
+        #expect(heard.arrived(done, in: "s").isEmpty)
+        // The same message under the id it's stored with.
+        #expect(heard.arrived(WalkieWords(items: [said("4b", "Listo."), said("5", "Nada más.")], working: false), in: "s").isEmpty)
     }
 
     @Test func theAnswerToWhatYouSaidIsReadEvenIfYouLookedAway() {
@@ -170,13 +190,96 @@ struct WalkieTalkieTests {
         heard.sent(to: "s", words: before)
         #expect(heard.isWaiting(in: "s"))
         // Not transcribed yet: the same as before.
-        #expect(heard.arrived(before, in: "s") == nil)
+        #expect(heard.arrived(before, in: "s").isEmpty)
         heard.startOver()
         let answered = WalkieWords(items: [said("1", "Hola."), asked("u", "¿Ya?"), said("2", "Ya.")], working: false)
-        #expect(heard.arrived(answered, in: "s")?.id == "2")
+        #expect(heard.arrived(answered, in: "s").map(\.id) == ["2"])
         #expect(!heard.isWaiting(in: "s"))
         // Another conversation, first seen after looking away: nothing to read.
-        #expect(heard.arrived(answered, in: "other") == nil)
+        #expect(heard.arrived(answered, in: "other").isEmpty)
+    }
+
+    // MARK: Nothing said is lost
+
+    private let hour = Date(timeIntervalSince1970: 1_794_672_000)
+
+    private func outbox(_ folder: URL) throws -> WalkieOutbox { try WalkieOutbox(folder: folder) }
+
+    private func record(_ outbox: WalkieOutbox, seconds: Double = 1, session: String = "s1", at date: Date) throws -> WalkieRecording {
+        let recording = try #require(WalkieRecording(sessionId: session, startedAt: date))
+        let writer = try outbox.start(recording)
+        try writer.append([Float](repeating: 0.1, count: Int(seconds * Double(Oido.sampleRate))))
+        try outbox.finish(recording, writer: writer)
+        return recording
+    }
+
+    @Test func aRecordingStaysUntilItsMessageIsInTheConversation() throws {
+        let folder = try folder()
+        let box = try outbox(folder)
+        let recording = try record(box, at: hour)
+        #expect(box.toSend(now: hour) == [recording])
+        // The iPhone has it: that's not the conversation yet.
+        box.handedOver(recording, at: hour)
+        #expect(box.toSend(now: hour.addingTimeInterval(60)).isEmpty)
+        #expect(try outbox(folder).items.map(\.recording) == [recording])
+        #expect(FileManager.default.fileExists(atPath: box.url(recording).path))
+        #expect(box.unconfirmed(in: "s1") == [recording.id] && box.unconfirmed(in: "s2").isEmpty)
+        box.arrived([recording.id])
+        #expect(box.items.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: box.url(recording).path))
+    }
+
+    @Test func oneThatNeverShowsUpGoesAgainByItself() throws {
+        let box = try outbox(try folder())
+        let recording = try record(box, at: hour)
+        box.handedOver(recording, at: hour)
+        #expect(!box.isLate(recording, now: hour.addingTimeInterval(60)))
+        #expect(box.isLate(recording, now: hour.addingTimeInterval(200)))
+        #expect(box.toSend(now: hour.addingTimeInterval(11 * 60)) == [recording])
+        // Or at once, by hand.
+        box.handedOver(recording, at: hour.addingTimeInterval(11 * 60))
+        box.sendAgain(recording)
+        #expect(box.toSend(now: hour.addingTimeInterval(11 * 60 + 1)) == [recording])
+        box.discard(recording)
+        #expect(box.items.isEmpty)
+    }
+
+    @Test func whatYouWereSayingWhenTheAppClosedIsRecovered() throws {
+        let folder = try folder()
+        let recording = try #require(WalkieRecording(sessionId: "s1", startedAt: hour))
+        do {
+            let box = try outbox(folder)
+            let writer = try box.start(recording)
+            try writer.append([Float](repeating: 0.1, count: 3 * Oido.sampleRate))
+            // The app is closed here: nothing finishes the file.
+            withExtendedLifetime(writer) {}
+        }
+        let box = try outbox(folder)
+        box.recover()
+        let item = try #require(box.items.first)
+        #expect(item.recording == recording)
+        // Cut short, so it asks before sending.
+        #expect(item.isHeld && box.toSend(now: hour).isEmpty)
+        let audio = try AVAudioFile(forReading: box.url(recording))
+        #expect(abs(Double(audio.length) / audio.processingFormat.sampleRate - 3) < 0.3)
+        box.sendAgain(recording)
+        #expect(box.toSend(now: hour) == [recording])
+        // Next launch: nothing left over to recover twice.
+        let again = try outbox(folder)
+        again.recover()
+        #expect(again.items.count == 1)
+    }
+
+    @Test func aRecordingThatWasDiscardedOrTooShortLeavesNothing() throws {
+        let folder = try folder()
+        let box = try outbox(folder)
+        let recording = try #require(WalkieRecording(sessionId: "s1", startedAt: hour))
+        let writer = try box.start(recording)
+        try writer.append([0.1, 0.2])
+        box.abandon(recording, writer: writer)
+        box.recover()
+        #expect(box.items.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("walkie") }.isEmpty)
     }
 
     // MARK: The button
@@ -206,6 +309,25 @@ struct WalkieTalkieTests {
         #expect(button.toggled() == .start)
         #expect(button.isHandsFree)
         #expect(button.toggled() == .send)
+        #expect(!button.isTalking)
+    }
+
+    /// Manny, Dec 2026: a message arrived while he talked, the system took the touch away and half of what
+    /// he was saying was sent, with the rest as another message.
+    @Test func aTouchTheSystemTakesAwayKeepsTheMicrophoneOn() {
+        var button = WalkieButton()
+        #expect(button.pressed(at: 10) == .start)
+        button.touchLost(at: 14)
+        #expect(button.isTalking && button.isHandsFree)
+        // The finger never moved: the same touch, seen again.
+        #expect(button.pressed(at: 14.2) == nil)
+        #expect(button.isTalking && !button.isHandsFree)
+        #expect(button.released(at: 20) == .send)
+
+        // Taken away for good: a tap sends it, as in hands-free.
+        #expect(button.pressed(at: 30) == .start)
+        button.touchLost(at: 33)
+        #expect(button.pressed(at: 40) == .send)
         #expect(!button.isTalking)
     }
 

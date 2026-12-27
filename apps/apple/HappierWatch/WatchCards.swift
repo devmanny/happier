@@ -9,6 +9,13 @@ import WatchKit
 @Observable
 final class WatchCards {
     static let shared = WatchCards()
+
+    struct Saying: Equatable {
+        let recordingId: String
+        let seconds: Double
+        let askedBefore: String?
+    }
+
     private static let wordsKey = "walkie.words"
     private static let readsKey = "walkie.readsAnswers"
 
@@ -16,9 +23,12 @@ final class WatchCards {
     /// The card on screen; it hears you.
     private(set) var selectedId: String?
     private(set) var words: [String: WalkieWords] = [:]
+    /// What you just said in each conversation, until its message shows up there: how long it was, and
+    /// your last message from before.
+    private(set) var saying: [String: Saying] = [:]
     /// Why the card on screen couldn't be brought up to date.
     private(set) var problem: String?
-    /// Read answers aloud as they arrive, with the app open.
+    /// Read each new message aloud as it arrives, one after another.
     var readsAnswers: Bool {
         didSet { UserDefaults.standard.set(readsAnswers, forKey: Self.readsKey) }
     }
@@ -50,7 +60,10 @@ final class WatchCards {
     }
 
     /// The iPhone left a new summary: the cards on screen keep their place.
-    func contextChanged() { arrange(afterThoseShown: true) }
+    func contextChanged() {
+        // Not under your finger: when you finish talking.
+        if !WatchWalkie.shared.isBusy { arrange(afterThoseShown: true) }
+    }
 
     private func arrange(afterThoseShown: Bool) {
         cards = WalkieContext.arranged(phone.walkie?.choices ?? [], after: afterThoseShown ? cards : [])
@@ -97,7 +110,11 @@ final class WatchCards {
         return selectedId
     }
 
-    func said(to sessionId: String) { heard.sent(to: sessionId, words: words[sessionId]) }
+    func said(_ recording: WalkieRecording, seconds: Double) {
+        let known = words[recording.sessionId]
+        heard.sent(to: recording.sessionId, words: known)
+        saying[recording.sessionId] = Saying(recordingId: recording.id, seconds: seconds, askedBefore: known?.asked?.id)
+    }
 
     /// Its notification was tapped.
     func open(_ sessionId: String) {
@@ -110,30 +127,48 @@ final class WatchCards {
         // Passing by on the crown.
         try? await Task.sleep(for: .seconds(0.3))
         while !Task.isCancelled {
-            await refresh(sessionId)
-            let soon = words[sessionId]?.working == true || heard.isWaiting(in: sessionId)
+            // While you talk nothing changes, sounds or taps.
+            if !WatchWalkie.shared.isBusy {
+                await refresh(sessionId)
+                await confirmOthers(than: sessionId)
+                WatchWalkie.shared.sendWaiting()
+            }
+            let soon = WatchVoice.shared.isOn || words[sessionId]?.working == true || heard.isWaiting(in: sessionId) || saying[sessionId] != nil || WatchWalkie.shared.isBusy
             try? await Task.sleep(for: .seconds(soon ? 5 : 25))
         }
     }
 
     func refresh(_ sessionId: String) async {
-        let reply = await phone.send(.words(sessionId: sessionId))
+        let reply = await phone.send(.words(sessionId: sessionId, confirming: WatchWalkie.shared.unconfirmed(in: sessionId)))
         guard case .words(let new) = reply else {
             if case .failed(let reason) = reply, sessionId == selectedId { problem = reason }
             return
         }
+        WatchWalkie.shared.arrived(new.arrived ?? [])
+        // Started talking meanwhile: next time.
+        guard !WatchWalkie.shared.isBusy else { return }
         words[sessionId] = new
         save()
-        let answer = heard.arrived(new, in: sessionId)
+        if let said = saying[sessionId], new.asked?.id != said.askedBefore || new.arrived?.contains(said.recordingId) == true { saying[sessionId] = nil }
+        let fresh = heard.arrived(new, in: sessionId)
         guard sessionId == selectedId else { return }
         problem = nil
         if toRead == sessionId {
             toRead = nil
             if let main = new.main { WatchVoice.shared.speak(main, in: new) }
-        } else if let answer {
-            WKInterfaceDevice.current().play(.notification)
+        } else if !fresh.isEmpty {
             // In a meeting (Oído is on) it only taps the wrist.
-            if readsAnswers, !WatchEar.shared.isOn { WatchVoice.shared.speak(answer, in: new) }
+            if readsAnswers, !WatchEar.shared.isOn { WatchVoice.shared.add(fresh, in: new) } else { WKInterfaceDevice.current().play(.notification) }
+        }
+    }
+
+    /// What you said in other conversations: whether it's there yet.
+    private func confirmOthers(than sessionId: String) async {
+        let others = Set(WatchWalkie.shared.waiting.filter { $0.handedOverAt != nil }.map(\.recording.sessionId)).subtracting([sessionId])
+        for other in others.prefix(3) {
+            guard case .words(let new) = await phone.send(.words(sessionId: other, confirming: WatchWalkie.shared.unconfirmed(in: other))) else { continue }
+            WatchWalkie.shared.arrived(new.arrived ?? [])
+            if new.arrived?.contains(saying[other]?.recordingId ?? "") == true { saying[other] = nil }
         }
     }
 

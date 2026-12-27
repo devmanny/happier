@@ -6,8 +6,8 @@ import WatchConnectivity
 import WatchKit
 
 /// The walkie-talkie on the wrist: what's said while the button is held goes, as one recording, to
-/// the iPhone and from there to the computer that transcribes it for the conversation it names. A
-/// recording waits on the watch until the phone has it.
+/// the iPhone and from there to the computer that transcribes it for the conversation it names. The
+/// watch keeps it (`WalkieOutbox`) until its message is in that conversation.
 @MainActor
 @Observable
 final class WatchWalkie {
@@ -29,29 +29,45 @@ final class WatchWalkie {
 
     private(set) var state: State = .idle
     private(set) var button = WalkieButton()
+    /// Said and not in its conversation yet, oldest first.
+    private(set) var waiting: [WalkieOutbox.Item] = []
+    /// The ones worth a look: cut short, or taking too long.
+    private(set) var stuck: [WalkieOutbox.Item] = []
 
     @ObservationIgnored private let log = Logger(subsystem: "dev.happier.watch", category: "walkie")
+    @ObservationIgnored private let outbox: WalkieOutbox?
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var recorder: WalkieRecorder?
+    @ObservationIgnored private var recovering: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     private init() {
-        WalkieRecorder.dropUnfinished()
+        do { outbox = try WalkieOutbox(folder: .applicationSupportDirectory.appending(path: "Walkie")) } catch {
+            outbox = nil
+            log.error("walkie-talkie has nowhere to record: \(String(describing: error), privacy: .public)")
+        }
+        refresh()
         let center = NotificationCenter.default
         observers = [
-            // A call or Siri ends what's being said: it's sent, not lost.
+            // A call, Siri, a notification's sound: what's being said isn't over. The microphone comes back.
             center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.endedBySystem() }
+                MainActor.assumeIsolated { self?.microphoneTaken() }
             },
             // The input changed under the engine (it stops itself): the same recording goes on with the new one.
             center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
                 let changed = (note.object as? AVAudioEngine).map(ObjectIdentifier.init)
-                MainActor.assumeIsolated { self?.inputChanged(changed) }
+                MainActor.assumeIsolated {
+                    guard let self, let engine = self.engine, changed == ObjectIdentifier(engine) else { return }
+                    self.microphoneTaken()
+                }
             },
         ]
+        recoverLeftovers()
     }
 
     var isTalking: Bool { if case .talking = state { true } else { false } }
+    /// The microphone is on or coming up: nothing else may make a sound or move the screen.
+    var isBusy: Bool { isTalking || state == .starting }
 
     // MARK: The button
 
@@ -63,6 +79,11 @@ final class WatchWalkie {
         perform(button.released(at: ProcessInfo.processInfo.systemUptime), for: nil)
     }
 
+    /// The system took the touch away (a notification on top of the app): it goes on hands-free.
+    func touchLost() {
+        button.touchLost(at: ProcessInfo.processInfo.systemUptime)
+    }
+
     /// The Action button and VoiceOver: start, or send.
     func toggle(for sessionId: String?) {
         perform(button.toggled(), for: sessionId)
@@ -71,8 +92,8 @@ final class WatchWalkie {
     /// Throws away what's being said.
     func cancel() {
         button.reset()
-        guard engine != nil else { return }
-        close()?.discard()
+        guard let recorder = close() else { return }
+        outbox?.abandon(recorder.recording, writer: recorder.writer)
         state = .idle
         WKInterfaceDevice.current().play(.failure)
     }
@@ -81,9 +102,8 @@ final class WatchWalkie {
         switch action {
         case .start: start(for: sessionId)
         case .send:
-            guard engine != nil else { return }
+            guard let ending = recorder else { return }
             state = .sending
-            let ending = recorder
             Task {
                 try? await Task.sleep(for: Self.tail)
                 if recorder === ending { finish() }
@@ -96,8 +116,8 @@ final class WatchWalkie {
 
     private func start(for sessionId: String?) {
         // Pressed again before the last one was closed.
-        if engine != nil { finish() }
-        guard let sessionId else { return fail(String(localized: "Choose who you talk to first.")) }
+        if recorder != nil { finish() }
+        guard let sessionId, let outbox else { return fail(String(localized: "Choose who you talk to first.")) }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: break
         case .undetermined:
@@ -109,63 +129,76 @@ final class WatchWalkie {
         default:
             return fail(String(localized: "Allow the microphone in Settings › Privacy & Security on this watch."))
         }
+        guard let recording = WalkieRecording(sessionId: sessionId, startedAt: .now) else { return fail(String(localized: "Choose who you talk to first.")) }
         state = .starting
         WatchVoice.shared.stop(keepingAudio: true)
         WatchEar.shared.lendMicrophone()
         do {
-            let recorder = try WalkieRecorder(sessionId: sessionId)
-            engine = try WatchMicrophone.start { recorder.receive($0) }
+            let recorder = WalkieRecorder(recording, writer: try outbox.start(recording))
             self.recorder = recorder
+            engine = try WatchMicrophone.start { recorder.receive($0) }
             state = .talking(since: .now)
             // The microphone is on: this tap says "go ahead".
             WKInterfaceDevice.current().play(.start)
         } catch {
             log.error("walkie-talkie couldn't record: \(String(describing: error), privacy: .public)")
-            _ = close()
+            if let recorder = close() { outbox.abandon(recorder.recording, writer: recorder.writer) }
             fail(error.localizedDescription)
         }
     }
 
     private func finish() {
-        guard engine != nil else { return }
-        guard let recorder = close() else { return }
-        guard recorder.seconds >= Self.shortestSeconds else {
-            recorder.discard()
+        guard let recorder = close(), let outbox else { return }
+        guard recorder.writer.seconds >= Self.shortestSeconds else {
+            outbox.abandon(recorder.recording, writer: recorder.writer)
             return fail(String(localized: "Too short. Hold the button while you talk."))
         }
-        guard recorder.keep() else { return fail(String(localized: "Couldn't keep the recording.")) }
-        WatchCards.shared.said(to: recorder.sessionId)
+        do { try outbox.finish(recorder.recording, writer: recorder.writer) } catch {
+            log.error("walkie-talkie recording not kept: \(String(describing: error), privacy: .public)")
+            return fail(String(localized: "Couldn't keep the recording."))
+        }
+        WatchCards.shared.said(recorder.recording, seconds: recorder.writer.seconds)
         WKInterfaceDevice.current().play(.stop)
         state = .sending
         sendWaiting()
     }
 
-    private func endedBySystem() {
-        guard recorder != nil else { return }
-        button.reset()
-        finish()
-    }
-
-    private func inputChanged(_ changed: ObjectIdentifier?) {
-        guard let recorder, let engine, changed == ObjectIdentifier(engine) else { return }
-        WatchMicrophone.stop(engine)
-        do {
-            self.engine = try WatchMicrophone.start { recorder.receive($0) }
-        } catch {
-            log.error("walkie-talkie lost the microphone: \(String(describing: error), privacy: .public)")
-            endedBySystem()
+    /// Goes on with the same recording as soon as the microphone is free again. After half a minute (a
+    /// call that was answered) what was said is sent as it is.
+    private func microphoneTaken() {
+        guard recorder != nil, recovering == nil else { return }
+        recovering = Task {
+            defer { recovering = nil }
+            for attempt in 0..<30 {
+                if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+                guard !Task.isCancelled, let recorder else { return }
+                if let engine { WatchMicrophone.stop(engine) }
+                engine = nil
+                do {
+                    engine = try WatchMicrophone.start { recorder.receive($0) }
+                    return
+                } catch {
+                    log.notice("walkie-talkie waits for the microphone: \(String(describing: error), privacy: .public)")
+                }
+            }
+            button.reset()
+            finish()
         }
     }
 
     /// Lets go of the microphone (Oído gets it back) and closes the recording.
     private func close() -> WalkieRecorder? {
+        recovering?.cancel()
+        recovering = nil
         if let engine { WatchMicrophone.stop(engine) }
         engine = nil
         let closed = recorder
         closed?.finish()
         recorder = nil
-        WatchMicrophone.release()
-        WatchEar.shared.takeMicrophoneBack()
+        if closed != nil || state == .starting {
+            WatchMicrophone.release()
+            WatchEar.shared.takeMicrophoneBack()
+        }
         return closed
     }
 
@@ -177,26 +210,29 @@ final class WatchWalkie {
 
     // MARK: To the iPhone
 
-    /// Every recording that isn't already on its way. `transferFile` queues it until the phone is
-    /// reachable, also across launches.
+    /// Every recording the iPhone should have and isn't already on its way. `transferFile` queues it until
+    /// the phone is reachable, also across launches.
     func sendWaiting() {
+        defer { refresh() }
         let session = WCSession.default
-        guard WCSession.isSupported(), session.activationState == .activated else { return }
+        guard let outbox, WCSession.isSupported(), session.activationState == .activated else { return }
         let going = Set(session.outstandingFileTransfers.compactMap { WalkieRecording(metadata: $0.file.metadata)?.fileName })
-        for recording in WalkieRecorder.kept() where !going.contains(recording.fileName) {
-            session.transferFile(WalkieRecorder.folder.appending(path: recording.fileName), metadata: recording.metadata)
+        for recording in outbox.toSend() where !going.contains(recording.fileName) {
+            session.transferFile(outbox.url(recording), metadata: recording.metadata)
         }
     }
 
-    /// The phone has it, or it couldn't go (it stays, and goes the next time the app is in front).
+    /// The phone has it, or it couldn't go (it stays, and goes again by itself).
     func finished(_ recording: WalkieRecording, failure: String?) {
         if let failure {
-            log.error("walkie-talkie recording not sent: \(failure, privacy: .public)")
-            if state == .sending { state = .failed(String(localized: "Your iPhone didn't get it. It goes again when you open Happier here.")) }
+            log.error("walkie-talkie recording not handed over: \(failure, privacy: .public)")
+            if state == .sending { state = .failed(String(localized: "Saved here. It goes when your iPhone is near.")) }
+            refresh()
             return
         }
-        try? FileManager.default.removeItem(at: WalkieRecorder.folder.appending(path: recording.fileName))
-        guard state == .sending, WalkieRecorder.kept().isEmpty else { return }
+        outbox?.handedOver(recording)
+        refresh()
+        guard state == .sending else { return }
         state = .sent
         WKInterfaceDevice.current().play(.success)
         Task {
@@ -204,43 +240,57 @@ final class WatchWalkie {
             if state == .sent { state = .idle }
         }
     }
+
+    func unconfirmed(in sessionId: String) -> [String] { outbox?.unconfirmed(in: sessionId) ?? [] }
+
+    /// Their messages are in the conversation: the watch can let go of them.
+    func arrived(_ ids: [String]) {
+        guard !ids.isEmpty else { return refresh() }
+        outbox?.arrived(ids)
+        refresh()
+    }
+
+    func sendAgain(_ item: WalkieOutbox.Item) {
+        outbox?.sendAgain(item.recording)
+        sendWaiting()
+    }
+
+    func discard(_ item: WalkieOutbox.Item) {
+        for transfer in WCSession.default.outstandingFileTransfers where WalkieRecording(metadata: transfer.file.metadata) == item.recording { transfer.cancel() }
+        outbox?.discard(item.recording)
+        refresh()
+    }
+
+    private func refresh() {
+        waiting = outbox?.items ?? []
+        stuck = waiting.filter { $0.isHeld || outbox?.isLate($0.recording) == true }
+    }
+
+    /// The app was closed while you talked: what you'd said is rebuilt, and waits for you to send it.
+    private func recoverLeftovers() {
+        guard let outbox, !outbox.leftovers.isEmpty else { return }
+        let leftovers = outbox.leftovers, folder = outbox.folder
+        Task {
+            let recovered = await Task.detached(priority: .utility) { leftovers.filter { WalkieOutbox.rebuild($0, in: folder) } }.value
+            outbox.hold(recovered)
+            refresh()
+        }
+    }
 }
 
 /// Writes one recording as it's said, on its own queue, whatever it lasts.
 final class WalkieRecorder: @unchecked Sendable {
-    static var folder: URL { URL.applicationSupportDirectory.appending(path: "Walkie") }
-
     private static let log = Logger(subsystem: "dev.happier.watch", category: "walkie")
-    /// Everything below is touched only on this queue, or after `finish()`.
+    let recording: WalkieRecording
+    /// Touched only on the queue, or after `finish()`.
+    let writer: WalkieWriter
     private let queue = DispatchQueue(label: "dev.happier.watch.walkie", qos: .userInitiated)
     private let resampler = OidoResampler()
-    private let writer: OidoM4AWriter
-    private let recording: WalkieRecording
-    private let partial: URL
     private var finished = false
 
-    init(sessionId: String) throws {
-        guard let recording = WalkieRecording(sessionId: sessionId, startedAt: .now) else { throw CocoaError(.fileWriteInvalidFileName) }
+    init(_ recording: WalkieRecording, writer: WalkieWriter) {
         self.recording = recording
-        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        // Not a recording's name until it's closed; `.m4a` so the file is AAC.
-        partial = Self.folder.appending(path: "\(recording.id).partial.m4a")
-        writer = try OidoM4AWriter(url: partial)
-    }
-
-    var sessionId: String { recording.sessionId }
-    var seconds: Double { Double(writer.sampleCount) / Double(Oido.sampleRate) }
-
-    /// Kept for the phone, oldest first.
-    static func kept() -> [WalkieRecording] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return names.sorted().compactMap { WalkieRecording(fileName: $0) }
-    }
-
-    /// At launch: a recording cut short by the app closing can't be read.
-    static func dropUnfinished() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names where name.hasSuffix(".partial.m4a") { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
+        self.writer = writer
     }
 
     /// From the tap's thread: copied (the engine reuses its buffer), then written on the queue.
@@ -254,23 +304,6 @@ final class WalkieRecorder: @unchecked Sendable {
         }
     }
 
-    func finish() {
-        queue.sync {
-            guard !finished else { return }
-            finished = true
-            writer.close()
-        }
-    }
-
-    func keep() -> Bool {
-        do {
-            try FileManager.default.moveItem(at: partial, to: Self.folder.appending(path: recording.fileName))
-            return true
-        } catch {
-            Self.log.error("walkie-talkie recording not kept: \(String(describing: error), privacy: .public)")
-            return false
-        }
-    }
-
-    func discard() { try? FileManager.default.removeItem(at: partial) }
+    /// Nothing is written after this.
+    func finish() { queue.sync { finished = true } }
 }
