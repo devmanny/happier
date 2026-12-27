@@ -4598,6 +4598,28 @@ public final class HappierStore {
         }
     }
 
+    /// What was said lately in a conversation, for the Apple Watch, without opening it here. Read from
+    /// the relay unless it's open and live: woken for this in the background, what's loaded is old.
+    public func walkieWords(_ sessionId: String) async -> WalkieWords? {
+        guard await sessionForNotification(sessionId) else { return nil }
+        if connection == .online, let transcript = transcripts[sessionId], transcript.isLoaded, let session = sessions[sessionId] {
+            return WalkieWords(items: transcript.items, working: session.status(at: presenceDate()) == .working)
+        }
+        guard let api else { return nil }
+        do {
+            // Its row now says whether it's still working; without it, the one here will do.
+            let row = try? await api.session(id: sessionId)
+            guard let session = row.flatMap({ try? Session(row: $0, keys: keys) }) ?? sessions[sessionId] else { return nil }
+            let page = try await api.messages(sessionId: sessionId, limit: 60)
+            var transcript = Transcript()
+            transcript.apply(page.rows.compactMap { try? TranscriptMessage(row: $0, session: session) })
+            return WalkieWords(items: transcript.items, working: session.status(at: presenceDate()) == .working)
+        } catch {
+            log.error("walkie-talkie words: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
     /// Reads the latest message of each background subagent whose thread hasn't been seen (it may
     /// have run while the app was closed), so the list knows which ones have finished.
     public func refreshSubagentStatus(_ sessionId: String) async {

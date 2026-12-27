@@ -19,7 +19,7 @@ struct NewHappierSessionIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let store = AppDelegate.current?.store else { throw NewSessionError.notReady }
         switch await QuickSessionStart.start(text, store: store) {
-        case .done: return .result(dialog: "Started. The agent is on it.")
+        case .done, .words: return .result(dialog: "Started. The agent is on it.")
         case .failed(let reason): throw NewSessionError.failed(reason)
         }
     }

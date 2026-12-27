@@ -110,6 +110,7 @@ final class WatchWalkie {
             return fail(String(localized: "Allow the microphone in Settings › Privacy & Security on this watch."))
         }
         state = .starting
+        WatchVoice.shared.stop(keepingAudio: true)
         WatchEar.shared.lendMicrophone()
         do {
             let recorder = try WalkieRecorder(sessionId: sessionId)
@@ -133,6 +134,7 @@ final class WatchWalkie {
             return fail(String(localized: "Too short. Hold the button while you talk."))
         }
         guard recorder.keep() else { return fail(String(localized: "Couldn't keep the recording.")) }
+        WatchCards.shared.said(to: recorder.sessionId)
         WKInterfaceDevice.current().play(.stop)
         state = .sending
         sendWaiting()
@@ -197,6 +199,10 @@ final class WatchWalkie {
         guard state == .sending, WalkieRecorder.kept().isEmpty else { return }
         state = .sent
         WKInterfaceDevice.current().play(.success)
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if state == .sent { state = .idle }
+        }
     }
 }
 
@@ -222,6 +228,7 @@ final class WalkieRecorder: @unchecked Sendable {
         writer = try OidoM4AWriter(url: partial)
     }
 
+    var sessionId: String { recording.sessionId }
     var seconds: Double { Double(writer.sampleCount) / Double(Oido.sampleRate) }
 
     /// Kept for the phone, oldest first.

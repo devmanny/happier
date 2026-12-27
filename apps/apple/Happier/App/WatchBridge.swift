@@ -62,6 +62,11 @@ final class WatchBridge: NSObject {
             return await store.handle(tap) ? .done(sessionId: tap.sessionId) : .failed(store.reachesRelay ? String(localized: "Couldn't reach the agent.") : store.notConnectedMessage)
         case .newSession(let text):
             return await QuickSessionStart.start(text, store: store)
+        case .words(let sessionId):
+            guard var words = await store.walkieWords(sessionId) else { return .failed(store.reachesRelay ? String(localized: "Couldn't read that conversation.") : store.notConnectedMessage) }
+            words.languages = MessageSpeaker.readingLanguages
+            words.rate = MessageSpeaker.shared.rate
+            return .words(words)
         case .walkieTarget(let sessionId):
             return await store.setWalkieSession(sessionId) ? .done(sessionId: sessionId) : .failed(store.accountSettingsError ?? store.notConnectedMessage)
         }

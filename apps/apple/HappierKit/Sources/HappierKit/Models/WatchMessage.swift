@@ -10,6 +10,8 @@ public enum WatchMessage: Equatable, Sendable {
     case newSession(text: String)
     /// Whom the walkie-talkie talks to from now on (`AccountSettings.walkieSessionId`).
     case walkieTarget(sessionId: String)
+    /// What was said lately in a conversation (`WatchReply.words`).
+    case words(sessionId: String)
 
     /// Property-list form for `WCSession.sendMessage`.
     public var dictionary: [String: Any] {
@@ -22,6 +24,8 @@ public enum WatchMessage: Equatable, Sendable {
             ["action": "newSession", "text": text]
         case .walkieTarget(let sessionId):
             ["action": "walkieTarget", "sessionId": sessionId]
+        case .words(let sessionId):
+            ["action": "words", "sessionId": sessionId]
         }
     }
 
@@ -43,6 +47,9 @@ public enum WatchMessage: Equatable, Sendable {
         case "walkieTarget":
             guard let sessionId = text("sessionId") else { return nil }
             self = .walkieTarget(sessionId: sessionId)
+        case "words":
+            guard let sessionId = text("sessionId") else { return nil }
+            self = .words(sessionId: sessionId)
         default:
             return nil
         }
@@ -55,7 +62,7 @@ public enum WatchMessage: Equatable, Sendable {
             PushTap(sessionId: sessionId, permission: .init(allow: allow, requestId: requestId, tool: tool))
         case .reply(let sessionId, let text):
             PushTap(sessionId: sessionId, permission: nil, reply: text)
-        case .newSession, .walkieTarget:
+        case .newSession, .walkieTarget, .words:
             nil
         }
     }
@@ -65,6 +72,7 @@ public enum WatchMessage: Equatable, Sendable {
 public enum WatchReply: Equatable, Sendable {
     /// Done; the session it concerned (the new one, for a new session).
     case done(sessionId: String?)
+    case words(WalkieWords)
     case failed(String)
 
     public var dictionary: [String: Any] {
@@ -73,6 +81,8 @@ public enum WatchReply: Equatable, Sendable {
             var reply: [String: Any] = ["ok": true]
             if let sessionId { reply["sessionId"] = sessionId }
             return reply
+        case .words(let words):
+            return ["ok": true, "words": (try? JSONEncoder().encode(words)) ?? Data()]
         case .failed(let message):
             return ["ok": false, "error": message]
         }
@@ -80,6 +90,11 @@ public enum WatchReply: Equatable, Sendable {
 
     public init?(dictionary: [String: Any]) {
         guard let ok = dictionary["ok"] as? Bool else { return nil }
+        if ok, let data = dictionary["words"] as? Data {
+            guard let words = try? JSONDecoder().decode(WalkieWords.self, from: data) else { return nil }
+            self = .words(words)
+            return
+        }
         self = ok ? .done(sessionId: dictionary["sessionId"] as? String) : .failed(dictionary["error"] as? String ?? "")
     }
 }

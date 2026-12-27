@@ -39,6 +39,14 @@ public struct WalkieContext: Codable, Equatable, Sendable {
         self.hasComputer = hasComputer
     }
 
+    /// The cards in the order they're on screen: the ones there keep their place while you look at
+    /// them, with new ones after them. `previous` empty starts over, the most recent first.
+    public static func arranged(_ choices: [Choice], after previous: [Choice]) -> [Choice] {
+        let byId = Dictionary(choices.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        let shown = Set(previous.map(\.sessionId))
+        return previous.compactMap { byId[$0.sessionId] } + choices.filter { !shown.contains($0.sessionId) }
+    }
+
     /// Signed out: nobody to talk to.
     public static let none = WalkieContext(targetId: nil, sessions: [], hasComputer: false)
 
@@ -69,6 +77,105 @@ public struct WalkieContext: Codable, Equatable, Sendable {
     public func save(to defaults: UserDefaults? = UserDefaults(suiteName: AttentionSnapshot.appGroup)) {
         guard let data = try? JSONEncoder().encode(self) else { return }
         defaults?.set(data, forKey: Self.key)
+    }
+}
+
+/// What was said lately in a conversation, for its card on the watch: the iPhone sends it when asked.
+public struct WalkieWords: Codable, Equatable, Sendable {
+    public struct Line: Codable, Equatable, Sendable, Identifiable {
+        public let id: String
+        public let text: String
+        /// Yours rather than the agent's.
+        public let mine: Bool
+    }
+
+    private static let maxLines = 12
+    private static let maxCharacters = 4_000
+    /// A message to the watch can carry 65 KB.
+    private static let maxBytes = 48_000
+    /// Shorter than this, after something longer, is an aside ("nothing else found").
+    private static let asideCharacters = 160
+
+    /// Oldest first.
+    public let lines: [Line]
+    public let working: Bool
+    /// How this iPhone reads aloud (Settings › Read Aloud), so the watch does the same.
+    public var languages: [String]?
+    public var rate: Double?
+
+    /// `items` oldest first, as the conversation has them.
+    public init(items: [ChatItem], working: Bool) {
+        var lines: [Line] = []
+        var bytes = 0
+        for item in items.reversed() {
+            guard lines.count < Self.maxLines else { break }
+            let line: Line
+            switch item {
+            case .agentText(let said) where !said.isThinking: line = Line(id: said.id, text: Self.trimmed(said.text), mine: false)
+            // Another conversation's message isn't yours.
+            case .userText(let said) where said.sessionMessageOrigin == nil: line = Line(id: said.id, text: Self.trimmed(said.text), mine: true)
+            default: continue
+            }
+            guard !line.text.isEmpty else { continue }
+            bytes += line.text.utf8.count
+            guard bytes <= Self.maxBytes || lines.isEmpty else { break }
+            lines.append(line)
+        }
+        self.lines = lines.reversed()
+        self.working = working
+    }
+
+    private static func trimmed(_ text: String) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.count <= maxCharacters ? text : text.prefix(maxCharacters) + "…"
+    }
+
+    /// What the agent answered last, since your last message if it has: the last thing it said, or
+    /// the longer one before it when what came after were only asides.
+    public var main: Line? {
+        let turns = lines.split(whereSeparator: \.mine)
+        guard let last = turns.last?.last else { return nil }
+        guard last.text.count < Self.asideCharacters else { return last }
+        return turns.last?.last { $0.text.count >= Self.asideCharacters } ?? last
+    }
+
+    /// How many things it said after `main`.
+    public var laterThanMain: Int {
+        guard let main, let index = lines.firstIndex(of: main) else { return 0 }
+        return lines[(index + 1)...].count { !$0.mine }
+    }
+}
+
+/// Which answers the watch reads aloud by itself: the ones that arrive while you look at their
+/// conversation, and the one to what you just said there, even if you looked away meanwhile.
+public struct WalkieHeard: Equatable, Sendable {
+    /// The last answer seen in each conversation ("" before it has said anything).
+    private var seen: [String: String] = [:]
+    /// Conversations you talked to, with the last answer they had then.
+    private var waiting: [String: String] = [:]
+
+    public init() {}
+
+    /// The app was opened: what's already there isn't news.
+    public mutating func startOver() { seen = [:] }
+
+    public mutating func sent(to sessionId: String, words: WalkieWords?) {
+        waiting[sessionId] = words?.main?.id ?? ""
+    }
+
+    public func isWaiting(in sessionId: String) -> Bool { waiting[sessionId] != nil }
+
+    /// What to read now, if anything. Nothing while the agent works: its answer isn't there yet.
+    public mutating func arrived(_ words: WalkieWords, in sessionId: String) -> WalkieWords.Line? {
+        let before = waiting[sessionId] ?? seen[sessionId]
+        guard let before else {
+            seen[sessionId] = words.main?.id ?? ""
+            return nil
+        }
+        guard !words.working, let main = words.main, main.id != before else { return nil }
+        seen[sessionId] = main.id
+        waiting[sessionId] = nil
+        return main
     }
 }
 

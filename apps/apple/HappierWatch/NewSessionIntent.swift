@@ -18,7 +18,7 @@ struct NewHappierSessionIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         switch await PhoneLink.shared.send(.newSession(text: text)) {
-        case .done: return .result(dialog: "Started. The agent is on it.")
+        case .done, .words: return .result(dialog: "Started. The agent is on it.")
         case .failed(let reason): throw WatchIntentError.failed(reason)
         }
     }

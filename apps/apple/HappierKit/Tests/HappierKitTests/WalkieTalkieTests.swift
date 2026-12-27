@@ -85,6 +85,100 @@ struct WalkieTalkieTests {
             == WalkieContext(targetId: "a", sessions: sessions, hasComputer: false))
     }
 
+    // MARK: The cards
+
+    @Test func theCardsKeepTheirPlaceWhileYoureLooking() throws {
+        func choices(_ ids: [String]) throws -> [WalkieContext.Choice] {
+            WalkieContext(targetId: nil, sessions: try ids.map { try session($0, title: "Chat \($0)", updated: 1) }, hasComputer: true).choices
+        }
+        let before = try choices(["a", "b", "c"])
+        // "c" answered and went first, "d" is new, "b" is gone: what's on screen doesn't jump.
+        #expect(WalkieContext.arranged(try choices(["d", "c", "a"]), after: before).map(\.sessionId) == ["a", "c", "d"])
+        #expect(WalkieContext.arranged(try choices(["c", "a"]), after: []).map(\.sessionId) == ["c", "a"])
+    }
+
+    // MARK: What was said there
+
+    private func said(_ id: String, _ text: String, thinking: Bool = false) -> ChatItem {
+        .agentText(AgentText(id: id, text: text, isThinking: thinking, createdAt: .now))
+    }
+
+    private func asked(_ id: String, _ text: String) -> ChatItem {
+        .userText(UserText(id: id, text: text, createdAt: .now, localId: nil, isPending: false))
+    }
+
+    private let answer = String(repeating: "Ya quedó lo de las facturas. ", count: 12)
+
+    @Test func theCardShowsTheAnswerAndNotTheAsidesAfterIt() {
+        let words = WalkieWords(items: [asked("u", "¿Cómo va?"), said("1", answer), said("2", "No se encontró más info."), said("3", "No se encontró más info.")],
+                                working: false)
+        #expect(words.main?.id == "1")
+        #expect(words.laterThanMain == 2)
+        // All of them are there to go back through, newest last.
+        #expect(words.lines.map(\.id) == ["u", "1", "2", "3"])
+        #expect(words.lines.first?.mine == true)
+    }
+
+    @Test func aShortAnswerToYourLastMessageIsTheAnswer() {
+        let words = WalkieWords(items: [said("1", answer), asked("u", "¿Ya lo mandaste?"), said("2", "Sí, ya.")], working: false)
+        #expect(words.main?.id == "2")
+        #expect(words.laterThanMain == 0)
+    }
+
+    @Test func whileItHasntAnsweredTheCardShowsWhatItSaidBefore() {
+        let words = WalkieWords(items: [said("1", answer), asked("u", "¿Y lo otro?"), said("t", "Pienso…", thinking: true)], working: true)
+        #expect(words.main?.id == "1")
+        #expect(words.working)
+        #expect(WalkieWords(items: [], working: false).main == nil)
+    }
+
+    @Test func aLongConversationFitsInAMessageToTheWatch() throws {
+        let long = String(repeating: "ñandú ", count: 4_000)
+        let words = WalkieWords(items: (1...30).map { said("\($0)", long) }, working: false)
+        #expect(try JSONEncoder().encode(words).count < 60_000)
+        #expect(words.lines.last?.id == "30")
+        #expect(words.lines.count > 1)
+    }
+
+    @Test func theWatchAsksForWhatWasSaid() {
+        let message = WatchMessage.words(sessionId: "s1")
+        #expect(WatchMessage(dictionary: message.dictionary) == message)
+        #expect(message.pushTap == nil)
+        let words = WalkieWords(items: [said("1", "Listo.")], working: true)
+        #expect(WatchReply(dictionary: WatchReply.words(words).dictionary) == .words(words))
+        #expect(WatchReply(dictionary: WatchReply.done(sessionId: "s1").dictionary) == .done(sessionId: "s1"))
+    }
+
+    // MARK: Reading answers aloud
+
+    @Test func newAnswersAreReadButNotWhatWasThereWhenYouLooked() {
+        var heard = WalkieHeard()
+        let first = WalkieWords(items: [said("1", "Hola.")], working: false)
+        #expect(heard.arrived(first, in: "s") == nil)
+        #expect(heard.arrived(first, in: "s") == nil)
+        // Still working: what it says on the way isn't the answer yet.
+        #expect(heard.arrived(WalkieWords(items: [said("1", "Hola."), said("2", "Voy.")], working: true), in: "s") == nil)
+        let done = WalkieWords(items: [said("1", "Hola."), said("2", "Voy."), said("3", "Listo.")], working: false)
+        #expect(heard.arrived(done, in: "s")?.id == "3")
+        #expect(heard.arrived(done, in: "s") == nil)
+    }
+
+    @Test func theAnswerToWhatYouSaidIsReadEvenIfYouLookedAway() {
+        var heard = WalkieHeard()
+        let before = WalkieWords(items: [said("1", "Hola.")], working: false)
+        _ = heard.arrived(before, in: "s")
+        heard.sent(to: "s", words: before)
+        #expect(heard.isWaiting(in: "s"))
+        // Not transcribed yet: the same as before.
+        #expect(heard.arrived(before, in: "s") == nil)
+        heard.startOver()
+        let answered = WalkieWords(items: [said("1", "Hola."), asked("u", "¿Ya?"), said("2", "Ya.")], working: false)
+        #expect(heard.arrived(answered, in: "s")?.id == "2")
+        #expect(!heard.isWaiting(in: "s"))
+        // Another conversation, first seen after looking away: nothing to read.
+        #expect(heard.arrived(answered, in: "other") == nil)
+    }
+
     // MARK: The button
 
     @Test func holdingTalksAndLettingGoSends() {

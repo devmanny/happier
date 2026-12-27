@@ -444,18 +444,7 @@ final class MessageSpeaker: NSObject {
         return []
     }
 
-    nonisolated static func listInstalledVoices() -> [SpeechLanguage.Voice] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { !$0.voiceTraits.contains(.isNoveltyVoice) }
-            .map { voice in
-                let quality = switch voice.quality {
-                case .premium: 2
-                case .enhanced: 1
-                default: 0
-                }
-                return SpeechLanguage.Voice(id: voice.identifier, name: voice.name, language: voice.language, quality: quality)
-            }
-    }
+    nonisolated static func listInstalledVoices() -> [SpeechLanguage.Voice] { SpeechLanguage.installedVoices() }
 
     /// The voice picked in Settings for a language (nil: the most natural one installed).
     static func voiceKey(_ language: String) -> String { "happier.speech.voice.\(language)" }

@@ -12,13 +12,11 @@ struct ToggleWalkieIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let phone = PhoneLink.shared, walkie = WatchWalkie.shared
-        if phone.path.last != .walkie { phone.path = [.walkie] }
-        guard let context = phone.walkie, context.hasComputer else {
+        guard PhoneLink.shared.walkie?.hasComputer == true else {
             WKInterfaceDevice.current().play(.failure)
             return .result()
         }
-        walkie.toggle(for: context.targetId)
+        WatchWalkie.shared.toggle(for: WatchCards.shared.receiverForTalking())
         // The screen says why; the shortcut has nothing to add.
         return .result()
     }

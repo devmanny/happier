@@ -126,6 +126,22 @@ private let window = UUID()
         #expect(HappierStore(server: chosen).pendingTerminalConnect == nil)
     }
 
+    // MARK: The watch's walkie-talkie
+
+    @Test func theWatchGetsWhatWasSaidInAConversationNotOpenHere() async throws {
+        let relay = Relay()
+        let store = relay.store()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 3)]
+        await store.refreshSessions()
+        relay.agentReply = Self.codexReply(Self.codexReplyText[...], state: "complete", updatedAtMs: 9_000)
+
+        let words = try #require(await store.walkieWords("s1"))
+        #expect(words.main?.text == String(Self.codexReplyText))
+        #expect(words.lines.contains { $0.mine })
+        // Reading it on the wrist doesn't open the conversation here.
+        #expect(store.transcripts["s1"] == nil)
+    }
+
     // MARK: A session's terminal
 
     @Test func aSessionsTerminalIsAShellOnItsMachineInItsFolder() async throws {

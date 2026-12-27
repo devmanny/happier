@@ -14,9 +14,6 @@ final class PhoneLink: NSObject {
     static let shared = PhoneLink()
 
     private(set) var context: WatchContext? = WatchContext.load()
-    /// Sessions acted on from here, until the phone's next summary catches up.
-    private(set) var handled: Set<String> = []
-    var path: [WatchRoute] = []
     /// Whom the walkie-talkie was just pointed at here, until the phone's summary says the same.
     @ObservationIgnored private var aimedAt: String?
 
@@ -28,10 +25,6 @@ final class PhoneLink: NSObject {
         WCSession.default.delegate = self
         WCSession.default.activate()
     }
-
-    var attention: [AttentionSnapshot.Item] { (context?.attention.items ?? []).filter { !handled.contains($0.sessionId) } }
-    var working: [ActivitySnapshot.Item] { context?.activity.working ?? [] }
-    var usage: [ActivitySnapshot.Usage] { context?.activity.usage ?? [] }
 
     /// Nil until an iPhone app that knows the walkie-talkie leaves a summary.
     var walkie: WalkieContext? { context?.walkie }
@@ -60,10 +53,6 @@ final class PhoneLink: NSObject {
         if aimedAt == sessionId { aimedAt = nil }
     }
 
-    func item(_ sessionId: String) -> AttentionSnapshot.Item? {
-        context?.attention.items.first { $0.sessionId == sessionId }
-    }
-
     /// Asks the phone; it wakes up to do it even in your pocket. Errors are the phone's words.
     func send(_ message: WatchMessage) async -> WatchReply {
         let session = WCSession.default
@@ -77,20 +66,18 @@ final class PhoneLink: NSObject {
         guard session.isReachable else {
             return .failed(String(localized: "Your iPhone isn't reachable. Keep it nearby and try again."))
         }
-        let reply: WatchReply = await withCheckedContinuation { continuation in
-            session.sendMessage(message.dictionary, replyHandler: { dictionary in
+        return await withCheckedContinuation { continuation in
+            // `@Sendable`: WatchConnectivity answers on its own queue. Without it these closures belong to
+            // the main actor, and Swift closes the app when they're called from anywhere else.
+            session.sendMessage(message.dictionary, replyHandler: { @Sendable dictionary in
                 continuation.resume(returning: WatchReply(dictionary: dictionary) ?? .failed(String(localized: "Update Happier on your iPhone.")))
-            }, errorHandler: { error in
+            }, errorHandler: { @Sendable error in
                 continuation.resume(returning: .failed(error.localizedDescription))
             })
         }
-        if case .done = reply, case .permission(let sessionId, _, _, _) = message { handled.insert(sessionId) }
-        if case .done = reply, case .reply(let sessionId, _) = message { handled.insert(sessionId) }
-        return reply
     }
 
     private func receive(_ context: WatchContext) {
-        handled = []
         var context = context
         if let aimedAt, let walkie = context.walkie {
             // A summary from before the phone heard of the choice.
