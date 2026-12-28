@@ -178,6 +178,6 @@ struct SessionFilePreview: ViewModifier {
         let preview = url.deletingPathExtension().appendingPathExtension("preview.html")
         try Data(html.utf8).write(to: preview, options: .atomic)
         return ReadableFilePreview(original: url, formatted: preview, markdown: markdown,
-                                   canReadAloud: !SpokenText.from(markdown: markdown).isEmpty)
+                                   canReadAloud: !SpokenText.sentences(markdown: markdown).isEmpty)
     }
 }

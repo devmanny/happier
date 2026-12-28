@@ -4,14 +4,15 @@ import NaturalLanguage
 /// The text a "Speak" action reads aloud: what the bubble shows, without Markdown syntax. Code
 /// blocks and reply options are skipped; table rows are read as "Header: value." pairs.
 public enum SpokenText {
+    /// To be shown, on the watch: its links are still there.
     public static func from(markdown: String) -> String {
-        from(segments: MarkdownSegments.parse(markdown))
+        from(segments: MarkdownSegments.parse(markdown), clean: plain)
     }
 
-    /// The same text in sentences, the steps "back" and "forward" move between. Every line is
-    /// its own step too (a heading, a list item).
+    /// The same text to be read aloud, without its links' addresses, in sentences: the steps "back" and
+    /// "forward" move between. Every line is its own step too (a heading, a list item).
     public static func sentences(markdown: String) -> [String] {
-        from(markdown: markdown).split(separator: "\n").flatMap { line -> [String] in
+        from(segments: MarkdownSegments.parse(markdown), clean: { withoutLinks(plain($0)) }).split(separator: "\n").flatMap { line -> [String] in
             let line = String(line)
             let tokenizer = NLTokenizer(unit: .sentence)
             tokenizer.string = line
@@ -35,23 +36,23 @@ public enum SpokenText {
         return pieces
     }
 
-    private static func from(segments: [MarkdownSegments.Segment]) -> String {
+    private static func from(segments: [MarkdownSegments.Segment], clean: (String) -> String) -> String {
         var parts: [String] = []
         for segment in segments {
             switch segment {
             case .prose(let text):
-                let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map { plain(String($0)) }
+                let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map { clean(String($0)) }
                 parts.append(contentsOf: lines.filter { !$0.isEmpty })
             case .table(let table):
                 for row in table.rows {
                     let pairs = zip(table.headers, row).compactMap { header, cell -> String? in
-                        let value = plain(cell)
-                        return value.isEmpty ? nil : "\(plain(header)): \(value)."
+                        let value = clean(cell)
+                        return value.isEmpty ? nil : "\(clean(header)): \(value)."
                     }
                     if !pairs.isEmpty { parts.append(pairs.joined(separator: " ")) }
                 }
             case .quote(let inner):
-                let text = from(segments: inner)
+                let text = from(segments: inner, clean: clean)
                 if !text.isEmpty { parts.append(text) }
             case .code, .command, .options, .sessions:
                 continue
@@ -71,6 +72,20 @@ public enum SpokenText {
             text = String(attributed.characters)
         }
         return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// An address: with its scheme, from `www.`, or a domain with a path. A domain by itself is words, and
+    /// so is `Node.js/Bun`: hence the list. The punctuation after it isn't its own.
+    private static let link = #"(?<![\w@./-])(?i:[a-z][a-z0-9+.-]*://|www\.|(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|cloud|mx|me|co|gov|edu|us|es|info|to|ly|be|gg|so)(?::\d+)?/)[^\s<>"“”«»]*[^\s<>"“”«».,;:!?…)\]]"#
+
+    /// Addresses sound like random words and numbers (Manny, Dec 2026). One that's an extra (alone, after a
+    /// colon, in parentheses) goes without a word; one the sentence needs is a "link", in any language.
+    private static func withoutLinks(_ line: String) -> String {
+        let extra = #"\s*[(\[]\s*\#(link)\s*[)\]]|(?:^|\s*[:—–])\s*\#(link)(?=\s*(?:[.,;!?]|$))"#
+        let text = line.replacingOccurrences(of: extra, with: "", options: .regularExpression)
+            .replacingOccurrences(of: link, with: "link", options: .regularExpression)
+        // Only its full stop was left.
+        return text.contains { !$0.isWhitespace && !$0.isPunctuation } ? text : ""
     }
 }
 
