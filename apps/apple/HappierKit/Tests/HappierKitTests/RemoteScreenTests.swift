@@ -189,6 +189,77 @@ import Testing
         #expect(CGRect(origin: .zero, size: geometry.viewSize).insetBy(dx: 1, dy: 1).contains(geometry.viewPoint(target)))
     }
 
+    /// Manny, Dec 2026: with the keyboard up the picture stayed behind it. What's in the middle stays in the
+    /// middle of what is left, as large as it was; also turning the phone. Not zoomed, it fits what is left.
+    @Test(arguments: [CGSize(width: 956, height: 200), CGSize(width: 440, height: 380), CGSize(width: 956, height: 300)])
+    func aSmallerAreaKeepsWhatWasInTheMiddle(_ smaller: CGSize) {
+        var geometry = RemoteScreenGeometry(screenSize: CGSize(width: 1920, height: 1080), viewSize: CGSize(width: 956, height: 380))
+        geometry.zoom(by: 4, around: CGPoint(x: 300, y: 200))
+        let middle = geometry.normalized(CGPoint(x: 478, y: 190)), width = geometry.contentRect.width
+        geometry.viewSize = smaller
+        #expect(Self.close(geometry.normalized(CGPoint(x: smaller.width / 2, y: smaller.height / 2)), middle, 0.001))
+        #expect(Self.close(geometry.contentRect.width, width, 0.001))
+        geometry.viewSize = CGSize(width: 956, height: 380)
+        #expect(Self.close(geometry.normalized(CGPoint(x: 478, y: 190)), middle, 0.001))
+        #expect(Self.close(geometry.zoom, 4, 0.001))
+        geometry.resetZoom()
+        geometry.viewSize = smaller
+        #expect(geometry.contentRect == geometry.fitRect)
+    }
+
+    // MARK: - Staying connected
+
+    /// Manny, Dec 2026: to the chat and back without losing the Mac; half a minute without using it, and it goes.
+    @Test func goingToTheChatAndBackKeepsItConnected() {
+        var stay = RemoteScreenStay()
+        stay.setVisible(true, at: 100)
+        #expect(stay.disconnectsAt == nil)
+        stay.setVisible(false, at: 200)
+        #expect(stay.disconnectsAt == 230)
+        // Writing in the chat is using it.
+        stay.used(at: 225)
+        #expect(stay.disconnectsAt == 255)
+        stay.setVisible(true, at: 250)
+        #expect(stay.disconnectsAt == nil)
+        // Another app in front, whether it was in sight or not.
+        stay.appLeft(at: 300)
+        #expect(stay.disconnectsAt == 330)
+        stay.appReturned(at: 310)
+        #expect(stay.disconnectsAt == nil)
+        stay.setVisible(false, at: 400)
+        stay.appLeft(at: 420)
+        #expect(stay.disconnectsAt == 430)
+    }
+
+    @Test func asksForFaceIDOnceWhileTheAppIsInYourHands() {
+        var stay = RemoteScreenStay()
+        #expect(stay.needsUnlock)
+        stay.unlocked()
+        stay.setVisible(true, at: 0)
+        stay.setVisible(false, at: 10)
+        // An hour in the chat: the same hands.
+        stay.used(at: 3_600)
+        #expect(!stay.needsUnlock)
+        stay.appLeft(at: 3_700)
+        stay.appReturned(at: 3_720)
+        #expect(!stay.needsUnlock)
+        stay.appLeft(at: 3_800)
+        stay.appReturned(at: 3_831)
+        #expect(stay.needsUnlock)
+    }
+
+    @Test func theHandleSharesTheWidthBetweenTheChatAndTheScreen() {
+        #expect(RemoteScreenSplit.fits(700) && !RemoteScreenSplit.fits(600))
+        #expect(Self.close(RemoteScreenSplit.screenWidth(share: 0.5, of: 1_000), 500))
+        // Neither disappears.
+        #expect(RemoteScreenSplit.screenWidth(share: 0.05, of: 1_000) == RemoteScreenSplit.minScreen)
+        #expect(Self.close(RemoteScreenSplit.screenWidth(share: 1, of: 1_000), 1_000 - RemoteScreenSplit.handle - RemoteScreenSplit.minChat))
+        // The same share after dragging, with the sidebar folded away.
+        let share = RemoteScreenSplit.share(screenWidth: 600, of: 1_000)
+        #expect(Self.close(RemoteScreenSplit.screenWidth(share: share, of: 1_300), 780))
+        #expect(RemoteScreenSplit.share(screenWidth: -50, of: 1_000) == RemoteScreenSplit.share(screenWidth: RemoteScreenSplit.minScreen, of: 1_000))
+    }
+
     @Test func mapsToTheMacsGlobalCoordinates() {
         let bounds = CGRect(x: -1512, y: 0, width: 1512, height: 982)
         #expect(RemoteScreenGeometry.displayPoint(CGPoint(x: 0, y: 0), in: bounds) == CGPoint(x: -1512, y: 0))

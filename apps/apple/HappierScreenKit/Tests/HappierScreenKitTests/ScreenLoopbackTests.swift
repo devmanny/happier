@@ -4,6 +4,7 @@ import Foundation
 import HappierKit
 @testable import HappierScreenKit
 import Testing
+@preconcurrency import WebRTC
 
 /// A viewer and a Mac host in one process, over a real WebRTC link on loopback: negotiation through
 /// the RPC shapes, H.264 video of an ultrawide-sized screen, input reaching the Mac, and release of
@@ -59,6 +60,27 @@ struct ScreenLoopbackTests {
             .expectOK()
         #expect(rig.host.viewer == nil)
         try await until("capture stops") { rig.sources.allSatisfy(\.stopped) }
+    }
+
+    /// From the whole screen to the small window and back: a Mac where nothing moves sends no new frames, and
+    /// the view that goes away does so after the next one is there.
+    @Test @MainActor func aViewThatComesLaterShowsTheLastPicture() throws {
+        let relay = ScreenFrameRelay { _ in }
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: try #require(made)), rotation: ._0, timeStampNs: 1)
+        let whole = ScreenVideoRenderer(), small = ScreenVideoRenderer()
+        relay.attach(whole)
+        relay.renderFrame(frame)
+        #expect(whole.framesShown == 1)
+        relay.attach(small)
+        #expect(small.framesShown == 1)
+        relay.detach(whole)
+        relay.renderFrame(frame)
+        #expect(small.framesShown == 2 && whole.framesShown == 1)
+        relay.detach(small)
+        relay.renderFrame(frame)
+        #expect(small.framesShown == 2)
     }
 
     /// The codec of the first payload type on the answer's video line.

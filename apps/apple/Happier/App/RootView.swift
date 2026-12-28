@@ -137,6 +137,7 @@ struct MainView: View {
     /// The Tasks panel on the right (iPad and Mac), remembered across launches.
     @AppStorage("happier.tasksPanelOpen") private var tasksPanelOpen = false
     #if os(iOS)
+    @State private var windowWidth: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The iPhone sessions sidebar; it starts open when there is no conversation to come back to.
     @State private var drawerOpen = (UserDefaults.standard.string(forKey: "happier.lastOpenSessionId") ?? "").isEmpty
@@ -214,6 +215,9 @@ struct MainView: View {
         } detail: {
             detailWithTasksPanel
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { windowWidth = $0 }
+        #endif
         .environment(\.tasksPanelAvailable, tasksPanelAvailable)
         // The My Tasks widget (or a link) asks for Tasks: open the panel, which shows what was asked.
         .onChange(of: store.tasksRequest) { _, request in
@@ -239,7 +243,7 @@ struct MainView: View {
         #endif
         if hostsPanel {
             // Attached whatever the width, shown only where it fits: a resize only shows or hides it.
-            detail
+            besideTheScreen
                 .inspector(isPresented: Binding(get: { tasksPanelAvailable && tasksPanelOpen },
                                                 set: { open in if tasksPanelAvailable { tasksPanelOpen = open } })) {
                     RightPanelView(openSessionId: openSessionId)
@@ -269,6 +273,16 @@ struct MainView: View {
         } else {
             detail
         }
+    }
+
+    /// A Mac being viewed goes beside the conversation; the panel on the right makes room for it.
+    @ViewBuilder
+    private var besideTheScreen: some View {
+        #if os(iOS)
+        RemoteScreenBeside(columns: $columns, windowWidth: windowWidth, opened: { tasksPanelOpen = false }) { detail }
+        #else
+        detail
+        #endif
     }
 
     /// The conversation open in the detail, if what's selected is one.

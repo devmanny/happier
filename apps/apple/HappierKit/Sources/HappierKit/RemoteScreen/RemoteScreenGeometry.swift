@@ -8,8 +8,19 @@ import Foundation
 public struct RemoteScreenGeometry: Equatable, Sendable {
     /// The Mac's display in points (its shape, and how far a scroll goes there).
     public var screenSize: CGSize { didSet { clampPan() } }
-    /// The drawing area in the viewer's points.
-    public var viewSize: CGSize { didSet { clampPan() } }
+    /// The drawing area in the viewer's points. When it changes (the keyboard, a turn of the phone) a zoomed
+    /// picture stays as large as it was, with the same part of it in the middle.
+    public var viewSize: CGSize {
+        didSet {
+            let before = Self.fit(screenSize, in: oldValue).width * zoom, fit = fitRect.width
+            if isZoomed, before > 0, fit > 0 {
+                zoom = min(max(before / fit, 1), Self.maxZoom)
+                let change = fit * zoom / before
+                pan = CGPoint(x: pan.x * change, y: pan.y * change)
+            }
+            clampPan()
+        }
+    }
     public private(set) var zoom: CGFloat = 1
     /// How far the picture is moved from where the zoom alone would put it, in view points.
     public private(set) var pan: CGPoint = .zero
@@ -22,7 +33,9 @@ public struct RemoteScreenGeometry: Equatable, Sendable {
     }
 
     /// The picture at zoom 1: as large as fits, centered.
-    public var fitRect: CGRect {
+    public var fitRect: CGRect { Self.fit(screenSize, in: viewSize) }
+
+    private static func fit(_ screenSize: CGSize, in viewSize: CGSize) -> CGRect {
         guard screenSize.width > 0, screenSize.height > 0, viewSize.width > 0, viewSize.height > 0 else {
             return CGRect(origin: .zero, size: viewSize)
         }
