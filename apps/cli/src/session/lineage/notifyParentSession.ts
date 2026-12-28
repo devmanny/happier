@@ -146,6 +146,9 @@ async function deliverNoticeBestEffort(
       message: params.message,
       wait: false,
       timeoutMs: NOTICE_SEND_TIMEOUT_MS,
+      // In line for when the target is free, never into the turn under way: a busy agent takes one
+      // message between two commands, and what the user writes (steered) goes ahead of these.
+      requestedAction: { v: 1, kind: 'enqueue' },
       // Wake an idle target; never restart one the user stopped. The notice stays
       // queued and is delivered when the target resumes.
       resumeInactiveSession: false,
