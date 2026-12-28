@@ -371,10 +371,16 @@ public final class SpeechStream: @unchecked Sendable {
     private func watchPlayhead(_ time: Int, was: AVAudioFramePosition?) {
         queue.asyncAfter(deadline: .now() + patience / 2) { [weak self] in
             guard let self, time == self.timesStarted, self.playing else { return }
-            let playhead = self.player.lastRenderTime.flatMap { self.player.playerTime(forNodeTime: $0)?.sampleTime }
+            let playhead = Self.position(of: self.player, at: self.player.lastRenderTime)
             if let playhead, playhead != was { return self.watchPlayhead(time, was: playhead) }
             self.silenced("went silent")
         }
+    }
+
+    /// How far a player has got; nil while the output has no time to tell, and asking it closes the app.
+    static func position(of player: AVAudioPlayerNode, at time: AVAudioTime?) -> AVAudioFramePosition? {
+        guard let time, time.isSampleTimeValid || time.isHostTimeValid else { return nil }
+        return player.playerTime(forNodeTime: time)?.sampleTime
     }
 
     private func hear(_ id: String?) {

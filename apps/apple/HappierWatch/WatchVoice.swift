@@ -17,6 +17,8 @@ final class WatchVoice {
     private static let interruptionSeconds = 20
     /// What has happened in the reading under way, in case the app doesn't live to tell.
     private static let traceKey = "voice.trace"
+    /// Why the system closed the app the last time, when an exception did (`rememberExceptions`).
+    private static let exceptionKey = "app.exception"
     /// The last build known to have read a message to the end.
     private static let readWholeKey = "voice.readWhole"
 
@@ -48,8 +50,17 @@ final class WatchVoice {
         // The app was closed, or watchOS threw it away, in the middle of a message.
         if let left = UserDefaults.standard.stringArray(forKey: Self.traceKey), !left.isEmpty {
             trace = SpeechTrace(events: left)
-            trace.note("app gone", after: 0)
+            trace.note("app gone\(UserDefaults.standard.string(forKey: Self.exceptionKey).map { ": \($0)" } ?? "")", after: 0)
             sendTrace()
+        }
+        UserDefaults.standard.removeObject(forKey: Self.exceptionKey)
+    }
+
+    /// The audio frameworks close the app with an exception Swift can't catch: it leaves why for the report.
+    nonisolated static func rememberExceptions() {
+        NSSetUncaughtExceptionHandler { exception in
+            UserDefaults.standard.set("\(exception.name.rawValue), \(exception.reason ?? "")", forKey: "app.exception")
+            UserDefaults.standard.synchronize()
         }
     }
 

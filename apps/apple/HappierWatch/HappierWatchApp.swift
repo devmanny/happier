@@ -50,6 +50,7 @@ struct HappierWatchApp: App {
 /// Notifications the iPhone passes on: touching one opens its conversation here and reads it aloud.
 final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching() {
+        WatchVoice.rememberExceptions()
         UNUserNotificationCenter.current().delegate = self
     }
 
