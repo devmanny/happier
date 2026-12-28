@@ -119,6 +119,69 @@ import Testing
         #expect(lines.contains { $0.hasPrefix("interrupted at 0.") } && lines.contains("resumed") && lines.contains { $0.hasPrefix("stuck at 0.5") } && lines.last == "all said", "\(lines)")
     }
 
+    enum Silence: CaseIterable { case player, engine }
+
+    /// Manny, 27 Dec 2026, on the watch: "it reads just a bit and then nothing". The system stops the sound
+    /// without telling anyone (the app frozen when the screen dims): it goes on from that phrase.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil), .timeLimit(.minutes(1)), arguments: Silence.allCases)
+    func itGoesOnWhenTheSoundStopsByItself(_ silence: Silence) async throws {
+        let order = OSAllocatedUnfairLock(initialState: [String?]()), trace = OSAllocatedUnfairLock(initialState: [String]())
+        let holder = OSAllocatedUnfairLock<SpeechStream?>(initialState: nil)
+        let name = "Corte \(silence)"
+        let stream = SpeechStream(volume: 0, patience: 0.8, makeSynthesizer: { DocumentedSynthesizer() }, onTrace: { line in trace.withLock { $0.append(line) } },
+                                  onSilenced: { DispatchQueue.global().async { try? holder.withLock { $0 }?.resume() } }) { id in
+            order.withLock { $0.append(id) }
+        }
+        holder.withLock { $0 = stream }
+        try stream.start()
+        stream.say(.init(id: "a", pieces: (1...8).map { "\(name) \($0)." }, voiceId: nil, language: "es-MX", rate: 0.5))
+        try await Task.sleep(for: .milliseconds(900))
+        switch silence {
+        case .player: stream.player.pause()
+        case .engine: stream.player.engine?.stop()
+        }
+        for _ in 0..<120 where order.withLock({ $0.last }) != .some(nil) { try await Task.sleep(for: .milliseconds(50)) }
+        stream.stop()
+        let lines = trace.withLock { $0 }
+        #expect(order.withLock { $0 } == ["a", nil], "\(lines)")
+        #expect(lines.contains { $0.hasPrefix("went silent at 0.") } && lines.last == "all said", "\(lines)")
+    }
+
+    /// Nothing can be heard whatever it does: it says so instead of trying for ever.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil), .timeLimit(.minutes(1)))
+    func itGivesUpWhenTheSoundNeverComesBack() async throws {
+        let order = OSAllocatedUnfairLock(initialState: [String?]()), trace = OSAllocatedUnfairLock(initialState: [String]())
+        let holder = OSAllocatedUnfairLock<SpeechStream?>(initialState: nil)
+        let stream = SpeechStream(volume: 0, patience: 0.4, makeSynthesizer: { DocumentedSynthesizer() }, onTrace: { line in trace.withLock { $0.append(line) } },
+                                  onSilenced: { DispatchQueue.global().async { try? holder.withLock { $0 }?.resume() } }) { id in
+            order.withLock { $0.append(id) }
+        }
+        holder.withLock { $0 = stream }
+        try stream.start()
+        stream.say(.init(id: "a", pieces: (1...8).map { "Mudo \($0)." }, voiceId: nil, language: "es-MX", rate: 0.5))
+        for _ in 0..<600 where order.withLock({ $0.last }) != .some(nil) {
+            stream.player.pause()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        stream.stop()
+        #expect(order.withLock { $0 } == ["a", nil])
+        #expect(trace.withLock { $0.last } == "gave up")
+    }
+
+    @Test func aReadingCutShortIsReportedAndAWholeOneIsNot() {
+        var whole = SpeechTrace()
+        for event in ["say 3 pieces", "dimmed", "bright", "phase inactive, dimmed", "all said"] { whole.note(event, after: 1) }
+        #expect(!whole.isWorthReporting)
+        for trouble in ["stopped halfway: touched", "went silent at 0.2", "asleep 41 s", "app gone", "awake ended: 3", "not awake", "interrupted at 0.1 of 1", "gave up"] {
+            var cut = whole
+            cut.note(trouble, after: 9.25)
+            #expect(cut.isWorthReporting, "\(trouble)")
+            #expect(cut.events.last?.hasSuffix(trouble) == true)
+        }
+        for index in 0..<300 { whole.note("dimmed \(index)", after: 1) }
+        #expect(whole.events.count == 120 && whole.events.last?.hasSuffix("299") == true)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil), .timeLimit(.minutes(1)))
     func stoppingForgetsWhatWasWaitingAndItCanTalkAgain() async throws {
         let order = OSAllocatedUnfairLock(initialState: [String?]())

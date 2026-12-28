@@ -521,12 +521,16 @@ which load on the way (`WatchMessage.olderWords`). Touching one reads it aloud, 
 What arrives is read aloud in order (`WalkieHeard`): the speaker has a blue ring while that's on, and touching
 it crosses it out and silences the watch until it's touched again (which reads what's on screen). Closing the
 app silences it at once too, and it doesn't start by itself when it's opened again; with the wrist down
-(`isLuminanceReduced`) it goes on, for headphones. It never reads while Oído listens or you talk. The voice is the watch's
+(`isLuminanceReduced`) it goes on. watchOS freezes an app soon after the screen dims and lets it go on sounding only
+through headphones (the speaker, just from the Series 10 and the Ultra 2 on), so while it reads the app holds an
+extended session (`WatchAwake`, `WKBackgroundModes`: an hour at most, over when the crown is pressed). It never reads while Oído listens or you talk. The voice is the watch's
 own, synthesized ahead into one stream that doesn't stop between messages (`SpeechStream`): with the
 system's own queue the app was suspended between sentences with the wrist down and long messages came
-out in bursts. A notification's sound or Siri only pauses it, a phrase the synthesizer never answers for is left out
-rather than all that follows, and when it goes quiet by itself the iPhone saves what happened, never what was
-read, with its reports (`watchWentQuiet` in `happier diagnostics pull`). The stream stays on five minutes after the last word, so what comes next is read with the
+out in bursts. A notification's sound or Siri only pauses it, when the sound stops for any other reason it goes on
+from that phrase, and a phrase the synthesizer never answers for is left out rather than all that follows. When a
+reading is cut short, by you too, the iPhone saves what happened, never what was read, with its reports
+(`watchWentQuiet` in `happier diagnostics pull`, with the watch's build); so does the first whole one of each build
+(`SpeechTrace`). The stream stays on five minutes after the last word, so what comes next is read with the
 wrist down too, if the iPhone still answers; later, the notification taps the wrist, and touching it opens
 that card and reads it, unless the speaker is crossed out.
 

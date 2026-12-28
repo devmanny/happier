@@ -57,22 +57,32 @@ public final class SpeechStream: @unchecked Sendable {
     /// The piece being heard: where to go on from after an interruption.
     private var heardAt = (message: 0, piece: 0)
     private var interrupted = false
+    /// Changes each time it starts sounding: only the last one's `watchPlayhead` counts.
+    private var timesStarted = 0
+    /// Times in a row the sound stopped by itself without a phrase in between.
+    private var silences = 0
+    private static let mostSilences = 3
     /// Since when the piece being synthesized has given nothing, and whether it was tried again.
     private var lastSign = Date.distantPast, triedAgain = false, synthesizingGave = false
     /// What happened, without a word of what was said: for a report when it goes quiet (`onTrace`).
     private let onTrace: (@Sendable (String) -> Void)?
+    private let onSilenced: @Sendable () -> Void
     /// Changes when everything is said or forgotten: a buffer from before then doesn't count.
     private var epoch = 0
     private var observer: NSObjectProtocol?
 
-    /// `onSpeaking`: the message heard from now on, nil when all have been said. Called on a queue of its own.
-    public convenience init(onTrace: (@Sendable (String) -> Void)? = nil, onSpeaking: @escaping @Sendable (String?) -> Void) {
-        self.init(volume: 1, onTrace: onTrace, onSpeaking: onSpeaking)
+    /// `onSpeaking`: the message heard from now on, nil when all have been said. `onSilenced`: the system
+    /// stopped the sound; it stays quiet, keeping the place, until `resume()`. Called on a queue of its own.
+    public convenience init(onTrace: (@Sendable (String) -> Void)? = nil, onSilenced: @escaping @Sendable () -> Void,
+                            onSpeaking: @escaping @Sendable (String?) -> Void) {
+        self.init(volume: 1, onTrace: onTrace, onSilenced: onSilenced, onSpeaking: onSpeaking)
     }
 
     init(volume: Float, patience: Double = 6, makeSynthesizer: @escaping @Sendable () -> AVSpeechSynthesizer = { AVSpeechSynthesizer() },
-         onTrace: (@Sendable (String) -> Void)? = nil, onSpeaking: @escaping @Sendable (String?) -> Void) {
+         onTrace: (@Sendable (String) -> Void)? = nil, onSilenced: @escaping @Sendable () -> Void = {},
+         onSpeaking: @escaping @Sendable (String?) -> Void) {
         self.onSpeaking = onSpeaking
+        self.onSilenced = onSilenced
         self.onTrace = onTrace
         self.patience = patience
         self.makeSynthesizer = makeSynthesizer
@@ -80,13 +90,11 @@ public final class SpeechStream: @unchecked Sendable {
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
         engine.mainMixerNode.outputVolume = volume
-        // Headphones came or went: the engine stops itself, and what was being said goes on.
+        // Headphones came or went: the engine stops itself.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             self?.queue.async {
-                guard let self, self.running, !self.interrupted, !self.engine.isRunning else { return }
-                self.onTrace?("output changed")
-                self.halt()
-                do { try self.goOnFromHere() } catch { Self.log.error("speech engine: \(String(describing: error), privacy: .public)") }
+                guard let self, !self.engine.isRunning else { return }
+                self.silenced("output changed")
             }
         }
     }
@@ -136,6 +144,23 @@ public final class SpeechStream: @unchecked Sendable {
         }
     }
 
+    /// The sound stopped and nobody said why.
+    private func silenced(_ what: String) {
+        guard running, !interrupted else { return }
+        onTrace?("\(what) at \(heardAt.message).\(heardAt.piece) of \(messages.count)")
+        silences += 1
+        guard silences <= Self.mostSilences else {
+            let wasReading = heardId != nil
+            forget()
+            onTrace?("gave up")
+            if wasReading { onSpeaking(nil) }
+            return
+        }
+        interrupted = true
+        halt()
+        onSilenced()
+    }
+
     /// Goes on from the piece it was in.
     public func resume() throws {
         try queue.sync {
@@ -157,6 +182,7 @@ public final class SpeechStream: @unchecked Sendable {
         heardAt = (0, 0)
         heardId = nil
         interrupted = false
+        silences = 0
     }
 
     /// Nothing of what's on its way counts any more.
@@ -313,6 +339,9 @@ public final class SpeechStream: @unchecked Sendable {
     private func played(_ frames: AVAudioFramePosition, of id: String, at place: (message: Int, piece: Int), epoch: Int) {
         // From before a stop.
         guard epoch == self.epoch else { return }
+        // An engine that stops gives everything it still had to say as played.
+        guard engine.isRunning else { return silenced("went silent") }
+        silences = 0
         ahead -= frames
         heardAt = place
         if heardId != id { hear(id) }
@@ -330,8 +359,22 @@ public final class SpeechStream: @unchecked Sendable {
         guard running, !playing, ahead > 0 else { return }
         let ready = Double(ahead) / Self.sampleRate
         guard synthesizing == nil || ready >= (ranOut ? Self.resumeSeconds : Self.startSeconds) else { return }
+        // Asked to play with the engine stopped, the player closes the app.
+        guard engine.isRunning else { return silenced("went silent") }
         playing = true
         player.play()
+        timesStarted += 1
+        watchPlayhead(timesStarted, was: nil)
+    }
+
+    /// The system can stop the sound without a word: on the watch, the app is frozen when the screen dims.
+    private func watchPlayhead(_ time: Int, was: AVAudioFramePosition?) {
+        queue.asyncAfter(deadline: .now() + patience / 2) { [weak self] in
+            guard let self, time == self.timesStarted, self.playing else { return }
+            let playhead = self.player.lastRenderTime.flatMap { self.player.playerTime(forNodeTime: $0)?.sampleTime }
+            if let playhead, playhead != was { return self.watchPlayhead(time, was: playhead) }
+            self.silenced("went silent")
+        }
     }
 
     private func hear(_ id: String?) {

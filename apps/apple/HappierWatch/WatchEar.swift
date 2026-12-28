@@ -71,7 +71,7 @@ final class WatchEar {
     func start() async {
         guard !isListening else { return }
         // It would hear the watch reading.
-        WatchVoice.shared.stop()
+        WatchVoice.shared.stop("oído")
         UserDefaults.standard.set(true, forKey: Self.wantsKey)
         state = .starting
         guard await AVAudioApplication.requestRecordPermission() else {

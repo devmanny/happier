@@ -115,10 +115,13 @@ final class WatchCards {
     /// may be in a meeting. With the wrist down (watchOS goes back to the clock after a while) it goes on.
     func appLeftTheScreen() {
         guard !isDimmed else { return }
-        WatchVoice.shared.note("left the screen, closed by hand")
+        appWasLeft("left the screen")
+    }
+
+    func appWasLeft(_ why: String) {
         heard.closed()
         toRead = nil
-        WatchVoice.shared.stop()
+        WatchVoice.shared.stop(why)
     }
 
     /// The speaker: silent, now and from now on; or reading, starting with what's on screen.
@@ -127,7 +130,7 @@ final class WatchCards {
         if readsAnswers {
             if let words = selectedWords, let main = words.main { WatchVoice.shared.speak(main, in: words) }
         } else {
-            WatchVoice.shared.stop()
+            WatchVoice.shared.stop("speaker off")
         }
         WKInterfaceDevice.current().play(.click)
     }
@@ -154,7 +157,7 @@ final class WatchCards {
     /// The crown, a swipe or the list: shown now, and the receiver on every device once it stays.
     func select(_ sessionId: String, byHand: Bool = true) {
         guard sessionId != selectedId, cards.contains(where: { $0.sessionId == sessionId }) else { return }
-        WatchVoice.shared.stop()
+        WatchVoice.shared.stop("another conversation")
         if byHand { keepsPlaces = true }
         problem = nil
         selectedId = sessionId

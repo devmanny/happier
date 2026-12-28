@@ -131,7 +131,7 @@ struct WalkieView: View {
                     Spacer(minLength: 0)
                     // Here and not above the buttons, where they'd take a line from the messages.
                     if cards.selectedWords?.working == true {
-                        Image(systemName: "ellipsis").foregroundStyle(.blue).symbolEffect(.variableColor.iterative)
+                        Image(systemName: "ellipsis").foregroundStyle(.blue).symbolEffect(.variableColor.iterative, isActive: !isDimmed)
                             .accessibilityLabel("Working…")
                     } else if let later = cards.selectedWords?.laterThanMain, later > 0 {
                         Text("+\(later)").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("+\(later) after this")
@@ -260,6 +260,7 @@ private struct TalkBar: View {
     @Environment(WatchCards.self) private var cards
     @Environment(WatchWalkie.self) private var walkie
     @Environment(WatchVoice.self) private var voice
+    @Environment(\.isLuminanceReduced) private var isDimmed
     @GestureState private var holding = false
     /// The finger lifted; without it, the end of `holding` is the system taking the touch away.
     @State private var lifted = false
@@ -272,7 +273,8 @@ private struct TalkBar: View {
             Button { left() } label: {
                 Image(systemName: walkie.button.isHandsFree ? "trash.fill" : reads ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     .font(.body.weight(.semibold))
-                    .symbolEffect(.variableColor.iterative, isActive: speaking)
+                    // Nothing moves with the wrist down: an app that works too hard then is closed.
+                    .symbolEffect(.variableColor.iterative, isActive: speaking && !isDimmed)
                     .foregroundStyle(reads || walkie.button.isHandsFree ? Color.primary : Color.secondary)
                     .frame(width: 50, height: 50)
                     .background(Circle().fill(.fill.secondary))
@@ -368,6 +370,7 @@ private struct ThreadView: View {
     let sessionId: String
     @Environment(WatchCards.self) private var cards
     @Environment(WatchVoice.self) private var voice
+    @Environment(\.isLuminanceReduced) private var isDimmed
     @State private var position = ScrollPosition(idType: String.self)
     /// The finger moved it: new messages don't take it away from there.
     @State private var isBrowsing = false
@@ -436,7 +439,7 @@ private struct ThreadView: View {
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if voice.speakingId == line.id {
-                        Image(systemName: "speaker.wave.2.fill").font(.caption2).foregroundStyle(.blue).symbolEffect(.variableColor.iterative)
+                        Image(systemName: "speaker.wave.2.fill").font(.caption2).foregroundStyle(.blue).symbolEffect(.variableColor.iterative, isActive: !isDimmed)
                     }
                 }
                 .contentShape(Rectangle())

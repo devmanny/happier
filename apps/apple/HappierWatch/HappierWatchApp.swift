@@ -37,6 +37,7 @@ struct HappierWatchApp: App {
                     if wasAway { cards.appBecameActive() }
                     wasAway = false
                     ear.appBecameActive()
+                    voice.appBecameActive()
                     walkie.sendWaiting()
                     startTalking()
                 }

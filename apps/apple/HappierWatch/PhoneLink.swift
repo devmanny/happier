@@ -16,6 +16,8 @@ final class PhoneLink: NSObject {
     private(set) var context: WatchContext? = WatchContext.load()
     /// Whom the walkie-talkie was just pointed at here, until the phone's summary says the same.
     @ObservationIgnored private var aimedAt: String?
+    /// Left before the session with the phone was up.
+    @ObservationIgnored private var early: [WatchMessage] = []
 
     @ObservationIgnored private let log = Logger(subsystem: "dev.happier.watch", category: "phone")
 
@@ -55,7 +57,8 @@ final class PhoneLink: NSObject {
 
     /// For the phone whenever it's near; nobody waits for it.
     func leave(_ message: WatchMessage) {
-        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        guard WCSession.isSupported() else { return }
+        guard WCSession.default.activationState == .activated else { return early.append(message) }
         WCSession.default.transferUserInfo(message.dictionary)
     }
 
@@ -110,6 +113,10 @@ extension PhoneLink: WCSessionDelegate {
             // Oído's pieces that couldn't go before the session was up.
             WatchEar.shared.sendWaiting()
             WatchWalkie.shared.sendWaiting()
+            guard activationState == .activated else { return }
+            let left = early
+            early = []
+            left.forEach(leave)
         }
     }
 

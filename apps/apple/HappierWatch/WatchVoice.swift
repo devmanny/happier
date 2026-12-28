@@ -2,6 +2,7 @@ import AVFoundation
 import HappierKit
 import os
 import SwiftUI
+import WatchKit
 
 /// Reads messages aloud on the watch, one after another in one stream (`SpeechStream`), with its own
 /// voices and the languages and pace the iPhone reads with. Oído, if it's listening, lends the audio
@@ -14,6 +15,10 @@ final class WatchVoice {
     private static let lingerSeconds = 300.0
     /// Longer than this (an answered call), what was being read isn't picked up again.
     private static let interruptionSeconds = 20
+    /// What has happened in the reading under way, in case the app doesn't live to tell.
+    private static let traceKey = "voice.trace"
+    /// The last build known to have read a message to the end.
+    private static let readWholeKey = "voice.readWhole"
 
     /// The message being read (`WalkieWords.Line.id`).
     private(set) var speakingId: String?
@@ -24,7 +29,9 @@ final class WatchVoice {
     @ObservationIgnored private var stream: SpeechStream?
     @ObservationIgnored private var lingering: Task<Void, Never>?
     @ObservationIgnored private var waitingOut: Task<Void, Never>?
-    @ObservationIgnored private var trace: [String] = []
+    @ObservationIgnored private var beating: Task<Void, Never>?
+    @ObservationIgnored private let awake = WatchAwake()
+    @ObservationIgnored private var trace = SpeechTrace()
     @ObservationIgnored private var onSince = Date.now
     @ObservationIgnored private var voices: [SpeechLanguage.Voice] = []
     @ObservationIgnored private var observer: NSObjectProtocol?
@@ -37,8 +44,32 @@ final class WatchVoice {
             guard raw.flatMap(AVAudioSession.InterruptionType.init) == .began else { return }
             MainActor.assumeIsolated { self?.interrupted() }
         }
+        awake.onEnd = { [weak self] reason, error in self?.awakeEnded(reason, error) }
+        // The app was closed, or watchOS threw it away, in the middle of a message.
+        if let left = UserDefaults.standard.stringArray(forKey: Self.traceKey), !left.isEmpty {
+            trace = SpeechTrace(events: left)
+            trace.note("app gone", after: 0)
+            sendTrace()
+        }
     }
 
+    private func stayAwake() {
+        if !awake.start() { note("not awake") }
+    }
+
+    /// Opened from a notification, it can start reading before watchOS counts the app as in front.
+    func appBecameActive() {
+        if isOn { stayAwake() }
+    }
+
+    private func awakeEnded(_ reason: WKExtendedRuntimeSessionInvalidationReason, _ error: String?) {
+        // The crown, or another app in front: the same as closing it.
+        guard reason != .resignedFrontmost else { return WatchCards.shared.appWasLeft("not in front") }
+        note("awake ended: \(reason.rawValue)\(error.map { ", error \($0)" } ?? "")")
+    }
+
+    /// The sound was taken (a notification's, Siri, a call) or stopped by itself: it goes on from its phrase
+    /// as soon as it can.
     private func interrupted() {
         guard isOn, let stream, waitingOut == nil else { return }
         stream.interrupt()
@@ -56,29 +87,48 @@ final class WatchVoice {
                 }
             }
             note("gave up after an interruption")
-            stop()
+            stop("interrupted")
         }
     }
 
     // MARK: When it goes quiet
 
-    /// What happened while it read, without a word of what was said: when it stopped by itself, the iPhone
+    /// What happened while it read, without a word of what was said: when it was cut short, the iPhone
     /// saves it with its own reports (`happier diagnostics pull`).
     func note(_ event: String) {
         guard isOn else { return }
-        trace.append(String(format: "%.1f %@", Date.now.timeIntervalSince(onSince), event))
-        if trace.count > 120 { trace.removeFirst(trace.count - 120) }
+        trace.note(event, after: Date.now.timeIntervalSince(onSince))
+        if speakingId != nil { UserDefaults.standard.set(trace.events, forKey: Self.traceKey) }
     }
 
-    private func sendTrace() {
-        defer { trace = [] }
-        let signs = ["interrupted", "stuck", "nothing", "ran out", "output changed", "left the screen", "gave up"]
-        guard trace.contains(where: { line in signs.contains { line.contains($0) } }) else { return }
-        PhoneLink.shared.leave(.trace(trace))
+    /// `anyway`: also when nothing went wrong.
+    private func sendTrace(anyway: Bool = false) {
+        defer {
+            trace = SpeechTrace()
+            UserDefaults.standard.removeObject(forKey: Self.traceKey)
+        }
+        guard anyway || trace.isWorthReporting else { return }
+        PhoneLink.shared.leave(.trace(["watch \(Self.build), watchOS \(WKInterfaceDevice.current().systemVersion)"] + trace.events))
+    }
+
+    private static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
+
+    /// A second is a second unless the app was frozen: only later can it tell.
+    private func beat() {
+        beating = Task {
+            let clock = ContinuousClock()
+            var last = clock.now
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                let gap = last.duration(to: clock.now)
+                if gap > .seconds(4), speakingId != nil { note("asleep \(gap.components.seconds) s") }
+                last = clock.now
+            }
+        }
     }
 
     func toggle(_ line: WalkieWords.Line, in words: WalkieWords) {
-        if speakingId == line.id { stop() } else { speak(line, in: words) }
+        if speakingId == line.id { stop("touched") } else { speak(line, in: words) }
     }
 
     /// This one now, instead of whatever was being read.
@@ -94,18 +144,24 @@ final class WatchVoice {
         lingering?.cancel()
         lingering = nil
         if speakingId == nil { speakingId = messages[0].id }
+        stayAwake()
         for message in messages { stream.say(message) }
     }
 
-    /// `keepingAudio`: the walkie-talkie takes the audio right away.
-    func stop(keepingAudio: Bool = false) {
+    /// `why`: for the report, when it cuts a message short. `keepingAudio`: the walkie-talkie takes the audio
+    /// right away.
+    func stop(_ why: String, keepingAudio: Bool = false) {
         lingering?.cancel()
         lingering = nil
+        let halfway = speakingId != nil
         speakingId = nil
         guard isOn else { return }
         waitingOut?.cancel()
         waitingOut = nil
-        note("stopped")
+        beating?.cancel()
+        beating = nil
+        awake.end()
+        note(halfway ? "stopped halfway: \(why)" : "stopped: \(why)")
         sendTrace()
         stream?.stop()
         stream = nil
@@ -123,13 +179,15 @@ final class WatchVoice {
             try session.setCategory(.playback, mode: .spokenAudio)
             try session.setActive(true)
             // Each reading its own stream: what an old one still has to say about itself doesn't count.
-            let stream = SpeechStream(onTrace: { event in Task { @MainActor in WatchVoice.shared.note(event) } }) { id in
+            let stream = SpeechStream(onTrace: { event in Task { @MainActor in WatchVoice.shared.note(event) } },
+                                      onSilenced: { Task { @MainActor in WatchVoice.shared.interrupted() } }) { id in
                 Task { @MainActor in WatchVoice.shared.speaking(id) }
             }
             try stream.start()
             self.stream = stream
             onSince = .now
             isOn = true
+            beat()
             return true
         } catch {
             log.error("couldn't read aloud: \(String(describing: error), privacy: .public)")
@@ -143,13 +201,16 @@ final class WatchVoice {
         guard isOn else { return }
         speakingId = id
         guard id == nil else { return }
-        sendTrace()
+        // Once for each build, also when all went well: from here it's the only way to know that it does.
+        let first = !trace.isWorthReporting && UserDefaults.standard.string(forKey: Self.readWholeKey) != Self.build
+        if first { UserDefaults.standard.set(Self.build, forKey: Self.readWholeKey) }
+        sendTrace(anyway: first)
         // Following a conversation: on for a while, so what comes next is read with the wrist down too.
-        guard WatchCards.shared.readsAnswers, !WatchEar.shared.isOn else { return stop() }
+        guard WatchCards.shared.readsAnswers, !WatchEar.shared.isOn else { return stop("all said") }
         lingering?.cancel()
         lingering = Task {
             try? await Task.sleep(for: .seconds(Self.lingerSeconds))
-            if !Task.isCancelled { stop() }
+            if !Task.isCancelled { stop("nothing new") }
         }
     }
 

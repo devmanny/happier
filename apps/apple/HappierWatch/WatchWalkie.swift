@@ -171,7 +171,7 @@ final class WatchWalkie {
         }
         guard let recording = WalkieRecording(sessionId: sessionId, startedAt: .now) else { return fail(String(localized: "Choose who you talk to first.")) }
         state = .starting
-        WatchVoice.shared.stop(keepingAudio: true)
+        WatchVoice.shared.stop("talking", keepingAudio: true)
         WatchEar.shared.lendMicrophone()
         do {
             let recorder = WalkieRecorder(recording, writer: try outbox.start(recording))
