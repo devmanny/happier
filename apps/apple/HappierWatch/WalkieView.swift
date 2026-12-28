@@ -58,6 +58,14 @@ struct WalkieView: View {
         }
         .onChange(of: phone.walkie) { _, _ in cards.contextChanged() }
         .onChange(of: sheet == nil, initial: true) { _, closed in if closed { crownFocused = true } }
+        .onChange(of: cards.asksWhom, initial: true) { _, asks in
+            guard asks else { return }
+            cards.asksWhom = false
+            // It's what the button opens, not something that comes over the last conversation.
+            var atOnce = Transaction()
+            atOnce.disablesAnimations = true
+            withTransaction(atOnce) { sheet = .conversations }
+        }
         // The finger on the messages must not take the crown to them.
         .onChange(of: crownFocused) { _, focused in if !focused, sheet == nil, !busy { crownFocused = true } }
         .onChange(of: busy) { _, busy in if !busy { crownFocused = true } }

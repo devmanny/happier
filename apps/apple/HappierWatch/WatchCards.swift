@@ -33,6 +33,8 @@ final class WatchCards {
     private(set) var isLoadingOlder = false
     /// The speaker is crossed out and a message was touched: say why it's silent.
     private(set) var showsMuted = false
+    /// The list is to be shown: opened from outside, to choose whom to talk to.
+    var asksWhom = false
     /// Why the card on screen couldn't be brought up to date.
     private(set) var problem: String?
     /// Read each new message aloud as it arrives, one after another. Off (the speaker crossed out), the
@@ -108,8 +110,19 @@ final class WatchCards {
         startThread()
     }
 
-    /// The list is open: nothing moves under your finger.
-    func listAppeared() { keepsPlaces = true }
+    /// The Action button, the complication, Siri: the list, and not the microphone, because from outside you
+    /// can't tell which conversation would hear you (Manny, Dec 2026). What's being said already goes.
+    func calledFromOutside() {
+        if WatchWalkie.shared.isBusy { WatchWalkie.shared.toggle(for: selectedId) } else { asksWhom = true }
+    }
+
+    /// The list is open: nothing moves under your finger, once what the phone had left for the watch is in.
+    func listAppeared() {
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            keepsPlaces = true
+        }
+    }
 
     /// It left the screen. Closed by hand, it stops talking at once and doesn't start again by itself: you
     /// may be in a meeting. With the wrist down (watchOS goes back to the clock after a while) it goes on.

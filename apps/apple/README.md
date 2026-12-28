@@ -547,9 +547,11 @@ wrist down too, if the iPhone still answers; later, the notification taps the wr
 that card and reads it, unless the speaker is crossed out.
 
 Holding **Talk** records until it's let go; sliding up to the top of the screen first cancels, with the whole
-screen in red and a tap on the wrist to say so, and six seconds to undo it. A tap talks hands-free until the next one, as do the **Push to
+screen in red and a tap on the wrist to say so, and six seconds to undo it. A tap talks hands-free until the next one. The **Push to
 Talk** complication (`happier-watch://talk`), control (`TalkControl`: the Ultra's Action button, under Settings
-› Action Button, and Control Center) and App Shortcut, all through `ToggleWalkieIntent`. A tap on the wrist
+› Action Button, and Control Center) and App Shortcut (`ToggleWalkieIntent`) open the list of conversations, to
+choose whom first: nothing is recorded until you hold or tap **Talk** there. Pressed while you talk, they send
+what you said (`WatchCards.calledFromOutside`). A tap on the wrist
 says the microphone is on. A touch the system takes away (a notification on top) isn't letting go: it goes
 on hands-free (`WalkieButton.touchLost`), and while you talk nothing is refreshed, shown or sounded. When a
 call or Siri takes the microphone the same recording goes on after it. Oído on the watch lends the

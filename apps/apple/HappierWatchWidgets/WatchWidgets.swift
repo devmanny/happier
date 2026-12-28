@@ -58,7 +58,7 @@ struct TalkControl: ControlWidget {
             ControlWidgetButton(action: ToggleWalkieIntent()) { Label("Push to Talk", systemImage: "mic.fill") }
         }
         .displayName("Push to Talk")
-        .description("Starts talking to the conversation you chose. Press again to send.")
+        .description("Opens your conversations to choose who to talk to.")
     }
 }
 
