@@ -98,6 +98,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
             bounds: { HostDisplays.bounds($0) },
             makeSource: { ScreenCapturer(log: { log($0) }) },
             input: input,
+            wake: { DisplayAwake.wake(for: $0) },
             resize: { HostDisplays.resize($0, to: $1) },
             iceServers: { HostIce.servers() },
             viewerChanged: { [weak self] viewer in
@@ -134,6 +135,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
                                                             name: Notification.Name(RemoteScreenHostStatus.recheckNotification), object: nil)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { HostDisplays.refreshNames() }
+            service.displaysChanged()
         }
         heartbeat = Timer.scheduledTimer(withTimeInterval: RemoteScreenHostStatus.heartbeat, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }

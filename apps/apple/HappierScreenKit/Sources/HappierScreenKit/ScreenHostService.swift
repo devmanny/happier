@@ -41,6 +41,10 @@ public final class ScreenHostService: @unchecked Sendable {
         public var bounds: @Sendable (UInt32) -> CGRect?
         public var makeSource: @Sendable () -> any ScreenFrameSource
         public var input: any ScreenInputSink
+        /// Turns the Mac's displays on for someone arriving: asleep, macOS doesn't list them.
+        public var wake: @Sendable (_ clientName: String) -> Void
+        /// How long a display may take to come on after that.
+        public var wakeTimeout: Duration
         /// Gives a display another of its sizes, or its own back (nil); false when it doesn't take it.
         public var resize: @Sendable (UInt32, RemoteScreenSize?) -> Bool
         /// The relay's STUN and TURN, with a TURN username signed now (none: one network or
@@ -56,7 +60,8 @@ public final class ScreenHostService: @unchecked Sendable {
         public init(hostVersion: String,
                     status: @escaping @Sendable () -> (displays: [RemoteScreenDisplay], permissions: RemoteScreenPermissions),
                     bounds: @escaping @Sendable (UInt32) -> CGRect?, makeSource: @escaping @Sendable () -> any ScreenFrameSource,
-                    input: any ScreenInputSink, resize: @escaping @Sendable (UInt32, RemoteScreenSize?) -> Bool = { _, _ in false },
+                    input: any ScreenInputSink, wake: @escaping @Sendable (String) -> Void = { _ in }, wakeTimeout: Duration = .seconds(8),
+                    resize: @escaping @Sendable (UInt32, RemoteScreenSize?) -> Bool = { _, _ in false },
                     iceServers: @escaping @Sendable () -> [RemoteScreenIceServer] = { [] },
                     viewerChanged: @escaping @Sendable (Viewer?) -> Void = { _ in },
                     screenPermissionMissing: @escaping @Sendable () -> Void = {}, log: @escaping @Sendable (String) -> Void = { _ in },
@@ -66,6 +71,8 @@ public final class ScreenHostService: @unchecked Sendable {
             self.bounds = bounds
             self.makeSource = makeSource
             self.input = input
+            self.wake = wake
+            self.wakeTimeout = wakeTimeout
             self.resize = resize
             self.iceServers = iceServers
             self.viewerChanged = viewerChanged
@@ -95,6 +102,10 @@ public final class ScreenHostService: @unchecked Sendable {
         let sink: ScreenFrameSink
         var source: any ScreenFrameSource
         var display: RemoteScreenDisplay
+        /// The one being shown or about to be, while its capture starts.
+        var showing: RemoteScreenDisplay
+        /// macOS stopped listing it.
+        var displayGone = false
         var bounds: CGRect
         var canControl: Bool
         var missing: [RemoteScreenPermission]
@@ -115,6 +126,7 @@ public final class ScreenHostService: @unchecked Sendable {
             self.sink = sink
             self.source = source
             self.display = display
+            showing = display
             self.bounds = bounds
             self.canControl = canControl
             self.missing = missing
@@ -183,6 +195,24 @@ public final class ScreenHostService: @unchecked Sendable {
         }
     }
 
+    /// macOS added, removed or changed a display: the viewer keeps seeing the one they had, as it is now, or the
+    /// main one when theirs is gone.
+    public func displaysChanged() {
+        // Read now, not in the queue: off and on again would look there as if nothing had happened.
+        let displays = env.status().displays
+        queue.async { [weak self] in
+            guard let self, let session = lock.withLock({ self.session }) else { return }
+            guard let same = displays.first(where: { $0.id == session.showing.id }) else {
+                // Its capture ended with it, even if it comes back just as it was.
+                session.displayGone = true
+                if let other = displays.first(where: \.main) ?? displays.first { show(other.id, session) }
+                return
+            }
+            guard session.displayGone || same.size != session.showing.size || same.scale != session.showing.scale else { return }
+            show(same.id, session)
+        }
+    }
+
     // MARK: - Requests
 
     private func status() -> RemoteScreenStatus {
@@ -213,7 +243,7 @@ public final class ScreenHostService: @unchecked Sendable {
             env.log("\(request.clientName) displaces \(previous.clientName)")
             await end(sessionId: previous.sessionId, reason: "displaced")
         }
-        let current = env.status()
+        let current = await wakeDisplays(for: request.clientName)
         guard let display = current.displays.first(where: \.main) ?? current.displays.first,
               let bounds = env.bounds(display.id) else {
             throw RemoteScreenError(.noDisplay, "This Mac has no display to share.")
@@ -269,6 +299,21 @@ public final class ScreenHostService: @unchecked Sendable {
         }
         return RemoteScreenConnectResponse(sessionId: id, answerSdp: answer, display: display,
                                            canControl: current.permissions.accessibility, missing: missing)
+    }
+
+    /// The displays as they are, turned on first when the Mac lists none: asleep after a while without use, a
+    /// monitor isn't there until something wakes it.
+    private func wakeDisplays(for clientName: String) async -> (displays: [RemoteScreenDisplay], permissions: RemoteScreenPermissions) {
+        var current = env.status()
+        guard current.displays.isEmpty else { return current }
+        env.log("no display is on; waking them for \(clientName)")
+        env.wake(clientName)
+        let deadline = ContinuousClock.now + env.wakeTimeout
+        while current.displays.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+            current = env.status()
+        }
+        return current
     }
 
     // MARK: - Session
@@ -399,6 +444,8 @@ public final class ScreenHostService: @unchecked Sendable {
             reply(.notice(code: "no_display", message: "That display isn't connected anymore."), session)
             return
         }
+        session.showing = display
+        session.displayGone = false
         let id = session.viewer.sessionId
         let old = session.source
         let next = env.makeSource()

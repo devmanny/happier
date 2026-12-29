@@ -156,10 +156,15 @@ final class DisplayAwake: @unchecked Sendable {
     private let lock = NSLock()
     private var assertion: IOPMAssertionID = 0
 
+    /// Turns the displays on, as someone touching the keyboard would.
+    static func wake(for viewer: String) {
+        var activity: IOPMAssertionID = 0
+        IOPMAssertionDeclareUserActivity("Happier Screen: \(viewer) connected" as CFString, kIOPMUserActiveLocal, &activity)
+    }
+
     func hold(for viewer: String) {
         lock.withLock {
-            var activity: IOPMAssertionID = 0
-            IOPMAssertionDeclareUserActivity("Happier Screen: \(viewer) connected" as CFString, kIOPMUserActiveLocal, &activity)
+            Self.wake(for: viewer)
             guard assertion == 0 else { return }
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                         "Happier Screen: \(viewer) is viewing this Mac" as CFString, &assertion)
