@@ -164,20 +164,9 @@ struct AutoReadCursorTests {
         // What's only for the record isn't read, unless it's the one you chose.
         #expect(ids(from: "m1") == ["m1", "m2"])
         #expect(ids(from: "n") == ["n", "m2"])
-        // Said on the way to an answer: folded in the conversation, so not in the recap either, unless it's
-        // where you start.
-        let turn = [user("u1"), agent("w1", "Looking."), agent("w2", "Still looking."), agent("m1", "Found it."), user("u2"), agent("w3", "Going."), agent("m2", "Gone.")]
-        #expect(ReadAloudQueue.recap(of: turn, from: "u1", lastComesLater: false).map(\.id) == ["m1", "m2"])
-        #expect(ReadAloudQueue.recap(of: turn, from: "w2", lastComesLater: false).map(\.id) == ["w2", "m1", "m2"])
-        #expect(ReadAloudQueue.recap(of: turn, from: "u1", working: true, lastComesLater: false).map(\.id) == ["m1", "w3", "m2"])
-        // From yours, what it answered; from the last one, only that.
-        #expect(ids(from: "u2") == ["m2"])
-        #expect(ids(from: "m2") == ["m2"])
-        #expect(ids(from: "gone").isEmpty)
-        let growing = Array(items.dropLast())
-        // Auto read brings the one still being written once it's whole.
-        #expect(ReadAloudQueue.recap(of: growing, from: "m1", lastComesLater: true).map(\.text) == ["First."])
-        #expect(ReadAloudQueue.recap(of: growing, from: "m1", lastComesLater: false).map(\.text) == ["First.", "Second."])
+        // What it said on the way to an answer is in the conversation, so it's in the recap too.
+        let turn = [user("u1"), agent("w1", "Looking."), agent("m1", "Found it."), user("u2"), agent("w2", "Going."), agent("m2", "Gone.")]
+        #expect(ReadAloudQueue.recap(of: turn, from: "u1", lastComesLater: false).map(\.id) == ["w1", "m1", "w2", "m2"])
     }
 
     @Test func whatArrivesDuringARecapIsReadAfterIt() {

@@ -1,8 +1,8 @@
 import HappierKit
 import SwiftUI
 
-/// The agent's work folded into a single line ("Worked for 3m 12s"); tap to see every step, and what it said
-/// on the way to its answer. While it runs, the step in progress.
+/// The agent's steps between two messages folded into a single line ("Worked for 3m 12s ·
+/// 14 steps"); tap to see every step. While they run it shows the step in progress.
 struct WorkRow: View {
     let steps: [ChatItem]
     let inProgress: Bool
@@ -31,10 +31,16 @@ struct WorkRow: View {
                         Image(systemName: "checkmark.circle")
                             .font(.caption)
                     }
-                    Text(inProgress && !expanded ? steps.last.map(Self.summary) ?? headline : headline)
+                    Text(headline)
                         .font(.caption.weight(.medium))
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                    if inProgress, !expanded, let current = steps.last.map(Self.summary) {
+                        Text(current)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     DisclosureChevron(expanded: expanded)
                     Spacer(minLength: 4)
                     if failed {
@@ -74,11 +80,12 @@ struct WorkRow: View {
     }
 
     private var headline: String {
-        if inProgress { return String(localized: "Working") }
+        let count = steps.count == 1 ? String(localized: "1 step") : String(localized: "\(steps.count) steps")
+        if inProgress { return String(localized: "Working · \(count)") }
         let seconds = ChatRow.workDuration(steps: steps, startedAt: startedAt, endedAt: endedAt)
-        guard seconds >= 1 else { return String(localized: "Worked") }
+        guard seconds >= 1 else { return String(localized: "Worked · \(count)") }
         let duration = Duration.seconds(seconds.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow))
-        return String(localized: "Worked for \(duration)")
+        return String(localized: "Worked for \(duration) · \(count)")
     }
 
     private static func summary(_ step: ChatItem) -> String {

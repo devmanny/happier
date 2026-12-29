@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import HappierKit
 
-/// Turn folding: while the agent works its messages all show, with the steps between them folded; once
-/// it's done, one line for the work and its answer (Manny, Dec 2026: the conversation had become noisy).
+/// Turn folding: all the agent says shows, while it works and once it's done, with the steps between its
+/// messages folded into a line each. For a day a finished turn was one line and its answer, and Manny asked for
+/// it back: how the agent got there must always be in sight (29 Dec 2026).
 @Suite struct TurnFoldingTests {
     private func tool(_ id: String, pending: Bool = false, at t: Double = 0) -> ChatItem {
         .toolCall(ToolCall(id: id, itemId: "i-\(id)", name: "Bash", input: .null, title: nil, state: .completed, result: nil,
@@ -31,15 +32,15 @@ import Testing
         }
     }
 
-    @Test func aFinishedTurnIsItsWorkInOneLineAndItsAnswer() {
+    @Test func aFinishedTurnStillShowsAllItSaidOnTheWay() {
         let items = [user("q"), text("plan", thinking: true), text("narration"), tool("1"), tool("2"), text("answer"), user("q2"), text("short")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work4", "text:answer", "user:q2", "text:short"])
-        // Still running, all it says shows; and what's folded opens in the same place it had.
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "text:narration", "work2", "text:answer", "user:q2", "text:short"])
+        // Finishing takes nothing away from what was in view while it ran.
         let running = ChatRow.rows(from: Array(items.prefix(5)), working: true)
         #expect(shape(running) == ["user:q", "work1", "text:narration", "work2…"])
-        #expect(running[1].id == ChatRow.rows(from: items, working: false)[1].id)
-        // What came after the answer is part of the same work.
-        #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), text("answer"), tool("2")], working: false)) == ["user:q", "work2", "text:answer"])
+        #expect(running.map(\.id) == ChatRow.rows(from: items, working: false).prefix(4).map(\.id))
+        // What it did after its answer comes after it.
+        #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), text("answer"), tool("2")], working: false)) == ["user:q", "work1", "text:answer", "work1"])
         #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), tool("2")], working: false)) == ["user:q", "work2"])
     }
 
@@ -49,9 +50,9 @@ import Testing
         #expect(ChatRow.rows(from: [], working: true).isEmpty)
     }
 
-    @Test func theAnswerIsNotWhatWasSaidOnlyForTheRecord() {
+    @Test func whatWasSaidOnlyForTheRecordShowsToo() {
         let noted = ChatItem.agentText(AgentText(id: "noted", text: "<fyi>\nThe child goes on.", isThinking: false, createdAt: .distantPast))
-        #expect(shape(ChatRow.rows(from: [user("q"), text("answer"), noted], working: false)) == ["user:q", "work1", "text:answer"])
+        #expect(shape(ChatRow.rows(from: [user("q"), text("answer"), noted], working: false)) == ["user:q", "text:answer", "text:noted"])
         #expect(shape(ChatRow.rows(from: [user("q"), noted], working: false)) == ["user:q", "text:noted"])
     }
 
@@ -83,6 +84,9 @@ import Testing
     @Test func whatTheAgentHasToSayAboutThemShows() {
         let items = [notice("n1"), said("a", "The prices are ready."), notice("n2"), tool("1"), said("b", "<fyi>\nNoted.")]
         #expect(shape(ChatRow.rows(from: items, working: false)) == ["updates1", "text:a", "updates3"])
+        // With how it got there.
+        let looked = [notice("n1"), tool("1"), text("narration"), tool("2"), said("a", "The prices are ready.")]
+        #expect(shape(ChatRow.rows(from: looked, working: false)) == ["updates1", "work1", "text:narration", "work1", "text:a"])
         // While it's looking into it, its steps show as always.
         #expect(shape(ChatRow.rows(from: [notice("n1"), tool("1")], working: true)) == ["updates1", "work1…"])
     }
@@ -101,8 +105,9 @@ import Testing
     }
 
     @Test func findsWhatIsFolded() {
-        let rows = ChatRow.rows(from: [user("q"), text("narration"), text("answer"), notice("n1"), said("a", "<fyi>\nNoted.")], working: false)
-        #expect(ChatRow.rowId(showing: "narration", in: rows) == "work:narration")
+        let rows = ChatRow.rows(from: [user("q"), text("plan", thinking: true), text("narration"), text("answer"), notice("n1"), said("a", "<fyi>\nNoted.")], working: false)
+        #expect(ChatRow.rowId(showing: "plan", in: rows) == "work:plan")
+        #expect(ChatRow.rowId(showing: "narration", in: rows) == "narration")
         #expect(ChatRow.rowId(showing: "answer", in: rows) == "answer")
         #expect(ChatRow.rowId(showing: "a", in: rows) == rows.last?.id)
         #expect(ChatRow.rowId(showing: "gone", in: rows) == nil)
@@ -121,7 +126,7 @@ import Testing
             .event(TranscriptEvent(id: kind, kind: kind, data: ["message": "Model changed to Opus 5.5", "text": "/mcp"], createdAt: .distantPast))
         }
         let items = [user("q"), tool("1"), event("runtime-config-outcome"), tool("2"), event("local-command"), text("done")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work2", "event", "event", "text:done"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "event", "work1", "event", "text:done"])
         // Other events (a ready, a switch) still fold with the steps.
         #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), event("switch"), text("done")], working: false)) == ["user:q", "work2", "text:done"])
     }
@@ -145,7 +150,7 @@ import Testing
             title: nil, state: .completed, result: ["answers": ["Where?": ["Calendar"]]],
             permission: nil, createdAt: .distantPast))
         let items = [tool("before"), question, tool("after"), text("done")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["work2", "tool:question", "text:done"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["work1", "tool:question", "work1", "text:done"])
         #expect(shape(ChatRow.groupTools(items)) == ["tool:before", "tool:question", "tool:after", "text:done"])
     }
 
@@ -156,7 +161,7 @@ import Testing
                                title: nil, state: state, result: nil, permission: nil, createdAt: .distantPast))
         }
         let items = [user("q"), tool("1"), sendFile("file", state: .completed), tool("2"), text("done")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work2", "tool:file", "text:done"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "tool:file", "work1", "text:done"])
         // Mid-turn, the steps before it are done; only the ones after it are in progress.
         #expect(shape(ChatRow.rows(from: Array(items.prefix(4)), working: true)) == ["user:q", "work1", "tool:file", "work1…"])
         // A send that failed delivered nothing: it folds as a failed step.

@@ -1,13 +1,14 @@
 import Foundation
 
-/// A rendered transcript row. While the agent works, all it says shows, with the steps between its messages
-/// (thinking, tools, events) folded into one `.work` line each. Once it's done, the whole turn is one `.work`
-/// line and its answer, and what other sessions reported meanwhile is one `.updates` line. Inside an expanded
-/// `.work`, consecutive tools collapse into `.tools`.
+/// A rendered transcript row. All the agent says shows, while it works and once it's done, with the steps
+/// between its messages (thinking, tools, events) folded into one `.work` line each: how it got there is always
+/// in sight (Manny, 29 Dec 2026, after a day of finished turns folded into one line). What other sessions
+/// reported, when the agent had nothing to say about it, is one `.updates` line. Inside an expanded `.work`,
+/// consecutive tools collapse into `.tools`.
 public enum ChatRow: Identifiable, Sendable, Equatable {
     case item(ChatItem)
-    /// Folded steps, and what was said on the way to the answer. Identified by its first step so expansion
-    /// survives the run growing.
+    /// Folded steps between two messages. Identified by its first step so expansion survives the
+    /// run growing.
     case work(steps: [ChatItem], id: String, inProgress: Bool)
     /// Consecutive tool calls (only inside an expanded `.work`).
     case tools([ToolCall], id: String)
@@ -32,8 +33,8 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
         }
     }
 
-    /// The conversation's rows. `working` means the latest turn is still running: all of it shows, and its
-    /// latest steps are in progress.
+    /// The conversation's rows. `working` means the latest turn is still running, so its latest steps are in
+    /// progress.
     public static func rows(from items: [ChatItem], working: Bool) -> [ChatRow] {
         // What the user or another session said, and the agent's turn after it.
         var blocks: [(said: ChatItem?, turn: ArraySlice<ChatItem>)] = []
@@ -68,22 +69,21 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             let isRunning = working && index == blocks.count - 1
             guard let said = block.said, said.isUpdate else {
                 if let said = block.said { rows.append(.item(said)) }
-                rows += isRunning ? running(block.turn) : finished(block.turn)
+                rows += turn(block.turn, running: isRunning)
                 continue
             }
-            if isRunning {
+            let answer = answer(of: block.turn).flatMap { at in
+                if case .agentText(let text) = block.turn[at], !repeated.contains(index), !FYIMark.isOn(text.text) { at } else { nil }
+            }
+            if isRunning || answer != nil {
                 gather([said])
-                rows += running(block.turn)
+                rows += turn(block.turn, running: isRunning)
                 continue
             }
-            let answer = answer(of: block.turn)
-            let shown = block.turn.indices.filter { at in
-                guard at == answer else { return block.turn[at].staysVisible || block.turn[at].isSentFile }
-                guard case .agentText(let text) = block.turn[at] else { return true }
-                return !repeated.contains(index) && !FYIMark.isOn(text.text)
-            }
-            gather([said] + block.turn.indices.filter { !shown.contains($0) }.map { block.turn[$0] })
-            rows += shown.map { .item(block.turn[$0]) }
+            // Nothing to tell the user: what it looked at goes with the report.
+            let shown = block.turn.filter { $0.staysVisible || $0.isSentFile }
+            gather([said] + block.turn.filter { !($0.staysVisible || $0.isSentFile) })
+            rows += shown.map(ChatRow.item)
         }
         return rows
     }
@@ -97,28 +97,8 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
         return turn.lastIndex { text($0).map { !FYIMark.isOn($0) } ?? false } ?? turn.lastIndex { text($0) != nil }
     }
 
-    /// One line for all the work, where it began, and what stays in the conversation.
-    private static func finished(_ turn: ArraySlice<ChatItem>) -> [ChatRow] {
-        let answer = answer(of: turn)
-        var rows: [ChatRow] = []
-        var steps: [ChatItem] = []
-        var place: Int?
-        for index in turn.indices {
-            let item = turn[index]
-            if index == answer || item.staysVisible || item.isSentFile {
-                rows.append(.item(item))
-            } else {
-                place = place ?? rows.count
-                steps.append(item)
-            }
-        }
-        // After the answer there's nothing to look forward to: what it did then is part of the same work.
-        if let place { rows.insert(.work(steps: steps, id: "work:\(steps[0].id)", inProgress: false), at: min(place, rows.lastIndex { $0.isAnswer } ?? place)) }
-        return rows
-    }
-
     /// All it says, and the steps in between.
-    private static func running(_ turn: ArraySlice<ChatItem>) -> [ChatRow] {
+    private static func turn(_ turn: ArraySlice<ChatItem>, running: Bool) -> [ChatRow] {
         var rows: [ChatRow] = []
         var run: [ChatItem] = []
         func fold(inProgress: Bool) {
@@ -135,17 +115,15 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             } else if item.staysVisible {
                 // Questions keep their place after answering; other approvals stay visible
                 // while waiting. The steps before them keep folding in place.
-                fold(inProgress: index > (lastMessage ?? -1))
+                fold(inProgress: running && index > (lastMessage ?? -1))
                 rows.append(.item(item))
             } else {
                 run.append(item)
             }
         }
-        fold(inProgress: true)
+        fold(inProgress: running)
         return rows
     }
-
-    private var isAnswer: Bool { if case .item(.agentText) = self { true } else { false } }
 
     /// The row where a transcript item is, folded or not.
     public static func rowId(showing itemId: String, in rows: [ChatRow]) -> String? {
