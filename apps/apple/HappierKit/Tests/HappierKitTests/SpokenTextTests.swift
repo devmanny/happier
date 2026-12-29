@@ -73,6 +73,22 @@ import Testing
         #expect(SpokenText.from(markdown: "PR: https://x.dev/pull/30") == "PR: https://x.dev/pull/30")
     }
 
+    /// The same goes for ids, hashes and long numbers (Manny, Dec 2026): the word before says what they are.
+    @Test(arguments: [
+        ("El commit `dafb7d0d43b` ya está.", ["El commit ya está."]),
+        ("La sesión cmxy8dznn6ttoo6019v19ec86 (3baf87c1-de1f-492b-8549-eeaca7f43d74) falló.", ["La sesión falló."]),
+        ("Son 49a3fe414f0, 4862837dbd1 y listo.", ["Son, y listo."]),
+        ("ID: cmxy8dznn6ttoo6019v19ec86\n\ncmxy8dznn6ttoo6019v19ec86.\n\nVersión 202612272321.", ["ID:", "Versión."]),
+        // Words with numbers, sizes, prices and phone numbers aren't codes.
+        ("Cupón FALL140 en python3, 1920x1080, 1,250,000 pesos.", ["Cupón FALL140 en python3, 1920x1080, 1,250,000 pesos."]),
+        ("Llama al 5512345678 del iPhone19,7 a las 10:42.", ["Llama al 5512345678 del iPhone19,7 a las 10:42."]),
+        ("La fachada del Decadente quedó.", ["La fachada del Decadente quedó."]),
+    ])
+    func codesAreNotReadOut(markdown: String, spoken: [String]) {
+        #expect(SpokenText.sentences(markdown: markdown) == spoken)
+        #expect(!SpokenText.from(markdown: markdown).isEmpty)
+    }
+
     @Test func speedStepsUpAndDownWithinRange() {
         // Fine steps around the normal pace.
         #expect(SpeechRate.faster(1) == 1.1)

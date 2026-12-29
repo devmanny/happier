@@ -9,10 +9,10 @@ public enum SpokenText {
         from(segments: MarkdownSegments.parse(markdown), clean: plain)
     }
 
-    /// The same text to be read aloud, without its links' addresses, in sentences: the steps "back" and
-    /// "forward" move between. Every line is its own step too (a heading, a list item).
+    /// The same text to be read aloud, without its links' addresses or codes, in sentences: the steps
+    /// "back" and "forward" move between. Every line is its own step too (a heading, a list item).
     public static func sentences(markdown: String) -> [String] {
-        from(segments: MarkdownSegments.parse(markdown), clean: { withoutLinks(plain($0)) }).split(separator: "\n").flatMap { line -> [String] in
+        from(segments: MarkdownSegments.parse(markdown), clean: { sayable(plain($0)) }).split(separator: "\n").flatMap { line -> [String] in
             let line = String(line)
             let tokenizer = NLTokenizer(unit: .sentence)
             tokenizer.string = line
@@ -78,12 +78,19 @@ public enum SpokenText {
     /// so is `Node.js/Bun`: hence the list. The punctuation after it isn't its own.
     private static let link = #"(?<![\w@./-])(?i:[a-z][a-z0-9+.-]*://|www\.|(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|cloud|mx|me|co|gov|edu|us|es|info|to|ly|be|gg|so)(?::\d+)?/)[^\s<>"“”«»]*[^\s<>"“”«».,;:!?…)\]]"#
 
-    /// Addresses sound like random words and numbers (Manny, Dec 2026). One that's an extra (alone, after a
-    /// colon, in parentheses) goes without a word; one the sentence needs is a "link", in any language.
-    private static func withoutLinks(_ line: String) -> String {
+    /// An id, a hash or a very long number: a UUID, letters and digits that take turns, a hexadecimal word
+    /// with both, or eleven digits. `FALL140`, `1920x1080` and a phone number are words.
+    private static let code = #"(?<![\p{L}\p{N}])(?:(?i:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})|(?=[A-Za-z0-9]{8})(?:(?:[A-Za-z]+\d+){2}|(?:\d+[A-Za-z]+){2})[A-Za-z0-9]*|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,}|\d{11,})(?![\p{L}\p{N}])"#
+
+    /// Addresses and codes sound like random words and numbers (Manny, Dec 2026). A link that's an extra
+    /// (alone, after a colon, in parentheses) goes without a word; one the sentence needs is a "link", in
+    /// any language. A code always goes: the word before it says what it is ("the commit").
+    private static func sayable(_ line: String) -> String {
         let extra = #"\s*[(\[]\s*\#(link)\s*[)\]]|(?:^|\s*[:—–])\s*\#(link)(?=\s*(?:[.,;!?]|$))"#
         let text = line.replacingOccurrences(of: extra, with: "", options: .regularExpression)
             .replacingOccurrences(of: link, with: "link", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*[(\[]\s*\#(code)\s*[)\]]|\s*\#(code)"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
         // Only its full stop was left.
         return text.contains { !$0.isWhitespace && !$0.isPunctuation } ? text : ""
     }
