@@ -570,6 +570,7 @@ struct SessionListView: View {
             CollapsibleListSection(verbatim: folder.title, key: "folder.\(folder.id)", count: Self.flatten(folder.nodes).count, drawer: isDrawer) {
                 outline(folder.nodes)
             }
+            .machineMark(folder.nodes.first?.item)
             .sessionActivity(activity(folder.nodes))
             .acceptsSessions { place($0, in: .list) }
         }
@@ -661,6 +662,7 @@ struct SessionListView: View {
                         if node.item.archivedAt != nil { archivedRow(node.item) } else { row(node.item) }
                     }
                 }
+                .machineMark(folder.nodes.first?.item)
                 .sessionActivity(activity(folder.nodes))
             }
         } else {
@@ -1374,12 +1376,15 @@ struct SessionRow: View, Equatable {
                         .opacity(fade)
                 }
                 HStack(spacing: 6) {
-                    // Left, where it works (the folder's own name); right, who works there:
-                    // the agent it works as, by the model it runs on.
-                    Text(session.listPlace)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    // Left, where it works (its computer and the folder's own name); right, who works
+                    // there: the agent it works as, by the model it runs on.
+                    HStack(spacing: 3) {
+                        MachineMark(session: session)
+                        Text(session.listPlace)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 0)
                     if let agent = session.agentIdentity?.name {
                         Text(agent)
@@ -1659,6 +1664,8 @@ struct CollapsibleListSection<Content: View, Accessory: View>: View {
     private let accessory: Accessory
     /// How many of its sessions work and need you, at a date (`sessionActivity`).
     private var activity: ((Date) -> SessionSidebar.Activity)?
+    /// A session of the folder it's named after, for its computer's icon (`machineMark`).
+    private var folderSession: Session?
     /// A session row dropped on the title (`acceptsSessions`); true when it moved.
     private var dropSession: (([String]) -> Bool)?
     @AppStorage private var collapsed: Bool
@@ -1700,7 +1707,10 @@ struct CollapsibleListSection<Content: View, Accessory: View>: View {
                     withAnimation(.smooth(duration: 0.25)) { collapsed.toggle() }
                 } label: {
                     HStack(spacing: 6) {
-                        title.lineLimit(1)
+                        HStack(spacing: 4) {
+                            if let folderSession { MachineMark(session: folderSession) }
+                            title.lineLimit(1)
+                        }
                         if drawer {
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.bold))
@@ -1747,6 +1757,13 @@ struct CollapsibleListSection<Content: View, Accessory: View>: View {
     func sessionActivity(_ activity: @escaping (Date) -> SessionSidebar.Activity) -> Self {
         var section = self
         section.activity = activity
+        return section
+    }
+
+    /// Shows before the title the computer its folder is on (`SessionSidebar.folders` keeps them apart).
+    func machineMark(_ session: Session?) -> Self {
+        var section = self
+        section.folderSession = session
         return section
     }
 

@@ -66,10 +66,11 @@ struct MachinesView: View {
 private struct MachineRow: View {
     let machine: Machine
     let online: Bool
+    @Environment(HappierStore.self) private var store
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: machine.platform == "darwin" ? "laptopcomputer" : "desktopcomputer")
+            Image(systemName: store.machineIcon(machine.id, host: machine.host).rawValue)
                 .font(.title3)
                 .foregroundStyle(online ? Color.accentColor : .secondary)
                 .frame(width: 28)
@@ -195,6 +196,14 @@ private struct MachineDetailView: View {
             }
 
             Section {
+                iconPicker(machine)
+            } header: {
+                Text("Icon")
+            } footer: {
+                Text("Shown before the folder of every session on this computer, on all your devices.")
+            }
+
+            Section {
                 LabeledContent("Daemon") {
                     Text(daemonStatus(machine, online: online))
                 }
@@ -256,6 +265,33 @@ private struct MachineDetailView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func iconPicker(_ machine: Machine) -> some View {
+        let current = store.machineIcon(machine.id, host: machine.host)
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
+            ForEach(MachineIcon.allCases, id: \.self) { icon in
+                Button {
+                    AppHaptics.selection()
+                    Task { await store.updateAccountSettings { $0.delta(machineIcon: icon, for: machine.id) } }
+                } label: {
+                    Image(systemName: icon.rawValue)
+                        .font(.body)
+                        .foregroundStyle(icon == current ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(icon == current ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.quaternary), in: .rect(cornerRadius: 10))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(icon.name))
+                .accessibilityAddTraits(icon == current ? .isSelected : [])
+                .help(Text(icon.name))
+            }
+        }
+        .padding(.vertical, 4)
+        // Kept in the account's settings: nothing to change until they're here.
+        .disabled(store.accountSettings == nil)
+        .accessibilityIdentifier("machine-icon")
     }
 
     @ViewBuilder

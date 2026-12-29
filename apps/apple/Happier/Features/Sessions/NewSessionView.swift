@@ -582,7 +582,7 @@ struct NewSessionView: View {
             }
         } label: {
             chip {
-                Image(systemName: "desktopcomputer")
+                Image(systemName: store.machineIcon(machineId, host: machine?.host).rawValue)
                 Text(machine?.name ?? String(localized: "Machine")).lineLimit(1)
             }
         }

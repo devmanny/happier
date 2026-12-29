@@ -593,6 +593,62 @@ extension HappierStore {
     }
 }
 
+extension MachineIcon {
+    var name: LocalizedStringKey {
+        switch self {
+        case .macMini: "Mac mini"
+        case .macStudio: "Mac Studio"
+        case .laptop: "Laptop"
+        case .desktop: "Desktop Computer"
+        case .macPro: "Mac Pro"
+        case .server: "Server"
+        case .house: "House"
+        case .building: "Building"
+        case .briefcase: "Briefcase"
+        case .cloud: "Cloud"
+        case .bolt: "Bolt"
+        case .star: "Star"
+        case .heart: "Heart"
+        case .leaf: "Leaf"
+        case .flame: "Flame"
+        case .moon: "Moon"
+        case .hare: "Hare"
+        case .crown: "Crown"
+        }
+    }
+}
+
+extension HappierStore {
+    /// The computer's icon: the one the user picked, else the one its host name suggests.
+    func machineIcon(_ machineId: String?, host: String?) -> MachineIcon {
+        machineId.flatMap { accountSettings?.machineIcon(for: $0) } ?? MachineIcon(host: host)
+    }
+
+    /// The icon of the computer this session runs on; nil when it says none.
+    func machineIcon(of session: Session) -> MachineIcon? {
+        session.machineId == nil && session.host == nil ? nil : machineIcon(session.machineId, host: session.host)
+    }
+}
+
+/// On which computer a session runs, small, before its folder's name (Manny's ask, Dec 2026).
+struct MachineMark: View {
+    let session: Session
+    @Environment(HappierStore.self) private var store
+    /// The same width for every icon, so the folders' names line up.
+    @ScaledMetric(relativeTo: .caption2) private var width = 14.0
+
+    var body: some View {
+        if let icon = store.machineIcon(of: session) {
+            Image(systemName: icon.rawValue)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: width)
+                .accessibilityLabel(Text(session.host ?? String(localized: "Machine")))
+                .help(Text(session.host ?? ""))
+        }
+    }
+}
+
 /// "Folder Color": the project's color for every session in it, synced across devices.
 struct FolderColorMenu: View {
     let path: String
