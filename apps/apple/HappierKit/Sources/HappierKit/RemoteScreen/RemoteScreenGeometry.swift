@@ -83,6 +83,13 @@ public struct RemoteScreenGeometry: Equatable, Sendable {
         return CGSize(width: delta.width * screenSize.width / content.width, height: delta.height * screenSize.height / content.height)
     }
 
+    /// Where a scroll meant for the window in use lands: at the pointer when it's over that window (a list, a
+    /// sidebar of it), else in the middle of it. In the Mac's points.
+    public static func scrollPoint(pointer: CGPoint, window: CGRect?) -> CGPoint {
+        guard let window, !window.isEmpty, !window.contains(pointer) else { return pointer }
+        return CGPoint(x: window.midX, y: window.midY)
+    }
+
     /// Zooms by `factor` keeping the display point under `anchor` where it is.
     public mutating func zoom(by factor: CGFloat, around anchor: CGPoint) {
         guard factor.isFinite, factor > 0 else { return }

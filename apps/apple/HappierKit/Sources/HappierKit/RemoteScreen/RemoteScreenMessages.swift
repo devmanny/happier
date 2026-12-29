@@ -167,16 +167,17 @@ public enum RemoteScreenControlMessage: Equatable, Sendable {
 /// Messages on the `puntero` channel; points from 0 to 1 over the shared display.
 public enum RemoteScreenPointerMessage: Equatable, Sendable {
     case move(CGPoint)
-    /// `dx`, `dy` in points of the Mac's display; positive `dy` scrolls up (content moves down).
-    case scroll(dx: Double, dy: Double, at: CGPoint)
+    /// `dx`, `dy` in points of the Mac's display; positive `dy` scrolls up (content moves down). `inFocus`:
+    /// for the window in use even if the point is outside it. An older helper scrolls what's at the point.
+    case scroll(dx: Double, dy: Double, at: CGPoint, inFocus: Bool = false)
 
     static let maxScroll = 10_000.0
 
     public func encoded() -> Data {
         let json: JSONValue = switch self {
         case .move(let point): ["t": "move", "x": .number(Double(point.x)), "y": .number(Double(point.y))]
-        case .scroll(let dx, let dy, let point):
-            ["t": "scroll", "dx": .number(dx), "dy": .number(dy), "x": .number(Double(point.x)), "y": .number(Double(point.y))]
+        case .scroll(let dx, let dy, let point, let inFocus):
+            ["t": "scroll", "dx": .number(dx), "dy": .number(dy), "x": .number(Double(point.x)), "y": .number(Double(point.y)), "focus": .bool(inFocus)]
         }
         return (try? json.encoded()) ?? Data("{}".utf8)
     }
@@ -190,7 +191,8 @@ public enum RemoteScreenPointerMessage: Equatable, Sendable {
             self = .move(try fields.point())
         case "scroll":
             let clamp = { (value: Double) in min(max(value, -Self.maxScroll), Self.maxScroll) }
-            self = .scroll(dx: clamp(try fields.number("dx")), dy: clamp(try fields.number("dy")), at: try fields.point())
+            self = .scroll(dx: clamp(try fields.number("dx")), dy: clamp(try fields.number("dy")), at: try fields.point(),
+                           inFocus: json["focus"]?.boolValue ?? false)
         case let other:
             throw RemoteScreenError(.invalidRequest, "Unknown pointer message \(other)")
         }

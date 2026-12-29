@@ -16,7 +16,8 @@ public protocol ScreenFrameSource: AnyObject, Sendable {
 public protocol ScreenInputSink: AnyObject, Sendable {
     func move(to point: CGPoint, dragging button: RemoteScreenMouseButton?)
     func button(_ button: RemoteScreenMouseButton, down: Bool, at point: CGPoint, clicks: Int, modifiers: RemoteScreenModifiers)
-    func scroll(dx: Double, dy: Double, at point: CGPoint)
+    /// `inFocus`: for the window in use, even if the point is outside it.
+    func scroll(dx: Double, dy: Double, at point: CGPoint, inFocus: Bool)
     func key(_ code: UInt16, down: Bool, modifiers: RemoteScreenModifiers)
     func type(_ text: String)
     func setClipboard(_ text: String)
@@ -370,8 +371,8 @@ public final class ScreenHostService: @unchecked Sendable {
         switch message {
         case .move(let point):
             env.input.move(to: RemoteScreenGeometry.displayPoint(point, in: session.bounds), dragging: session.pressed.heldButton)
-        case .scroll(let dx, let dy, let point):
-            env.input.scroll(dx: dx, dy: dy, at: RemoteScreenGeometry.displayPoint(point, in: session.bounds))
+        case .scroll(let dx, let dy, let point, let inFocus):
+            env.input.scroll(dx: dx, dy: dy, at: RemoteScreenGeometry.displayPoint(point, in: session.bounds), inFocus: inFocus)
         }
     }
 
