@@ -147,6 +147,58 @@ struct ScreenLoopbackTests {
         try await until("the Mac gets its own back") { rig.resizes == [small, nil, small, nil] }
     }
 
+    /// A monitor turned off after ten minutes isn't a Mac without one (Manny's Studio, 29 Dec 2026): macOS leaves
+    /// it out of its list until something wakes it.
+    @Test func aSleepingDisplayIsWokenForWhoeverArrives() async throws {
+        let rig = Rig(display: Self.ultrawide, shown: [])
+        rig.onWake = { rig in
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                rig.show([Self.ultrawide])
+            }
+        }
+        let viewer = await rig.viewer(named: "iPhone")
+        let response = try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 956, h: 440, scale: 3), through: rig.connect)
+        #expect(response.display == Self.ultrawide)
+        #expect(rig.wakes == ["iPhone"])
+        viewer.session.close()
+    }
+
+    @Test func aMacWithNoDisplayAtAllSaysSoAfterTryingToWakeIt() async throws {
+        let rig = Rig(display: Self.ultrawide, shown: [])
+        let viewer = await rig.viewer(named: "iPhone")
+        await #expect(throws: RemoteScreenError.self) {
+            try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 956, h: 440, scale: 3), through: rig.connect)
+        }
+        #expect(rig.wakes == ["iPhone"] && rig.host.viewer == nil)
+    }
+
+    /// While a monitor comes on, macOS may stand in a display of its own for a moment; and one can be unplugged
+    /// or turned off with someone watching.
+    @Test func thePictureFollowsTheDisplaysAsTheyComeAndGo() async throws {
+        let standIn = RemoteScreenDisplay(id: 1, name: "Stand-in", width: 1920, height: 1080, scale: 1, main: true)
+        let rig = Rig(display: Self.ultrawide, shown: [standIn])
+        let viewer = await rig.viewer(named: "iPhone")
+        let response = try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 956, h: 440, scale: 3), through: rig.connect)
+        #expect(response.display == standIn)
+        try await until("the link opens") { viewer.session.state == .connected }
+
+        rig.show([Self.ultrawide])
+        try await until("the viewer sees the monitor") { viewer.events.messages.contains(.display(Self.ultrawide)) }
+        viewer.session.send(.button(.left, down: true, at: CGPoint(x: 0.5, y: 0.5), clicks: 1, modifiers: []))
+        viewer.session.send(.button(.left, down: false, at: CGPoint(x: 0.5, y: 0.5), clicks: 1, modifiers: []))
+        try await until("a click lands on it") { rig.input.events.contains(.button(.left, down: true, at: CGPoint(x: 1720, y: 720), clicks: 1)) }
+        #expect(rig.sources.count == 2)
+
+        // Nothing changed: the picture isn't started again.
+        rig.host.displaysChanged()
+        // Off and on again, the same one: what was capturing it stopped with it.
+        rig.show([])
+        rig.show([Self.ultrawide])
+        try await until("the picture comes back") { rig.sources.count == 3 }
+        viewer.session.close()
+    }
+
     @Test func aSizeTheDisplayRefusesLeavesEverythingAsItWas() async throws {
         let rig = Rig(display: Self.ultrawide)
         let viewer = await rig.viewer(named: "iPhone")
@@ -293,8 +345,23 @@ private final class Rig: @unchecked Sendable {
     private var _sources: [SyntheticScreen] = []
     private var _viewerChanges: [ScreenHostService.Viewer?] = []
     private var _restarts = 0
-    private var _display: RemoteScreenDisplay
+    private var _shown: [RemoteScreenDisplay]
     private var _resizes: [RemoteScreenSize?] = []
+    private var _wakes: [String] = []
+    private var _onWake: (@Sendable (Rig) -> Void)?
+
+    /// Who the Mac's displays were woken for.
+    var wakes: [String] { lock.withLock { _wakes } }
+    var onWake: (@Sendable (Rig) -> Void)? {
+        get { lock.withLock { _onWake } }
+        set { lock.withLock { _onWake = newValue } }
+    }
+
+    /// The displays macOS lists from now on, as it tells the helper.
+    func show(_ displays: [RemoteScreenDisplay]) {
+        lock.withLock { _shown = displays }
+        host.displaysChanged()
+    }
 
     /// The sizes the Mac's display took, in order (nil: its own again).
     var resizes: [RemoteScreenSize?] { lock.withLock { _resizes } }
@@ -302,35 +369,44 @@ private final class Rig: @unchecked Sendable {
     var viewerChanges: [ScreenHostService.Viewer?] { lock.withLock { _viewerChanges } }
     var restartsAsked: Int { lock.withLock { _restarts } }
 
-    init(display: RemoteScreenDisplay, permissions: RemoteScreenPermissions = .init(screen: true, accessibility: true),
+    /// `shown`: what macOS lists at first, when it isn't just `display`.
+    init(display: RemoteScreenDisplay, shown first: [RemoteScreenDisplay]? = nil,
+         permissions: RemoteScreenPermissions = .init(screen: true, accessibility: true),
          iceServers: @escaping @Sendable () -> [RemoteScreenIceServer] = { [] }) {
         let box = WeakRig()
         let input = RecordingInput()
         self.input = input
-        _display = display
-        let shown: @Sendable () -> RemoteScreenDisplay = { box.rig.map { rig in rig.lock.withLock { rig._display } } ?? display }
+        _shown = first ?? [display]
+        let shown: @Sendable () -> [RemoteScreenDisplay] = { box.rig.map { rig in rig.lock.withLock { rig._shown } } ?? [] }
         host = ScreenHostService(environment: .init(
             hostVersion: "test",
-            status: { ([shown()], permissions) },
-            bounds: { $0 == display.id ? CGRect(origin: .zero, size: shown().size) : nil },
+            status: { (shown(), permissions) },
+            bounds: { id in shown().first { $0.id == id }.map { CGRect(origin: .zero, size: $0.size) } },
             makeSource: {
                 let source = SyntheticScreen()
                 box.rig?.lock.withLock { box.rig?._sources.append(source) }
                 return source
             },
             input: input,
+            wake: { name in
+                guard let rig = box.rig else { return }
+                rig.lock.withLock { rig._wakes.append(name) }
+                rig.onWake?(rig)
+            },
+            wakeTimeout: .seconds(2),
             resize: { _, size in
                 guard let rig = box.rig else { return false }
                 return rig.lock.withLock {
                     if let size, display.sizes?.contains(size) != true { return false }
                     rig._resizes.append(size)
-                    rig._display = display
+                    var next = display
                     if let size {
-                        rig._display.width = Double(size.width)
-                        rig._display.height = Double(size.height)
-                        rig._display.scale = size.retina ? 2 : 1
-                        rig._display.original = .init(width: Int(display.width), height: Int(display.height))
+                        next.width = Double(size.width)
+                        next.height = Double(size.height)
+                        next.scale = size.retina ? 2 : 1
+                        next.original = .init(width: Int(display.width), height: Int(display.height))
                     }
+                    rig._shown = [next]
                     return true
                 }
             },

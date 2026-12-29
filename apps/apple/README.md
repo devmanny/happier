@@ -394,6 +394,11 @@ turns the switch off. The log has what was done and in which app, never what was
 without the relay, a Debug copy signed for distribution (macOS ties the permissions to that signature) opened with
 `--computer-harness <folder>` answers the requests left in that folder (`ComputerHarness`).
 
+**Its displays.** A monitor asleep after a while without use isn't in macOS's list, so a viewer arriving wakes it
+and waits up to 8 seconds for it (`ScreenHostService.wakeDisplays`). While they watch, the picture follows the
+displays as they change (`displaysChanged`): the stand-in macOS may show while a monitor comes on gives way to
+it, and one that's unplugged, to the main one.
+
 **The viewer.** iPad defaults to touch (tap where you click, hold for a right click, hold and move
 to drag, pinch to zoom and then one finger pans), iPhone to trackpad (one finger moves the pointer,
 tap clicks there); two fingers scroll in both, and Settings › Remote Screen changes the default. Dragging
