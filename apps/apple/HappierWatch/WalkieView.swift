@@ -475,20 +475,24 @@ private struct ThreadView: View {
             }
             .buttonStyle(.plain)
         } else {
-            Button { cards.touched(line) } label: {
-                HStack(alignment: .top, spacing: 4) {
-                    Text(SpokenText.from(markdown: line.text))
-                        .foregroundStyle(voice.speakingId == line.id ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(0.85)))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if voice.speakingId == line.id {
-                        Image(systemName: "speaker.wave.2.fill").font(.caption2).foregroundStyle(.blue).symbolEffect(.variableColor.iterative, isActive: !isDimmed)
-                    }
+            HStack(alignment: .top, spacing: 4) {
+                Text(SpokenText.from(markdown: line.text))
+                    .foregroundStyle(voice.speakingId == line.id ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(FYIMark.isOn(line.text) ? 0.5 : 0.85)))
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if voice.speakingId == line.id {
+                    Image(systemName: "speaker.wave.2.fill").font(.caption2).foregroundStyle(.blue).symbolEffect(.variableColor.iterative, isActive: !isDimmed)
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            // Not a button: one also counts the touch that ends a long press.
+            .onTapGesture { cards.touched(line) }
+            .onLongPressGesture { cards.held(line) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
             .accessibilityHint("Reads it aloud")
+            .accessibilityAction { cards.touched(line) }
+            .accessibilityAction(named: "Read from Here") { cards.held(line) }
         }
     }
 }

@@ -57,6 +57,13 @@ describe('buildAssistantMessagePreview', () => {
     expect(preview.options).toEqual([]);
   });
 
+  it('leaves out the mark of a message that is only for the record', () => {
+    for (const raw of ['<fyi>\nThe child goes on.', '\n<FYI/> The child goes on.', '<fyi>\nThe child goes on.\n</fyi>']) {
+      expect(buildAssistantMessagePreview(raw).text).toBe('The child goes on.');
+    }
+    expect(buildAssistantMessagePreview('Use <fyi> here').text).toBe('Use <fyi> here');
+  });
+
   it('returns the options of a complete options block separately', () => {
     const preview = buildAssistantMessagePreview(
       'Which one?\n\n<options>\n  <option>Run the **tests**</option>\n  <option>Ship it</option>\n</options>',

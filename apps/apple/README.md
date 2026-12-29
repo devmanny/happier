@@ -528,7 +528,8 @@ opening the conversation, with yours still waiting for the agent), every 25 s, o
 agent works, owes an answer or is being read. `WalkieWords.main` picks the answer since your last message,
 skipping the short asides after it ("nothing else found"), and the card opens there (`anchorId`). The finger
 moves inside the conversation, never to another one: down to the rest of a long answer, up to older messages,
-which load on the way (`WatchMessage.olderWords`). Touching one reads it aloud, unless the speaker is crossed out.
+which load on the way (`WatchMessage.olderWords`). Touching one reads it aloud, and holding it also reads what the
+agent said after it (`WalkieWords.recap`), unless the speaker is crossed out.
 
 What arrives is read aloud in order (`WalkieHeard`): the speaker has a blue ring while that's on, and touching
 it crosses it out and silences the watch until it's touched again (which reads what's on screen). Closing the
@@ -621,5 +622,13 @@ language is used when text has no detectable language. This applies to both sing
 reading and the continuous conversation queue. Voices remain selectable per language, with
 samples and a preference for installed Enhanced/Premium voices. The list comes from Apple's
 public speech API; availability varies by OS/device, so the app does not assume a particular
-Siri voice is available or exclude one the API exposes. The microphone's ready sound plays
+Siri voice is available or exclude one the API exposes.
+
+A message's menu reads it alone (**Speak**) or with everything the agent said after it (**Read from
+Here**, `ReadAloudQueue.recap`), to catch up. An agent's message whose first line is `<fyi>` is only for the
+record, such as taking note of a child session's report: it's shown dimmed, without the mark, and neither
+Read from Here, auto read nor the watch reads it unless it's the one chosen (`FYIMark`). The base system
+prompt teaches the mark (`HAPPIER_BASE_SYSTEM_PROMPT_FYI_V1`), so sessions started by an older CLI don't use it.
+
+The microphone's ready sound plays
 after recording starts, for both tapping and holding in chat and the new-session assistant.

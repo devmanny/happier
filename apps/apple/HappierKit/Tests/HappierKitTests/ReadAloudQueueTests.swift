@@ -65,7 +65,7 @@ struct ReadAloudQueueTests {
         var queue = ReadAloudQueue()
         _ = queue.enqueue(a)
         _ = queue.enqueue(b)
-        queue.play(c)
+        _ = queue.play([c])
         #expect(queue.current == c)
         #expect(queue.waiting == 0)
         #expect(!queue.hasPrevious)
@@ -147,10 +147,65 @@ struct AutoReadCursorTests {
         #expect(queue.showsPlayer(in: "a", picked: nil, autoRead: "a"))
         #expect(!queue.showsPlayer(in: "b", picked: nil, autoRead: "a"))
         // A message picked by hand in b replaces the queue: the player moves to b.
-        queue.play(.init(id: ReadAloudQueue.pickedId("Hi."), text: "Hi."))
+        _ = queue.play([.init(id: "hi", text: "Hi.", picked: true)])
         #expect(queue.showsPlayer(in: "b", picked: "b", autoRead: "a"))
         #expect(!queue.showsPlayer(in: "a", picked: "b", autoRead: "a"))
         // Picked outside any known conversation: every window shows it, as nothing says whose it is.
         #expect(queue.showsPlayer(in: "a", picked: nil, autoRead: "a"))
+    }
+
+    /// Read from Here: that message and the agent's after it, one after another, to catch up.
+    @Test func readsFromAMessageDown() {
+        let items = [user("u1"), agent("m1", "First."), agent("t", "Hmm", thinking: true), agent("n", "<fyi>\nThe child goes on."),
+                     user("u2"), agent("m2", " Second. "), agent("empty", " ")]
+        func ids(from id: String, laterLast: Bool = false) -> [String] {
+            ReadAloudQueue.recap(of: items, from: id, lastComesLater: laterLast).map(\.id)
+        }
+        // What's only for the record isn't read, unless it's the one you chose.
+        #expect(ids(from: "m1") == ["m1", "m2"])
+        #expect(ids(from: "n") == ["n", "m2"])
+        // From yours, what it answered; from the last one, only that.
+        #expect(ids(from: "u2") == ["m2"])
+        #expect(ids(from: "m2") == ["m2"])
+        #expect(ids(from: "gone").isEmpty)
+        let growing = Array(items.dropLast())
+        // Auto read brings the one still being written once it's whole.
+        #expect(ReadAloudQueue.recap(of: growing, from: "m1", lastComesLater: true).map(\.text) == ["First."])
+        #expect(ReadAloudQueue.recap(of: growing, from: "m1", lastComesLater: false).map(\.text) == ["First.", "Second."])
+    }
+
+    @Test func whatArrivesDuringARecapIsReadAfterIt() {
+        let b = ReadAloudQueue.Block(id: "b", text: "Second."), c = ReadAloudQueue.Block(id: "c", text: "Third.")
+        var queue = ReadAloudQueue()
+        _ = queue.enqueue(c)
+        // It takes the place of what was being read.
+        #expect(queue.play([.init(id: "a", text: "First.", picked: true), .init(id: "b", text: "Second.", picked: true)])?.id == "a")
+        #expect(queue.waiting == 1)
+        #expect(queue.enqueue(b) == nil)
+        #expect(queue.waiting == 1)
+        #expect(queue.enqueue(c) == nil)
+        // The player stays with the conversation being caught up on, then goes to auto read's.
+        #expect(queue.showsPlayer(in: "x", picked: "x", autoRead: "y"))
+        #expect(queue.advance()?.id == "b")
+        #expect(queue.showsPlayer(in: "x", picked: "x", autoRead: "y"))
+        #expect(queue.advance() == c)
+        #expect(queue.showsPlayer(in: "y", picked: "x", autoRead: "y"))
+        #expect(queue.play([]) == nil)
+    }
+
+    @Test func autoReadSkipsWhatIsOnlyForTheRecord() {
+        var cursor = AutoReadCursor(existing: [])
+        let items = [agent("n", "<fyi>\nThe child goes on."), agent("m", "It's done.")]
+        #expect(cursor.take(items, turnActive: false) == [.new(.init(id: "m", text: "It's done."))])
+    }
+
+    @Test func readsFromARoomMessageDown() {
+        func message(_ seq: Int, _ author: AgentRoomMessage.Author, _ text: String) -> AgentRoomMessage {
+            AgentRoomMessage(roomId: "r", seq: seq, at: 0, author: author, text: text, mentions: [])
+        }
+        let ana = AgentRoomMessage.Author.agent(id: "a", name: "Ana", emoji: nil, sessionId: nil)
+        let messages = [message(3, ana, "Third."), message(1, ana, "First."), message(2, .user, "And?"), message(4, ana, "<fyi>\nNoted.")]
+        #expect(ReadAloudQueue.recap(of: messages, from: 1).map(\.text) == ["First.", "Third."])
+        #expect(ReadAloudQueue.recap(of: messages, from: 2).map(\.text) == ["Third."])
     }
 }

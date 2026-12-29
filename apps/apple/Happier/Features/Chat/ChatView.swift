@@ -649,6 +649,10 @@ private struct ChatConversationContent: View, Equatable {
             AppHaptics.selection()
             withAnimation(.smooth) { selected = [id] }
         }
+        rowActions.readFromHere = { id in
+            AppHaptics.light()
+            MessageSpeaker.shared.readFromHere(id, in: sessionId, store: store)
+        }
         rowActions.editInComposer = { text in appendToDraft(text) }
         rowActions.editFromHere = { message, text in
             // A question SwiftUI couldn't show (a sheet was up) is still set and would keep the

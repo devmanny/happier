@@ -34,4 +34,11 @@ describe('parseMarkdownBlock (options)', () => {
             { type: 'code-block', language: 'xml', content: '<option>Continue</option>' },
         ]);
     });
+
+    it('never shows the mark of a message that is only for the record', () => {
+        expect(parseMarkdownBlock('<fyi>\nThe child goes on.', { includeSourceRanges: true })).toEqual([
+            { type: 'text', content: [{ styles: [], text: 'The child goes on.', url: null }], sourceRange: { startLine: 2, endLine: 2 } },
+        ]);
+        expect(parseMarkdownBlock('Like this:\n<fyi>')).toHaveLength(2);
+    });
 });

@@ -172,20 +172,31 @@ private struct AgentBubble: View {
         let content = segments.filter { if case .options = $0 { false } else { true } }
         let options: [String] = segments.flatMap { segment -> [String] in if case .options(let items) = segment { items } else { [] } }
         let summary = showsSummary ? MessageSummaries.shared.summaries[itemId] : nil
+        // Only for the record: there to be seen, but it doesn't call for attention.
+        let isFYI = FYIMark.isOn(text)
         VStack(alignment: .leading, spacing: 6) {
             if !content.isEmpty {
                 HStack {
-                    MarkdownText(segments: summary.map { MarkdownSegments.cached($0) } ?? content)
-                        // A `!` command it offers runs from its play button, sent like an option.
-                        .environment(\.runCommand) { command in
-                            Task { await store.send(command, to: borrowedInto ?? sessionId) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        MarkdownText(segments: summary.map { MarkdownSegments.cached($0) } ?? content)
+                            .opacity(isFYI ? 0.6 : 1)
+                        if isFYI {
+                            Label("FYI", systemImage: "speaker.slash")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("For your information, not read aloud")
                         }
-                        .bubblePadding(fromUser: false)
-                        .background(Color.agentBubble, in: BubbleShape(fromUser: false, tail: tail && options.isEmpty))
-                        .messageActions(text: text, spoken: summary, date: date, shape: BubbleShape(fromUser: false, tail: tail && options.isEmpty), selectionId: itemId,
-                                        target: seq.map { MessageTarget(sessionId: sessionId, seq: $0, role: .assistant) })
-                        .selectableMessage(id: itemId, markdown: text, fromUser: false, shape: BubbleShape(fromUser: false, tail: tail && options.isEmpty))
-                        .tldr(id: itemId, text: text, showsSummary: $showsSummary)
+                    }
+                    // A `!` command it offers runs from its play button, sent like an option.
+                    .environment(\.runCommand) { command in
+                        Task { await store.send(command, to: borrowedInto ?? sessionId) }
+                    }
+                    .bubblePadding(fromUser: false)
+                    .background(Color.agentBubble, in: BubbleShape(fromUser: false, tail: tail && options.isEmpty))
+                    .messageActions(text: text, spoken: summary, date: date, shape: BubbleShape(fromUser: false, tail: tail && options.isEmpty), selectionId: itemId,
+                                    target: seq.map { MessageTarget(sessionId: sessionId, seq: $0, role: .assistant) })
+                    .selectableMessage(id: itemId, markdown: text, fromUser: false, shape: BubbleShape(fromUser: false, tail: tail && options.isEmpty))
+                    .tldr(id: itemId, text: text, showsSummary: $showsSummary)
                     Spacer(minLength: 40)
                 }
             }
@@ -515,6 +526,9 @@ private struct MessageActionsModifier: ViewModifier {
                         MessageSpeaker.shared.toggle(spoken, sessionId: borrowedInto ?? target?.sessionId)
                     }
                     if let selectionId, let rowActions {
+                        Button("Read from Here", systemImage: "text.line.first.and.arrowtriangle.forward") { rowActions.readFromHere(selectionId) }
+                    }
+                    if let selectionId, let rowActions {
                         Button("Select Text", systemImage: "text.cursor") { rowActions.beginTextSelection(selectionId) }
                     }
                     if let selectionId, let rowActions {
@@ -582,6 +596,8 @@ enum MessageClipboard {
 final class ChatRowActions {
     /// Enters message selection with the given transcript item preselected.
     var beginMessageSelection: (String) -> Void = { _ in }
+    /// Reads aloud the given transcript item and the agent's messages after it.
+    var readFromHere: (String) -> Void = { _ in }
     /// Puts text in the composer to edit before sending.
     var editInComposer: (String) -> Void = { _ in }
     /// Edit from Here on a message as the row shows it (`HappierStore.editFromHere`): branches

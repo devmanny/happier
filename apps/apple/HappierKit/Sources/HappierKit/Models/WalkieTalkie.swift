@@ -168,9 +168,11 @@ public struct WalkieWords: Codable, Equatable, Sendable {
     }
 
     /// What the agent answered last, since your last message if it has: the last thing it said, or
-    /// the longer one before it when what came after were only asides.
+    /// the longer one before it when what came after were only asides. What's only for the record
+    /// counts when there's nothing else.
     public var main: Line? {
-        let turns = lines.split(whereSeparator: \.mine)
+        let heard = lines.filter { $0.mine || !FYIMark.isOn($0.text) }
+        let turns = (heard.contains { !$0.mine } ? heard : lines).split(whereSeparator: \.mine)
         guard let last = turns.last?.last else { return nil }
         guard last.text.count < Self.asideCharacters else { return last }
         return turns.last?.last { $0.text.count >= Self.asideCharacters } ?? last
@@ -202,6 +204,11 @@ public struct WalkieWords: Codable, Equatable, Sendable {
 
     public static func thread(_ thread: [Line], withOlder older: [Line]) -> [Line] {
         older.filter { line in !thread.contains { $0.id == line.id } } + thread
+    }
+
+    /// The line `id` and what the agent said after it, to read in a row (`ReadAloudQueue.recap`).
+    public static func recap(of thread: [Line], from id: String) -> [Line] {
+        thread.drop { $0.id != id }.filter { !$0.mine && ($0.id == id || !FYIMark.isOn($0.text)) }
     }
 
     /// How many things it said after `main`.
@@ -246,7 +253,7 @@ public struct WalkieHeard: Equatable, Sendable {
             seen[sessionId] = Self.marks(words.lines)
             return []
         }
-        var fresh = words.lines.filter { !$0.mine && !before.contains($0.id) && !before.contains($0.text) }
+        var fresh = words.lines.filter { !$0.mine && !before.contains($0.id) && !before.contains($0.text) && !FYIMark.isOn($0.text) }
         // The last thing said may still be coming: once it's the same twice, or the agent is done.
         if words.working, let last = fresh.last, last == words.lines.last, growing[sessionId] != last.text {
             growing[sessionId] = last.text

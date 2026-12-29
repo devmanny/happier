@@ -841,6 +841,7 @@ export {
   type AssistantMessagePreview,
 } from './text/plainTextPreview.js';
 
+export { stripAgentFyiMark } from './text/agentFyiMark.js';
 export { hasIncompleteOptions, parseOptionsFromText } from './text/agentResponseOptions.js';
 
 export {
@@ -3297,6 +3298,7 @@ export {
 } from './prompts/promptPlanV1.js';
 export {
   HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1,
+  HAPPIER_BASE_SYSTEM_PROMPT_FYI_V1,
   HAPPIER_BASE_SYSTEM_PROMPT_LINKED_WORKSPACE_FILES_V1,
   HAPPIER_BASE_SYSTEM_PROMPT_OPTIONS_V1,
   HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_INITIAL_V1,

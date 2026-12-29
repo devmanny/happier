@@ -1,3 +1,5 @@
+import { stripAgentFyiMark } from '@happier-dev/protocol';
+
 import type { MarkdownBlock, MarkdownSourceRange, MarkdownTableAlignment } from "./parseMarkdown";
 import { parseMarkdownSpans } from "./parseMarkdownSpans";
 
@@ -233,6 +235,9 @@ export function parseMarkdownBlock(markdown: string, options: ParseMarkdownBlock
 
         // Trim
         const trimmed = line.trim();
+
+        // The mark of a message that is only for the record
+        if (startIndex === 0 && trimmed && !stripAgentFyiMark(trimmed)) continue;
 
         // Code block
         const openingCodeFence = parseOpeningCodeFence(line);

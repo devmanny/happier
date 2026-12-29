@@ -8,8 +8,8 @@ import SwiftUI
 
 /// Reads a message aloud with the system voices (offline, the voices installed in Settings), one
 /// sentence at a time so it can pause, skip back and forward, and change speed mid-sentence.
-/// Messages are read in a queue: picking one by hand reads it alone; auto read (per
-/// conversation) adds each new agent message after the others, so none cuts another off, and the
+/// Messages are read in a queue: picking one by hand reads it alone, or with those after it (Read
+/// from Here); auto read (per conversation) adds each new agent message after the others, so none cuts another off, and the
 /// player can jump a whole message back or ahead.
 @MainActor
 @Observable
@@ -96,11 +96,23 @@ final class MessageSpeaker: NSObject {
         if speakingText == markdown {
             stop()
         } else {
-            pickedSessionId = sessionId
-            queue.play(.init(id: ReadAloudQueue.pickedId(markdown), text: markdown))
-            if autoReadSessionId == nil { readingTitle = String(localized: "Reading aloud") }
-            start(markdown)
+            read([.init(id: "picked:\(markdown.hashValue)", text: markdown, picked: true)], sessionId: sessionId)
         }
+    }
+
+    /// Reads these messages in a row, instead of whatever was being read. What auto read brings
+    /// meanwhile comes after them.
+    func read(_ blocks: [ReadAloudQueue.Block], sessionId: String?) {
+        guard recordingOwners.isEmpty, let first = queue.play(blocks) else { return }
+        pickedSessionId = sessionId
+        if autoReadSessionId == nil { readingTitle = String(localized: "Reading aloud") }
+        start(first.text)
+    }
+
+    /// Read from Here: the message and what the agent said after it, to catch up.
+    func readFromHere(_ itemId: String, in sessionId: String, store: HappierStore) {
+        let comesLater = autoReadSessionId == sessionId && store.sessions[sessionId]?.thinking == true
+        read(ReadAloudQueue.recap(of: store.conversationItems(sessionId), from: itemId, lastComesLater: comesLater), sessionId: sessionId)
     }
 
     // MARK: Auto read
