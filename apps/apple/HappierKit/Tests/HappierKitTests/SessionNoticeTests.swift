@@ -160,7 +160,7 @@ import Testing
         #expect(committed.text == text && committed.sessionNotice == notice)
         let thinking = ChatItem.agentText(AgentText(id: "thinking", text: "checking", isThinking: true, createdAt: .now))
         let rows = ChatRow.rows(from: [thinking, .userText(committed), thinking], working: true)
-        #expect(rows.contains { if case .item(.userText(let user)) = $0 { user.id == committed.id && user.sessionNotice == notice } else { false } })
+        #expect(rows.contains { if case .updates(let items, _) = $0 { items == [.userText(committed)] } else { false } })
         #expect(!rows.contains { if case .work(let steps, _, _) = $0 { steps.contains(.userText(committed)) } else { false } })
     }
 

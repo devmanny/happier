@@ -1,14 +1,16 @@
 import HappierKit
 import SwiftUI
 
-/// The agent's steps between two messages folded into a single line ("Worked for 3m 12s ·
-/// 14 steps"); tap to see every step. While they run it shows the step in progress.
+/// The agent's work folded into a single line ("Worked for 3m 12s"); tap to see every step, and what it said
+/// on the way to its answer. While it runs, the step in progress.
 struct WorkRow: View {
     let steps: [ChatItem]
     let inProgress: Bool
     let startedAt: Date?
     let endedAt: Date?
     let sessionId: String
+    /// An item to show, folded or not (a search result).
+    var showing: String?
     @State private var expanded = false
 
     private var failed: Bool {
@@ -29,16 +31,10 @@ struct WorkRow: View {
                         Image(systemName: "checkmark.circle")
                             .font(.caption)
                     }
-                    Text(headline)
+                    Text(inProgress && !expanded ? steps.last.map(Self.summary) ?? headline : headline)
                         .font(.caption.weight(.medium))
                         .lineLimit(1)
-                    if inProgress, !expanded, let current = steps.last.map(Self.summary) {
-                        Text(current)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+                        .truncationMode(.middle)
                     DisclosureChevron(expanded: expanded)
                     Spacer(minLength: 4)
                     if failed {
@@ -60,7 +56,7 @@ struct WorkRow: View {
                         switch row {
                         case .item(let item): ChatItemView(item: item, sessionId: sessionId, tail: false)
                         case .tools(let tools, _): ToolGroupRow(tools: tools, sessionId: sessionId)
-                        case .work: EmptyView()
+                        case .work, .updates: EmptyView()
                         }
                     }
                 }
@@ -72,15 +68,17 @@ struct WorkRow: View {
             }
         }
         .padding(.trailing, 40)
+        .onChange(of: showing, initial: true) { _, id in
+            if let id, steps.contains(where: { $0.id == id }) { expanded = true }
+        }
     }
 
     private var headline: String {
-        let count = steps.count == 1 ? String(localized: "1 step") : String(localized: "\(steps.count) steps")
-        if inProgress { return String(localized: "Working · \(count)") }
+        if inProgress { return String(localized: "Working") }
         let seconds = ChatRow.workDuration(steps: steps, startedAt: startedAt, endedAt: endedAt)
-        guard seconds >= 1 else { return String(localized: "Worked · \(count)") }
+        guard seconds >= 1 else { return String(localized: "Worked") }
         let duration = Duration.seconds(seconds.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow))
-        return String(localized: "Worked for \(duration) · \(count)")
+        return String(localized: "Worked for \(duration)")
     }
 
     private static func summary(_ step: ChatItem) -> String {

@@ -86,6 +86,15 @@ final class MessageSpeaker: NSObject {
 
     func isSpeaking(_ markdown: String) -> Bool { speakingText == markdown }
 
+    /// Whether it's reading this message, picked by hand or in its turn (a queue's texts come trimmed).
+    func isReading(_ markdown: String) -> Bool {
+        guard let speakingText else { return false }
+        return speakingText == markdown || speakingText == markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What it's saying now.
+    var sentence: String { sentenceIndex < sentenceCount && sentenceIndex < sentences.count ? sentences[sentenceIndex] : "" }
+
     /// Whether the window of `sessionId` shows the player (`ReadAloudQueue.showsPlayer`).
     func showsPlayer(in sessionId: String) -> Bool {
         speakingText != nil && queue.showsPlayer(in: sessionId, picked: pickedSessionId, autoRead: autoReadSessionId)
@@ -112,7 +121,8 @@ final class MessageSpeaker: NSObject {
     /// Read from Here: the message and what the agent said after it, to catch up.
     func readFromHere(_ itemId: String, in sessionId: String, store: HappierStore) {
         let comesLater = autoReadSessionId == sessionId && store.sessions[sessionId]?.thinking == true
-        read(ReadAloudQueue.recap(of: store.conversationItems(sessionId), from: itemId, lastComesLater: comesLater), sessionId: sessionId)
+        read(ReadAloudQueue.recap(of: store.conversationItems(sessionId), from: itemId, working: store.sessions[sessionId]?.status(at: store.presenceDate()) == .working, lastComesLater: comesLater),
+             sessionId: sessionId)
     }
 
     // MARK: Auto read
@@ -788,49 +798,61 @@ extension MessageSpeaker: AVSpeechSynthesizerDelegate {
     }
 }
 
-/// The reading's controls, floating above the composer while a message is read aloud: previous
-/// message, back a sentence, slower, the speed, faster, play/pause, forward a sentence, next
-/// message (with how many wait), and close; a thin line shows the progress.
+/// The reading, in one line above the composer while a message is read aloud: play/pause, what it's saying,
+/// the speed and close; a thin line shows the progress. Touching it brings out the rest: previous message,
+/// back a sentence, forward a sentence, next message, slower and faster.
 struct SpeechControls: View {
     @State private var speaker = MessageSpeaker.shared
+    @State private var expanded = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            control("Previous Message", systemImage: "backward.end.fill") { speaker.previousBlock() }
-            control("Back", systemImage: "backward.fill") { speaker.back() }
-            control("Slower", systemImage: "tortoise.fill") { speaker.slower() }
-                .disabled(speaker.rate <= SpeechRate.steps.first!)
-            Text(SpeechRate.label(speaker.rate))
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .contentTransition(.numericText())
-                .frame(minWidth: 44)
-                .accessibilityLabel(Text("Speed \(SpeechRate.label(speaker.rate))"))
-            control("Faster", systemImage: "hare.fill") { speaker.faster() }
-                .disabled(speaker.rate >= SpeechRate.steps.last!)
-            control(speaker.isPaused ? "Play" : "Pause", systemImage: speaker.isPaused ? "play.fill" : "pause.fill") {
-                speaker.togglePause()
-            }
-            .font(.title3)
-            control("Forward", systemImage: "forward.fill") { speaker.forward() }
-            control("Next Message", systemImage: "forward.end.fill") { speaker.nextBlock() }
-                .disabled(!speaker.queue.hasNext)
-                .overlay(alignment: .topTrailing) {
-                    // How many messages are waiting their turn.
-                    if speaker.queue.waiting > 0 {
-                        Text("\(speaker.queue.waiting)")
-                            .font(.caption2.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .background(Color.userBubble, in: Capsule())
-                            .offset(x: -2, y: 2)
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                control(speaker.isPaused ? "Play" : "Pause", systemImage: speaker.isPaused ? "play.fill" : "pause.fill") { speaker.togglePause() }
+                    .font(.title3)
+                Button {
+                    AppHaptics.light()
+                    withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: speaker.sentence).font(.subheadline.weight(.medium)).lineLimit(1)
+                            if speaker.queue.waiting > 0 {
+                                Text("\(speaker.queue.waiting) more after this").font(.caption2).foregroundStyle(.secondary).contentTransition(.numericText())
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Text(SpeechRate.label(speaker.rate))
+                            .font(.subheadline.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
+                            .accessibilityLabel(Text("Speed \(SpeechRate.label(speaker.rate))"))
                     }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
                 }
-            control("Stop Reading", systemImage: "xmark") { speaker.stop() }
-                .foregroundStyle(.secondary)
+                .buttonStyle(.pressable)
+                .accessibilityHint(expanded ? "Hides the rest of the controls" : "Shows the rest of the controls")
+                control("Stop Reading", systemImage: "xmark") { speaker.stop() }
+                    .foregroundStyle(.secondary)
+            }
+            if expanded {
+                HStack(spacing: 0) {
+                    control("Previous Message", systemImage: "backward.end.fill") { speaker.previousBlock() }
+                    control("Back", systemImage: "backward.fill") { speaker.back() }
+                    control("Forward", systemImage: "forward.fill") { speaker.forward() }
+                    control("Next Message", systemImage: "forward.end.fill") { speaker.nextBlock() }
+                        .disabled(!speaker.queue.hasNext)
+                    control("Slower", systemImage: "tortoise.fill") { speaker.slower() }
+                        .disabled(speaker.rate <= SpeechRate.steps.first!)
+                    control("Faster", systemImage: "hare.fill") { speaker.faster() }
+                        .disabled(speaker.rate >= SpeechRate.steps.last!)
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
         .overlay(alignment: .bottom) {
             GeometryReader { proxy in
                 let fraction = speaker.sentenceCount > 0 ? Double(speaker.sentenceIndex + 1) / Double(speaker.sentenceCount) : 0
@@ -840,10 +862,11 @@ struct SpeechControls: View {
                     .animation(.smooth, value: fraction)
             }
             .frame(height: 2)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 22)
             .accessibilityHidden(true)
         }
-        .glassEffect(.regular, in: Capsule())
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+        .padding(.horizontal, 12)
         .animation(.smooth(duration: 0.2), value: speaker.rate)
         .sensoryFeedback(.selection, trigger: speaker.rate)
     }
@@ -851,7 +874,7 @@ struct SpeechControls: View {
     private func control(_ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .frame(width: 33, height: 36)
+                .frame(minWidth: 36, maxWidth: expanded && systemImage != "xmark" && systemImage != "pause.fill" && systemImage != "play.fill" ? .infinity : 36, minHeight: 36)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)

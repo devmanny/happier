@@ -113,10 +113,11 @@ private func user(_ id: String, _ text: String, seq: Int, at createdAt: Date) ->
         ]
         let rows = ChatRow.rows(from: items, working: false)
         #expect(ChatRow.rowId(showingSeq: 3, in: rows) == "u1")
-        #expect(ChatRow.rowId(showingSeq: 5, in: rows) == "m5:0")
+        // Said on the way to the answer: in the line of the work.
+        #expect(ChatRow.rowId(showingSeq: 5, in: rows) == "work:m4:0")
         #expect(ChatRow.rowId(showingSeq: 4, in: rows) == "work:m4:0")
         // Seq 6 is indexed text this app doesn't draw: the closest drawn message before it.
-        #expect(ChatRow.rowId(showingSeq: 6, in: rows) == "m5:0")
+        #expect(ChatRow.rowId(showingSeq: 6, in: rows) == "work:m4:0")
         // Older than every loaded row: that page isn't loaded yet.
         #expect(ChatRow.rowId(showingSeq: 2, in: rows) == nil)
     }
