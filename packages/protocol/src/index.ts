@@ -3776,6 +3776,18 @@ export {
   type DeviceBrowserTab,
 } from './deviceBrowser/deviceBrowserRpc.js';
 export {
+  DEVICE_COMPUTER_MAX_WAIT_MS,
+  DEVICE_COMPUTER_RPC_METHOD,
+  DeviceComputerFailureSchema,
+  DeviceComputerRequestSchema,
+  DeviceComputerResponseSchema,
+  DeviceComputerSuccessSchema,
+  type DeviceComputerFailure,
+  type DeviceComputerRequest,
+  type DeviceComputerResponse,
+  type DeviceComputerSuccess,
+} from './deviceComputer/deviceComputerRpc.js';
+export {
   AGENT_IDENTITY_ENV_KEY,
   AGENT_IDENTITY_METADATA_KEY,
   buildAgentIdentityMetadataV1,

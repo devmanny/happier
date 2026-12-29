@@ -6,7 +6,7 @@ import HappierScreenKit
 /// Happier Screen: the helper that lets Happier on another device see and control this Mac
 /// (planes/pantalla-remota.md). Lives in `Happier.app/Contents/Helpers`, runs as the user's
 /// LaunchAgent (which it registers itself when the Mac app's setting asks: `AgentControl`), shows
-/// in the menu bar only while someone is watching. `--self-test` prints what it would use and
+/// in the menu bar only while someone is watching or an agent is using the Mac (`ComputerController`). `--self-test` prints what it would use and
 /// exits; it never prints a secret.
 @main
 enum HostMain {
@@ -14,6 +14,12 @@ enum HostMain {
         if CommandLine.arguments.contains("--self-test") {
             exit(SelfTest.run())
         }
+        #if DEBUG
+        let arguments = CommandLine.arguments
+        if let flag = arguments.firstIndex(of: "--computer-harness"), arguments.indices.contains(flag + 1) {
+            MainActor.assumeIsolated { ComputerHarness.run(in: URL(filePath: arguments[flag + 1])) }
+        }
+        #endif
         // Only the instance launchd runs as the agent serves the screen. One the Mac app opened
         // applies its request to turn the agent on or off and quits.
         if !RemoteScreenAgent.isAgentInstance(xpcServiceName: ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]) {
@@ -47,14 +53,20 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
     /// grant only to a new process); the app's recheck, which the user causes, waits less.
     static let connectRestartSpacing: TimeInterval = 60
     static let recheckRestartSpacing: TimeInterval = 10
+    /// An agent thinks between one thing and the next: the menu bar goes on saying who it is this long.
+    static let agentLinger: TimeInterval = 30
 
     private let log = HostLog.shared
     private let awake = DisplayAwake()
+    private let agentsAwake = DisplayAwake()
     private var status: HostStatusWriter!
     private var service: ScreenHostService!
     private var relay: HostRelay!
     private var clipboard: ClipboardBridge!
     private var statusItem: NSStatusItem?
+    private var viewer: ScreenHostService.Viewer?
+    /// The sessions using the Mac, and when each last did something.
+    private var agents: [String: Date] = [:]
     private var heartbeat: Timer?
     private var permissions = HostPermissions.current()
     private let launchedAt = Date()
@@ -102,7 +114,11 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         bridge = clipboard
 
         let writer = status!
-        relay = HostRelay(service: service, log: { log($0) }, stateChanged: { state in
+        let folder = HostStatusWriter.folder
+        let computer = ComputerController(input: input, isAllowed: { ComputerControlSwitch.isOn(in: folder) }, used: { [weak self] session in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.agentUsedTheMac(session) } }
+        }, log: { log($0) })
+        relay = HostRelay(service: service, computer: computer, log: { log($0) }, stateChanged: { state in
             writer.update {
                 switch state {
                 case .connecting: $0.relay = .connecting
@@ -178,32 +194,72 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
 
     private func viewerChanged(_ viewer: ScreenHostService.Viewer?) {
         status.update { $0.viewer = viewer?.clientName }
-        if let viewer {
-            clipboard.start()
-            showIndicator(for: viewer)
-        } else {
-            clipboard.stop()
-            if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
-            statusItem = nil
+        self.viewer = viewer
+        if viewer != nil { clipboard.start() } else { clipboard.stop() }
+        showIndicator()
+    }
+
+    private func agentUsedTheMac(_ session: String) {
+        agentsAwake.hold(for: session)
+        let isNew = agents.updateValue(.now, forKey: session) == nil
+        if isNew { showIndicator() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.agentLinger + 0.1) { [weak self] in
+            MainActor.assumeIsolated { self?.forgetQuietAgents() }
         }
     }
 
-    /// While someone watches, the menu bar says who, with a way to end it from the Mac.
-    private func showIndicator(for viewer: ScreenHostService.Viewer) {
+    private func forgetQuietAgents() {
+        let active = agents.filter { Date.now.timeIntervalSince($0.value) < Self.agentLinger }
+        guard active.count < agents.count else { return }
+        agents = active
+        if agents.isEmpty { agentsAwake.release() }
+        showIndicator()
+    }
+
+    /// While someone watches or an agent uses the Mac, the menu bar says who, with a way to end it from here.
+    private func showIndicator() {
+        guard viewer != nil || !agents.isEmpty else {
+            if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+            statusItem = nil
+            return
+        }
         let item = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
-        item.button?.image = NSImage(systemSymbolName: "rectangle.inset.filled.and.person.filled",
-                                     accessibilityDescription: "Someone is viewing this Mac with Happier")
-        item.button?.toolTip = "\(viewer.clientName) is viewing this Mac"
         let menu = NSMenu()
-        let who = NSMenuItem(title: "\(viewer.clientName) is viewing this Mac", action: nil, keyEquivalent: "")
-        who.isEnabled = false
-        menu.addItem(who)
-        menu.addItem(.separator())
-        let end = NSMenuItem(title: "Disconnect", action: #selector(disconnectViewer), keyEquivalent: "")
-        end.target = self
-        menu.addItem(end)
+        var who: [String] = []
+        func section(_ lines: [String], _ title: String, _ action: Selector) {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            for line in lines {
+                let row = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                row.isEnabled = false
+                menu.addItem(row)
+            }
+            let end = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            end.target = self
+            menu.addItem(end)
+            who += lines
+        }
+        if !agents.isEmpty { section(agents.keys.sorted().map { "“\($0)” is using this Mac" }, "Stop Agents on This Mac", #selector(stopAgents)) }
+        if let viewer { section(["\(viewer.clientName) is viewing this Mac"], "Disconnect", #selector(disconnectViewer)) }
+        item.button?.image = NSImage(systemSymbolName: agents.isEmpty ? "rectangle.inset.filled.and.person.filled" : "cursorarrow.rays",
+                                     accessibilityDescription: agents.isEmpty ? "Someone is viewing this Mac with Happier" : "An agent is using this Mac with Happier")
+        item.button?.toolTip = who.joined(separator: "\n")
         item.menu = menu
+    }
+
+    /// Off until the user turns it on again in the Mac app's settings.
+    @objc private func stopAgents() {
+        do {
+            guard let folder = HostStatusWriter.folder else { throw HostError("no App Group container") }
+            try ComputerControlSwitch.set(false, in: folder)
+            log("agents stopped from the menu bar")
+        } catch {
+            log("couldn't stop the agents: \(error)")
+            return
+        }
+        agents = [:]
+        agentsAwake.release()
+        showIndicator()
     }
 
     @objc private func disconnectViewer() {

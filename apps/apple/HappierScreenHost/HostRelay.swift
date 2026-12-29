@@ -3,9 +3,10 @@ import HappierKit
 import HappierScreenKit
 
 /// The helper on the relay (plan §3): the CLI's credentials, read again on each connection, a
-/// user-scoped socket registering `<machineId>:device.screen.v1.{status,connect,disconnect}`,
-/// sealed with the machine key like the daemon's own RPC. Reconnects with backoff; a bad or
-/// reshaped `access.key` is logged plainly and retried slowly (a CLI update or sign-in fixes it).
+/// user-scoped socket registering `<machineId>:device.screen.v1.{status,connect,disconnect}` and
+/// `<machineId>:device.computer.v1` (agents using this Mac, `ComputerController`), sealed with the
+/// machine key like the daemon's own RPC. Reconnects with backoff; a bad or reshaped `access.key` is
+/// logged plainly and retried slowly (a CLI update or sign-in fixes it).
 final class HostRelay: @unchecked Sendable {
     enum State: Equatable {
         case connecting
@@ -19,14 +20,16 @@ final class HostRelay: @unchecked Sendable {
 
     private let home: URL
     private let service: ScreenHostService
+    private let computer: ComputerController
     private let log: @Sendable (String) -> Void
     private let stateChanged: @Sendable (State) -> Void
     private var task: Task<Void, Never>?
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".happier"), service: ScreenHostService,
-         log: @escaping @Sendable (String) -> Void, stateChanged: @escaping @Sendable (State) -> Void) {
+         computer: ComputerController, log: @escaping @Sendable (String) -> Void, stateChanged: @escaping @Sendable (State) -> Void) {
         self.home = home
         self.service = service
+        self.computer = computer
         self.log = log
         self.stateChanged = stateChanged
     }
@@ -88,12 +91,14 @@ final class HostRelay: @unchecked Sendable {
         let client = SocketIOClient(serverURL: credentials.serverURL, path: "/v1/updates",
                                     auth: ["token": .string(credentials.token), "clientType": "user-scoped", "clientPurpose": "screen-host"])
         let service = service
+        let computer = computer
         let log = log
         let machineId = credentials.machineId
         let cipher = credentials.cipher
         await client.setRequestHandler { name, args in
-            guard name == "rpc-request", let payload = args.first, let full = payload["method"]?.stringValue,
-                  let parsed = RemoteScreenRPC.parse(method: full), parsed.machineId == machineId else { return nil }
+            guard name == "rpc-request", let payload = args.first, let full = payload["method"]?.stringValue else { return nil }
+            let screen = RemoteScreenRPC.parse(method: full)
+            guard (screen?.machineId ?? ComputerControlRPC.machineId(of: full)) == machineId else { return nil }
             do {
                 let params: JSONValue
                 if let sealed = payload["params"]?.stringValue {
@@ -101,17 +106,17 @@ final class HostRelay: @unchecked Sendable {
                 } else {
                     params = [:]
                 }
-                let result = await service.handle(parsed.method, params: params)
+                let result = if let screen { await service.handle(screen.method, params: params) } else { await computer.handle(params) }
                 return .string(try cipher.encryptBase64(result))
             } catch {
-                log("couldn't open a \(parsed.method.rawValue) request: \(error)")
+                log("couldn't open a \(screen?.method.rawValue ?? "computer") request: \(error)")
                 return try? .string(cipher.encryptBase64(RemoteScreenRPC.failure(RemoteScreenError(.invalidRequest, "The request couldn't be opened."))))
             }
         }
         try await client.connect()
         defer { Task { await client.disconnect() } }
 
-        let methods = RemoteScreenRPC.registrations(machineId: machineId)
+        let methods = RemoteScreenRPC.registrations(machineId: machineId) + [ComputerControlRPC.registration(machineId: machineId)]
         let replies = Task { () -> (registered: Int, failures: [String]) in
             var failures: [String] = []
             var registered = 0

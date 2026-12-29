@@ -64,6 +64,7 @@ private struct ThisMacSection: View {
     @State private var openError: String?
     @State private var host: RemoteScreenHostStatus?
     @State private var problem: String?
+    @State private var agentsAllowed = false
 
     private var helperURL: URL { Bundle.main.bundleURL.appending(path: "Contents/Helpers/Happier Screen.app") }
     private var folder: URL? {
@@ -113,6 +114,11 @@ private struct ThisMacSection: View {
             send(.check)
         }
         if isOn {
+            Section {
+                Toggle("Let Agents Use This Mac", isOn: Binding(get: { agentsAllowed }, set: letAgents))
+            } footer: {
+                Text("Your agents can then read this Mac's windows, click and type in its apps, like someone sitting at it. They never write in password fields. The menu bar shows which session is using it, with a way to stop them all, which turns this off.")
+            }
             Section {
                 LabeledContent("Happier Screen") { Text(helperState) }
                 if let reason = host?.problem, host?.isFresh() == true {
@@ -196,7 +202,18 @@ private struct ThisMacSection: View {
         }
     }
 
+    private func letAgents(_ allowed: Bool) {
+        do {
+            guard let folder else { throw CocoaError(.fileNoSuchFile) }
+            try ComputerControlSwitch.set(allowed, in: folder)
+            agentsAllowed = allowed
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
     private func reload() {
+        agentsAllowed = ComputerControlSwitch.isOn(in: folder)
         if let data = folder.flatMap({ try? Data(contentsOf: $0.appending(path: RemoteScreenAgent.stateFileName)) }),
            let state = try? RemoteScreenAgent.decode(RemoteScreenAgent.State.self, from: data) {
             agent = state
