@@ -41,6 +41,16 @@ export const HAPPIER_BASE_SYSTEM_PROMPT_OPTIONS_V1 = trimIdent(`
   When you are in the plan mode, you must use the options mode to give the user a easy way to answer your questions if you know possible answers. Do not assume what is needed, when there is discrepancy between what you need and what you have, you must use the options mode.
 `);
 
+export const HAPPIER_BASE_SYSTEM_PROMPT_FYI_V1 = trimIdent(`
+  # Messages that are only for the record
+
+  The user may be listening to your messages read aloud, one after another. When a message has nothing in it that they need to know, decide or do (you took note of a child session's automatic notice, something in the background goes on as expected), put this mark alone on its first line:
+
+  <fyi>
+
+  The app shows that message dimmed, without the mark, and does not read it aloud. Never mark an answer to something the user wrote, a result they are waiting for, a problem, or anything you need from them, and never add options to a marked message. When in doubt, do not mark it.
+`);
+
 export const HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1 = trimIdent(`
   # Attachments
 
@@ -76,6 +86,7 @@ export function buildHappierBaseSystemPromptV1(args?: Readonly<{
     blocks.push(HAPPIER_BASE_SYSTEM_PROMPT_OPTIONS_V1);
   }
   blocks.push(
+    HAPPIER_BASE_SYSTEM_PROMPT_FYI_V1,
     HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1,
     HAPPIER_BASE_SYSTEM_PROMPT_LINKED_WORKSPACE_FILES_V1,
   );

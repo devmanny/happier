@@ -88,18 +88,28 @@ final class WatchCards {
         olderFrom = older.olderFrom.flatMap { $0 < from ? $0 : nil }
     }
 
-    /// A message was touched: read it, or stop. Never with the speaker crossed out.
+    /// A message was touched: read it, or stop.
     func touched(_ line: WalkieWords.Line) {
-        guard let words = selectedWords else { return }
-        guard readsAnswers else {
-            showsMuted = true
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                showsMuted = false
-            }
-            return
-        }
+        guard let words = selectedWords, canRead() else { return }
         WatchVoice.shared.toggle(line, in: words)
+    }
+
+    /// A message was held: read it and what the agent said after it, to catch up.
+    func held(_ line: WalkieWords.Line) {
+        guard let words = selectedWords, canRead() else { return }
+        WKInterfaceDevice.current().play(.click)
+        WatchVoice.shared.speak(WalkieWords.recap(of: thread, from: line.id), in: words)
+    }
+
+    /// Never with the speaker crossed out: it says why it's silent.
+    private func canRead() -> Bool {
+        guard !readsAnswers else { return true }
+        showsMuted = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            showsMuted = false
+        }
+        return false
     }
 
     /// The app is in front again: the most recent conversations first, and what's there isn't news.

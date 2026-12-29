@@ -762,6 +762,8 @@ private struct RoomMessageRow: View {
     #endif
 
     private var isUser: Bool { message.author == .user }
+    /// The conversation whose window shows the player while it's read.
+    private var readingSessionId: String? { room.isDirect ? store.roomSeats[room.id]?.first?.sessionId : nil }
 
     private var emoji: String? {
         if case .agent(let id, _, let emoji, _) = message.author { return emoji ?? room.members.first { $0.agentId == id }?.emoji }
@@ -894,8 +896,11 @@ private struct RoomMessageRow: View {
             let speaking = MessageSpeaker.shared.isSpeaking(spoken)
             Button(speaking ? "Stop Speaking" : "Speak", systemImage: speaking ? "stop.circle" : "speaker.wave.2") {
                 AppHaptics.light()
-                MessageSpeaker.shared.toggle(spoken,
-                                             sessionId: room.isDirect ? store.roomSeats[room.id]?.first?.sessionId : nil)
+                MessageSpeaker.shared.toggle(spoken, sessionId: readingSessionId)
+            }
+            Button("Read from Here", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                AppHaptics.light()
+                MessageSpeaker.shared.read(ReadAloudQueue.recap(of: messages, from: message.seq), sessionId: readingSessionId)
             }
         }
     }

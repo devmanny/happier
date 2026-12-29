@@ -8,10 +8,13 @@ public struct ReadAloudQueue: Equatable, Sendable {
     public struct Block: Equatable, Sendable {
         public let id: String
         public let text: String
+        /// Chosen by hand, as opposed to queued by auto read.
+        public let picked: Bool
 
-        public init(id: String, text: String) {
+        public init(id: String, text: String, picked: Bool = false) {
             self.id = id
             self.text = text
+            self.picked = picked
         }
     }
 
@@ -32,11 +35,32 @@ public struct ReadAloudQueue: Equatable, Sendable {
         return lastIndex != nil
     }
 
-    /// Reads `block` now, alone: picking a message by hand replaces the queue.
-    public mutating func play(_ block: Block) {
-        blocks = [block]
+    /// Reads `chosen` now, in order: picking by hand replaces the queue. Returns the first one, to
+    /// start; with nothing to read, what was being read goes on.
+    public mutating func play(_ chosen: [Block]) -> Block? {
+        guard let first = chosen.first else { return nil }
+        blocks = chosen
         index = 0
         lastIndex = nil
+        return first
+    }
+
+    /// Read from Here: the message `id` and what the agent said after it, oldest first, to catch up.
+    /// Its thinking and what's only for the record (`FYIMark`) aren't read, unless it's the one chosen.
+    /// `lastComesLater`: the last one is still being written and auto read brings it once it's whole.
+    public static func recap(of items: [ChatItem], from id: String, lastComesLater: Bool) -> [Block] {
+        (lastComesLater ? items.dropLast() : items[...]).drop { $0.id != id }.compactMap { item in
+            guard case .agentText(let said) = item, !said.isThinking, said.id == id || !FYIMark.isOn(said.text) else { return nil }
+            let text = said.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : Block(id: said.id, text: text, picked: true)
+        }
+    }
+
+    /// The same in a room: message `seq` and what its agents said after it.
+    public static func recap(of messages: [AgentRoomMessage], from seq: Int) -> [Block] {
+        messages.filter { $0.seq >= seq && $0.author != .user && ($0.seq == seq || !FYIMark.isOn($0.text)) }
+            .sorted { $0.seq < $1.seq }
+            .map { Block(id: "room:\($0.roomId):\($0.seq)", text: $0.text, picked: true) }
     }
 
     /// Adds `block` after the others (once per message); returns it when nothing was being read,
@@ -88,7 +112,7 @@ public struct ReadAloudQueue: Equatable, Sendable {
     public mutating func grow(id messageId: String, text: String, added: String) -> Growth {
         let latest = blocks.lastIndex { $0.id == messageId || $0.id.hasPrefix(messageId + "#") }
         if let latest, let index, latest >= index {
-            blocks[latest] = Block(id: blocks[latest].id, text: blocks[latest].text + " " + added)
+            blocks[latest] = Block(id: blocks[latest].id, text: blocks[latest].text + " " + added, picked: blocks[latest].picked)
             return latest == index ? .appendToCurrent(added) : .updated
         }
         let more = Block(id: "\(messageId)#\(blocks.count)", text: added)
@@ -98,7 +122,8 @@ public struct ReadAloudQueue: Equatable, Sendable {
 }
 
 /// Which agent messages auto read takes from a conversation: those that arrive after it's turned
-/// on, once complete (something came after them, or the turn is over), and never the thinking.
+/// on, once complete (something came after them, or the turn is over), and never the thinking nor
+/// what's only for the record (`FYIMark`).
 public struct AutoReadCursor: Equatable, Sendable {
     public enum Change: Equatable, Sendable {
         case new(ReadAloudQueue.Block)
@@ -136,7 +161,7 @@ public struct AutoReadCursor: Equatable, Sendable {
             seen[message.id] = message.text
             examinedCount += 1
             let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
+            guard !text.isEmpty, !FYIMark.isOn(text) else { continue }
             if let before = taken[message.id] {
                 guard text != before else { continue }
                 taken[message.id] = text
@@ -156,16 +181,13 @@ public struct AutoReadCursor: Equatable, Sendable {
 }
 
 extension ReadAloudQueue {
-    /// The id of a block the user picked by hand, as opposed to one auto read queued.
-    public static func pickedId(_ text: String) -> String { "picked:\(text.hashValue)" }
-
     /// Whether the conversation window of `sessionId` shows the player: only the conversation being
     /// read, so several windows open side by side don't all carry it. A message picked by hand
     /// belongs to the conversation it was picked in (`picked`); anything else was queued by auto
     /// read (`autoRead`). With no known conversation (a pick outside one), every window shows it.
     public func showsPlayer(in sessionId: String, picked: String?, autoRead: String?) -> Bool {
         guard let current else { return false }
-        let owner = current.id.hasPrefix("picked:") ? picked : autoRead
+        let owner = current.picked ? picked : autoRead
         return owner == nil || owner == sessionId
     }
 }

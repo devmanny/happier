@@ -1,3 +1,4 @@
+import { stripAgentFyiMark } from './agentFyiMark.js';
 import { parseOptionsFromText } from './agentResponseOptions.js';
 
 /**
@@ -105,7 +106,7 @@ export type AssistantMessagePreview = Readonly<{
 }>;
 
 /**
- * Plain preview of a raw agent reply: options block removed (also an unterminated one left by a
+ * Plain preview of a raw agent reply: for-the-record mark removed, options block removed (also an unterminated one left by a
  * truncated reply) and returned separately, session card lines removed, markdown stripped, closing
  * signature and loose emojis dropped, whitespace collapsed, and cut at a word boundary when
  * `maxChars` is given.
@@ -114,7 +115,7 @@ export function buildAssistantMessagePreview(
   raw: string,
   params: Readonly<{ agentName?: string | null; maxChars?: number }> = {},
 ): AssistantMessagePreview {
-  const parsed = parseOptionsFromText(raw);
+  const parsed = parseOptionsFromText(stripAgentFyiMark(raw));
   const withoutOptions = parsed.text
     .replace(/<options>[\s\S]*$/i, '')
     .replace(/<\/?options?>/gi, ' ')

@@ -50,7 +50,7 @@ public enum MarkdownSegments {
     public static func parse(_ source: String) -> [Segment] {
         var segments: [Segment] = []
         var prose: [Substring] = []
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = FYIMark.removed(from: source).split(separator: "\n", omittingEmptySubsequences: false)
 
         func flushProse() {
             let text = prose.joined(separator: "\n").trimmingCharacters(in: .newlines)

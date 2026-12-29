@@ -202,7 +202,7 @@ public struct Transcript: Sendable {
     public var lastAgentText: String? {
         for item in items.reversed() {
             if case .agentText(let text) = item, !text.isThinking {
-                let trimmed = text.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = FYIMark.removed(from: text.text).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { return trimmed }
             }
         }

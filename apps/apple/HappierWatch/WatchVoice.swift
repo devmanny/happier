@@ -143,9 +143,12 @@ final class WatchVoice {
     }
 
     /// This one now, instead of whatever was being read.
-    func speak(_ line: WalkieWords.Line, in words: WalkieWords) {
+    func speak(_ line: WalkieWords.Line, in words: WalkieWords) { speak([line], in: words) }
+
+    /// These now, in a row.
+    func speak(_ lines: [WalkieWords.Line], in words: WalkieWords) {
         stream?.clear()
-        add([line], in: words)
+        add(lines, in: words)
     }
 
     /// After what's being read.

@@ -311,6 +311,24 @@ struct WalkieTalkieTests {
         #expect(heard.arrived(more, in: "s").map(\.id) == ["3"])
     }
 
+    /// Manny, Dec 2026: what an agent says only for the record (a child's report) isn't read to him.
+    @Test func whatIsOnlyForTheRecordIsNeverReadByItself() {
+        var heard = WalkieHeard()
+        _ = heard.arrived(WalkieWords(items: [said("1", "Hola.")], working: false), in: "s")
+        let words = WalkieWords(items: [said("1", "Hola."), said("2", "Ya terminó todo."), said("n", "<fyi>\nLa hija sigue.")], working: false)
+        #expect(heard.arrived(words, in: "s").map(\.id) == ["2"])
+        // Nor is it the answer the card opens on.
+        #expect(words.main?.id == "2")
+        #expect(WalkieWords(items: [said("n", "<fyi>\nLa hija sigue.")], working: false).main?.id == "n")
+    }
+
+    @Test func readsFromALineDown() {
+        let thread = WalkieWords(items: [said("1", "Hola."), asked("u", "¿Ya?"), said("n", "<fyi>\nLa hija sigue."), said("2", "Ya.")], working: false).lines
+        #expect(WalkieWords.recap(of: thread, from: "1").map(\.id) == ["1", "2"])
+        #expect(WalkieWords.recap(of: thread, from: "u").map(\.id) == ["2"])
+        #expect(WalkieWords.recap(of: thread, from: "n").map(\.id) == ["n", "2"])
+    }
+
     // MARK: Nothing said is lost
 
     private let hour = Date(timeIntervalSince1970: 1_794_672_000)

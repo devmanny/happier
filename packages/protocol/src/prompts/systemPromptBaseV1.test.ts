@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { HAPPIER_BASE_SYSTEM_PROMPT_V1 } from './systemPromptBaseV1.js';
+import { HAPPIER_BASE_SYSTEM_PROMPT_V1, buildHappierBaseSystemPromptV1 } from './systemPromptBaseV1.js';
 
 describe('HAPPIER_BASE_SYSTEM_PROMPT_V1', () => {
   it('documents inline @path workspace file references', () => {
@@ -18,5 +18,10 @@ describe('HAPPIER_BASE_SYSTEM_PROMPT_V1', () => {
   it('documents attachment blocks so referenced files are read before answering', () => {
     expect(HAPPIER_BASE_SYSTEM_PROMPT_V1).toContain('[attachments]');
     expect(HAPPIER_BASE_SYSTEM_PROMPT_V1).toContain('attachments block');
+  });
+
+  it('teaches the mark for messages that are only for the record, options on or off', () => {
+    expect(HAPPIER_BASE_SYSTEM_PROMPT_V1).toContain('<fyi>');
+    expect(buildHappierBaseSystemPromptV1({ settings: { codingPromptBehaviorV1: { v: 1, responseOptions: 'disabled' } } })).toContain('<fyi>');
   });
 });
