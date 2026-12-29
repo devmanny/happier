@@ -79,6 +79,8 @@ final class RemoteScreenModel {
 
     enum Ending: Equatable {
         case closed
+        /// Nobody used it for a while (`RemoteScreenStay`): coming back to it connects again.
+        case rested
         case displaced
         /// The devices never reached each other. `relay`: the Mac offered a TURN relay, so being
         /// on different networks wasn't the reason.
@@ -93,7 +95,7 @@ final class RemoteScreenModel {
     }
 
     let machineId: String
-    let machineName: String
+    private(set) var machineName: String
     let idiom: RemoteScreenIdiom
     private(set) var phase: Phase = .idle
     private(set) var display: RemoteScreenDisplay?
@@ -117,6 +119,8 @@ final class RemoteScreenModel {
 
     private var interpreter: RemoteScreenGestureInterpreter
     private var session: ScreenViewerSession?
+    /// Changes with each connection and when it's closed here.
+    private var attempt = 0
     private var renderer: ScreenVideoRenderer?
     private var buttonModifiers: [RemoteScreenMouseButton: RemoteScreenModifiers] = [:]
     private var toastTask: Task<Void, Never>?
@@ -151,22 +155,35 @@ final class RemoteScreenModel {
 
     // MARK: - Session
 
-    /// Unlocks if asked to, then connects. Safe to call again after an ending (Try Again).
-    func start(store: HappierStore) async {
+    /// Unlocks if asked to (`mustUnlock`, the setting allowing it), then connects. Safe to call again after
+    /// an ending (Try Again). `unlocked` is called once this device's owner is known to be here.
+    func start(store: HappierStore, mustUnlock: Bool = true, unlocked: () -> Void = {}) async {
         guard !isActive else { return }
         self.store = store
-        if RemoteScreenPreferences.requireUnlock {
-            phase = .unlocking
-            guard await Self.unlock(reason: String(localized: "See and control \(machineName)")) else {
+        phase = .unlocking
+        // Opened from a conversation before Machines loaded: read them for the Mac's name.
+        if !store.machines.contains(where: { $0.id == machineId }) { await store.refreshMachines() }
+        if let name = store.machines.first(where: { $0.id == machineId })?.name { machineName = name }
+        guard phase == .unlocking else { return }
+        if mustUnlock, RemoteScreenPreferences.requireUnlock {
+            let allowed = await Self.unlock(reason: String(localized: "See and control \(machineName)"))
+            // Closed meanwhile.
+            guard phase == .unlocking else { return }
+            guard allowed else {
                 phase = .ended(.locked)
                 return
             }
         }
+        unlocked()
         phase = .connecting
+        // Back in the app, the relay takes a moment to be there.
+        for _ in 0..<40 where store.connection != .online { try? await Task.sleep(for: .milliseconds(250)) }
+        guard phase == .connecting else { return }
         session?.close()
-        let machineId = machineId
+        attempt += 1
+        let machineId = machineId, attempt = attempt
         let viewer = ScreenViewerSession(clientName: RemoteScreenPreferences.clientName, events: .init(
-            state: { [weak self] state in Self.onMain { self?.sessionChanged(state) } },
+            state: { [weak self] state in Self.onMain { self?.sessionChanged(state, attempt: attempt) } },
             message: { [weak self] message in Self.onMain { self?.received(message) } },
             videoSize: { [weak self] size in Self.onMain { self?.videoSizeChanged(size) } }))
         session = viewer
@@ -186,10 +203,13 @@ final class RemoteScreenModel {
                                                             params: try JSONValue.from(request), timeout: .seconds(20))
                     return try RemoteScreenRPC.decodeResult(RemoteScreenConnectResponse.self, from: result)
                 }
+            guard attempt == self.attempt else { return }
             show(response.display)
             canControl = response.canControl
             missing = response.missing
             startStats()
+        } catch _ where attempt != self.attempt {
+            return
         } catch let error as HappierStore.RPCError where RemoteScreenRPC.notServedCodes.contains(error.code ?? "") {
             phase = .ended(.notServed)
         } catch let error as RemoteScreenError {
@@ -200,13 +220,15 @@ final class RemoteScreenModel {
     }
 
     /// Ends the session and tells the Mac (best effort: the link closing tells it too).
-    func close() {
+    func close(_ ending: Ending = .closed) {
         statsTask?.cancel()
+        keyboardShown = false
+        attempt += 1
+        if case .ended = phase {} else { phase = .ended(ending) }
         guard let session else { return }
         self.session = nil
         let sessionId = session.sessionId
         session.close()
-        if case .ended = phase {} else { phase = .ended(.closed) }
         guard let sessionId, let store else { return }
         let machineId = machineId
         Task {
@@ -215,16 +237,23 @@ final class RemoteScreenModel {
         }
     }
 
-    /// The view that draws the picture.
-    func attach(_ renderer: ScreenVideoRenderer?) {
+    /// The view that draws the picture; the last one to ask, when one takes over from another.
+    func attach(_ renderer: ScreenVideoRenderer) {
         self.renderer = renderer
         session?.attach(renderer)
+    }
+
+    func detach(_ renderer: ScreenVideoRenderer) {
+        if self.renderer === renderer { self.renderer = nil }
+        session?.detach(renderer)
     }
 
     func setViewSize(_ size: CGSize, scale: CGFloat) {
         viewScale = scale
         guard size.width > 0, size.height > 0, size != geometry.viewSize else { return }
         geometry.viewSize = size
+        // The keyboard came up: what is being typed in, where the pointer last was, is in sight.
+        if keyboardShown, geometry.isZoomed { geometry.reveal(interpreter.cursor, margin: 60) }
     }
 
     // MARK: - Pointer
@@ -336,7 +365,9 @@ final class RemoteScreenModel {
         DispatchQueue.main.async { MainActor.assumeIsolated(work) }
     }
 
-    private func sessionChanged(_ state: ScreenViewerSession.State) {
+    private func sessionChanged(_ state: ScreenViewerSession.State, attempt: Int) {
+        // One that was replaced or closed has nothing more to say.
+        guard attempt == self.attempt else { return }
         switch state {
         case .connecting: if phase != .connecting { phase = .connecting }
         case .connected: phase = .connected

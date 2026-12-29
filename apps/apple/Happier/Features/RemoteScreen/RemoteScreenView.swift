@@ -7,64 +7,128 @@ import UIKit
 import AppKit
 #endif
 
-/// A Mac's screen, seen and controlled from here: full screen on iPhone and iPad, its own window
-/// on a Mac.
+/// A Mac's screen, seen and controlled from here: the whole screen on iPhone and iPad or beside the
+/// conversation on an iPad (`RemoteScreenCenter`), its own window on a Mac.
 struct RemoteScreenView: View {
-    let machineId: String
-    @Environment(HappierStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var model: RemoteScreenModel?
+    let model: RemoteScreenModel
+    #if os(iOS)
+    /// Beside the conversation, under the window's bar.
+    let isBeside: Bool
+    @Environment(\.verticalSizeClass) private var heightClass
+    /// On a phone on its side the keys only take room when asked for.
+    @State private var showsKeys = false
+    /// How much of this view the touch keyboard covers.
+    @State private var covered: CGFloat = 0
+    private var center: RemoteScreenCenter { .shared }
+    private var isLow: Bool { heightClass == .compact }
+    #else
+    let tryAgain: () -> Void
+    let close: () -> Void
+    #endif
+
+    private var isLive: Bool { model.phase == .connected || model.phase == .interrupted }
 
     var body: some View {
         ZStack {
+            #if os(iOS)
+            // Only what the bars and the keyboard leave free: the picture is centred and zoomed there.
+            RemoteScreenCanvasView(model: model)
+                .overlay { RemoteScreenPointerMarker(point: model.pointerMarker) }
+                .opacity(isLive ? 1 : 0)
+            RemoteScreenStatusOverlay(model: model, tryAgain: center.connect, close: center.close)
+            #else
             Color.black.ignoresSafeArea()
-            if let model {
-                RemoteScreenCanvasView(model: model)
-                    #if os(iOS)
-                    .overlay { RemoteScreenPointerMarker(point: model.pointerMarker) }
-                    #endif
-                    .ignoresSafeArea(edges: .bottom)
-                    .opacity(model.phase == .connected || model.phase == .interrupted ? 1 : 0)
-                RemoteScreenStatusOverlay(model: model, tryAgain: { Task { await model.start(store: store) } }, close: close)
-            }
+            RemoteScreenCanvasView(model: model)
+                .ignoresSafeArea(edges: .bottom)
+                .opacity(isLive ? 1 : 0)
+            RemoteScreenStatusOverlay(model: model, tryAgain: tryAgain, close: close)
+            #endif
         }
         #if os(iOS)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let model { RemoteScreenTopBar(model: model, close: close) }
+            // On its side with the keyboard up there's hardly any height left.
+            if !(isLow && model.keyboardShown) {
+                RemoteScreenTopBar(model: model, isBeside: isBeside, showsKeys: isLow && isLive && model.canControl ? $showsKeys : nil)
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let model, model.phase == .connected || model.phase == .interrupted, model.canControl {
+            if isLive, model.canControl, !isLow || showsKeys || model.keyboardShown {
                 RemoteScreenKeyBar(model: model)
             }
         }
-        .statusBarHidden()
-        .persistentSystemOverlays(.hidden)
+        .padding(.bottom, covered)
+        .background { KeyboardCover(covered: $covered) }
+        .background { Color.black.ignoresSafeArea(edges: isBeside ? .bottom : .all) }
+        .ignoresSafeArea(.keyboard)
+        .animation(.smooth(duration: 0.25), value: covered)
+        .statusBarHidden(!isBeside)
+        .persistentSystemOverlays(isBeside ? .automatic : .hidden)
         #else
-        .toolbar {
-            if let model { RemoteScreenMacToolbar(model: model, close: close) }
-        }
-        .navigationTitle(model?.machineName ?? String(localized: "Screen"))
+        .toolbar { RemoteScreenMacToolbar(model: model, close: close) }
+        .navigationTitle(model.machineName)
         .frame(minWidth: 480, minHeight: 320)
         #endif
-        .task {
-            if model == nil {
-                // Opened from a conversation before Machines loaded: read them for the Mac's name.
-                if !store.machines.contains(where: { $0.id == machineId }) { await store.refreshMachines() }
-                let name = store.machines.first { $0.id == machineId }?.name ?? String(localized: "Mac")
-                model = RemoteScreenModel(machineId: machineId, machineName: name)
-            }
-            await model?.start(store: store)
-        }
-        .onDisappear { model?.close() }
-    }
-
-    private func close() {
-        model?.close()
-        dismiss()
     }
 }
 
 #if os(iOS)
+/// Measures how much of the view behind it the touch keyboard covers. Not SwiftUI's own keyboard area: this
+/// view types into the Mac, not into a field, and has to be sure of what is left. A floating or split
+/// keyboard (iPad) covers nothing.
+private struct KeyboardCover: UIViewRepresentable {
+    @Binding var covered: CGFloat
+
+    func makeUIView(context: Context) -> Probe { Probe { covered = $0 } }
+    func updateUIView(_ view: Probe, context: Context) {}
+
+    final class Probe: UIView {
+        private let changed: (CGFloat) -> Void
+        /// On the screen; nil while it's away.
+        private var keyboard: CGRect?
+        private var last: CGFloat = 0
+
+        init(changed: @escaping (CGFloat) -> Void) {
+            self.changed = changed
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(moved(_:)), name: name, object: nil)
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(left), name: UIResponder.keyboardWillHideNotification, object: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        @objc private func moved(_ note: Notification) {
+            keyboard = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            measure()
+        }
+
+        @objc private func left() {
+            keyboard = nil
+            measure()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            measure()
+        }
+
+        private func measure() {
+            var covered: CGFloat = 0
+            if let keyboard, let window {
+                let screen = window.screen.coordinateSpace.bounds, frame = convert(keyboard, from: window.screen.coordinateSpace)
+                let isDocked = keyboard.maxY >= screen.maxY - 1 && keyboard.width >= screen.width - 1
+                if isDocked, frame.intersects(bounds) { covered = bounds.maxY - frame.minY }
+            }
+            guard covered != last else { return }
+            last = covered
+            DispatchQueue.main.async { [changed] in changed(covered) }
+        }
+    }
+}
+
 /// This device's marker for the Mac's pointer (`RemoteScreenModel.pointerMarker`): a ring centred
 /// on the point, so what is under the pointer stays visible.
 private struct RemoteScreenPointerMarker: View {
@@ -144,6 +208,8 @@ private struct RemoteScreenStatusOverlay: View {
         switch ending {
         case .closed:
             ("Disconnected", "You closed the connection.", "display")
+        case .rested:
+            ("Resting", "It disconnected after a while without use.", "moon.zzz")
         case .displaced:
             ("Another Device Took Over", "Another device started viewing \(machine). One device at a time can view a Mac.", "rectangle.on.rectangle")
         case .unreachable(relay: false):
@@ -167,40 +233,68 @@ private struct RemoteScreenStatusOverlay: View {
 }
 
 #if os(iOS)
-/// Done, the Mac's name and link, touch or trackpad, and the zoom.
+/// Back to the chat, the Mac's name and link, the zoom, touch or trackpad, and the way out.
 private struct RemoteScreenTopBar: View {
     @Bindable var model: RemoteScreenModel
-    let close: () -> Void
+    let isBeside: Bool
+    /// Where the keys are shown on demand.
+    let showsKeys: Binding<Bool>?
+    private var center: RemoteScreenCenter { .shared }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button("Done", systemImage: "xmark", action: close)
-                .labelStyle(.iconOnly)
+        HStack(spacing: 14) {
+            Button("Back to Chat", systemImage: isBeside ? "pip.enter" : "chevron.down") {
+                AppHaptics.light()
+                center.tuck()
+            }
+            .accessibilityHint(Text("Stays connected in a small window"))
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.machineName).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if let ms = model.roundTripMs {
                     Text("\(Int(ms.rounded())) ms").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
-            Spacer()
+            Spacer(minLength: 0)
             if model.geometry.isZoomed {
                 Button("Fit Screen", systemImage: "arrow.down.right.and.arrow.up.left") {
                     AppHaptics.light()
                     model.resetZoom()
                 }
-                .labelStyle(.iconOnly)
+            }
+            if let showsKeys {
+                Button("Keys", systemImage: "command") {
+                    AppHaptics.light()
+                    showsKeys.wrappedValue.toggle()
+                }
+                .foregroundStyle(showsKeys.wrappedValue ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                Button("Keyboard", systemImage: "keyboard") {
+                    AppHaptics.light()
+                    model.keyboardShown.toggle()
+                }
             }
             Picker("Touch Mode", selection: $model.mode) {
                 Label("Touch", systemImage: "hand.point.up.left").tag(RemoteScreenInputMode.touch)
                 Label("Trackpad", systemImage: "rectangle.and.hand.point.up.left").tag(RemoteScreenInputMode.trackpad)
             }
             .pickerStyle(.segmented)
-            .labelStyle(.iconOnly)
             .fixedSize()
+            if isBeside {
+                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    AppHaptics.light()
+                    center.fill()
+                }
+            }
+            Button("Disconnect", systemImage: "xmark") {
+                AppHaptics.light()
+                center.close()
+            }
         }
-        .padding(.horizontal, 12)
+        .labelStyle(.iconOnly)
+        .imageScale(.large)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(.bar)
+        .background(.bar, ignoresSafeAreaEdges: isBeside ? [] : .all)
     }
 }
 
@@ -329,30 +423,31 @@ private struct RemoteScreenShortcutsMenu: View {
     }
 }
 
-/// Opens a Mac's screen: a window of its own on a Mac, full screen elsewhere.
+/// Opens a Mac's screen: a window of its own on a Mac, `RemoteScreenCenter` elsewhere.
 struct RemoteScreenPresenter: ViewModifier {
     @Binding var machineId: String?
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
+    #else
+    @Environment(HappierStore.self) private var store
+    @State private var scene: UIWindowScene?
     #endif
 
     func body(content: Content) -> some View {
-        #if os(iOS)
-        content.fullScreenCover(item: Binding(get: { machineId.map(RemoteScreenTarget.init) }, set: { machineId = $0?.id })) { target in
-            RemoteScreenView(machineId: target.id)
-        }
-        #else
-        content.onChange(of: machineId) { _, id in
-            guard let id else { return }
-            openWindow(id: RemoteScreenWindow.id, value: id)
-            machineId = nil
-        }
-        #endif
+        content
+            #if os(iOS)
+            .background(SceneReader(scene: $scene))
+            #endif
+            .onChange(of: machineId) { _, id in
+                guard let id else { return }
+                #if os(iOS)
+                RemoteScreenCenter.shared.open(id, in: scene, store: store)
+                #else
+                openWindow(id: RemoteScreenWindow.id, value: id)
+                #endif
+                machineId = nil
+            }
     }
-}
-
-private struct RemoteScreenTarget: Identifiable {
-    let id: String
 }
 
 extension View {
@@ -367,16 +462,29 @@ struct RemoteScreenWindow: View {
     static let id = "remote-screen"
     @Binding var machineId: String?
     @Environment(HappierStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var model: RemoteScreenModel?
 
     var body: some View {
         Group {
-            if let machineId {
-                RemoteScreenView(machineId: machineId)
-            } else {
+            if let model {
+                RemoteScreenView(model: model, tryAgain: { Task { await model.start(store: store) } }, close: {
+                    model.close()
+                    dismiss()
+                })
+            } else if machineId == nil {
                 ContentUnavailableView("No Mac Selected", systemImage: "display")
             }
         }
-        .task { store.restore() }
+        .task(id: machineId) {
+            store.restore()
+            guard let machineId, model?.machineId != machineId else { return }
+            model?.close()
+            let model = RemoteScreenModel(machineId: machineId, machineName: String(localized: "Mac"))
+            self.model = model
+            await model.start(store: store)
+        }
+        .onDisappear { model?.close() }
     }
 }
 #endif

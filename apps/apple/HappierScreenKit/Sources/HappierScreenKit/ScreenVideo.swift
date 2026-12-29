@@ -19,6 +19,9 @@ public final class ScreenVideoRenderer: @unchecked Sendable {
     /// Takes buffers from any one queue at a time; `queue` is that queue.
     nonisolated(unsafe) private let videoRenderer: AVSampleBufferVideoRenderer
     private let queue = DispatchQueue(label: "dev.happier.screen.render", qos: .userInteractive)
+    private let lock = NSLock()
+    private var shown = 0
+    var framesShown: Int { lock.withLock { shown } }
 
     @MainActor
     public init() {
@@ -31,6 +34,7 @@ public final class ScreenVideoRenderer: @unchecked Sendable {
     /// Shows one frame now (no timing: the newest frame is always the one to show).
     func display(_ pixelBuffer: CVPixelBuffer) {
         guard let built = Self.sampleBuffer(pixelBuffer) else { return }
+        lock.withLock { shown += 1 }
         nonisolated(unsafe) let sample = built
         nonisolated(unsafe) let renderer = videoRenderer
         queue.async {
@@ -62,6 +66,8 @@ public final class ScreenVideoRenderer: @unchecked Sendable {
 final class ScreenFrameRelay: NSObject, RTCVideoRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var target: ScreenVideoRenderer?
+    /// For a view that comes later: a screen where nothing moves sends no more frames.
+    private var last: CVPixelBuffer?
     private var size = CGSize.zero
     private var frames = 0
     private var pool: CVPixelBufferPool?
@@ -75,7 +81,16 @@ final class ScreenFrameRelay: NSObject, RTCVideoRenderer, @unchecked Sendable {
     var framesReceived: Int { lock.withLock { frames } }
 
     func attach(_ renderer: ScreenVideoRenderer?) {
-        lock.withLock { target = renderer }
+        let last = lock.withLock {
+            target = renderer
+            return self.last
+        }
+        if let renderer, let last { renderer.display(last) }
+    }
+
+    /// Only if it's still the one: the next view may be there before this one goes.
+    func detach(_ renderer: ScreenVideoRenderer) {
+        lock.withLock { if target === renderer { target = nil } }
     }
 
     func setSize(_ size: CGSize) {}
@@ -90,8 +105,9 @@ final class ScreenFrameRelay: NSObject, RTCVideoRenderer, @unchecked Sendable {
             return (self.target, changed)
         }
         if sizeChanged { onSize(frameSize) }
-        guard let target, let pixelBuffer = pixelBuffer(of: frame.buffer) else { return }
-        target.display(pixelBuffer)
+        guard let pixelBuffer = pixelBuffer(of: frame.buffer) else { return }
+        lock.withLock { last = pixelBuffer }
+        target?.display(pixelBuffer)
     }
 
     /// VideoToolbox hands over a pixel buffer; a software decoder's I420 is copied into NV12.

@@ -223,6 +223,7 @@ struct KeyWindowReader: UIViewRepresentable {
                 guard let window else { return }
                 let id = ObjectIdentifier(window)
                 if TouchedWindow.shared.id != id { TouchedWindow.shared.id = id }
+                RemoteScreenCenter.shared.used()
             }
             window.addGestureRecognizer(watcher)
             self.watcher = watcher

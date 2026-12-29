@@ -331,7 +331,7 @@ register `happier` (it collides with the Expo app), or give `/terminal/connect` 
 See and control a Mac from Happier on an iPhone, iPad or another Mac (plan:
 `planes/pantalla-remota.md`, Phase 1). Open it from a Mac's page in Settings › Machines
 (**View Screen**) or from a conversation's ⓘ menu (**View Mac's Screen**); it fills the screen on
-iPhone and iPad and gets its own window on a Mac. On the Mac being viewed, Settings › Remote Screen
+an iPhone, goes beside the conversation on an iPad and gets its own window on a Mac. On the Mac being viewed, Settings › Remote Screen
 › **Allow Viewing and Controlling This Mac** registers the helper.
 
 **How it connects.** The viewer asks the Mac over the relay with three machine RPCs,
@@ -385,6 +385,18 @@ not characters, so the Mac's layout decides what a key types). The bar under the
 Mission Control, Lock Screen). Text copied on the Mac arrives on this device's clipboard. Face ID
 (or the passcode) is asked before connecting, by default on iPhone and iPad. Changing the Mac's
 resolution and a virtual display are Phase 2; the protocol already carries `resolution`.
+
+**To the chat and back.** On iPhone and iPad the Mac belongs to `RemoteScreenCenter`, not to the
+conversation it was opened from: turning a large iPhone lays the whole app out again (`MainView.layout`),
+and that used to close it. It is drawn in a window of its own over the app: the whole screen, or a small
+live window in a corner while you're in the chat (touch it to go back, drag it to another corner, ✕ to
+disconnect). On an iPad wide enough it is a panel beside the conversation (`RemoteScreenBeside`) with a
+handle to share the width; the sessions' sidebar and the Tasks panel fold away when they don't fit. Out of
+sight it stays connected while the app is being used and rests after 30 seconds without a touch or a key,
+or with another app in front (`RemoteScreenStay`); going back to it connects again. Face ID is asked once
+while the app stays in front, and again after more than 30 seconds away. The picture is drawn only in what
+the bars and the touch keyboard leave free (`KeyboardCover`): it is centred, zoomed and moved there, and a
+zoomed picture keeps its size when that area changes. On a phone on its side the keys show on demand (⌘).
 
 **WebRTC.** `HappierScreenKit` links stasel/WebRTC 158.0.0 as a local binary target
 (`HappierScreenKit/Vendor/WebRTC.xcframework`, ignored by git). SwiftPM's own download of the

@@ -28,7 +28,7 @@ extension RemoteScreenCanvasView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ canvas: RemoteScreenCanvas, coordinator: ()) {
-        canvas.model?.attach(nil)
+        canvas.model?.detach(canvas.surface.renderer)
     }
 }
 
@@ -83,6 +83,18 @@ final class RemoteScreenCanvas: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     // MARK: Touch keyboard
 
     override var canBecomeFirstResponder: Bool { true }
+    /// Beside a conversation (iPad), keys go to whichever was touched last.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !isFirstResponder { becomeFirstResponder() }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { model?.keyboardShown = false }
+        return resigned
+    }
+
     override var inputView: UIView? { showsKeyboard ? nil : noKeyboard }
 
     var hasText: Bool { true }
@@ -298,7 +310,7 @@ extension RemoteScreenCanvasView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ canvas: RemoteScreenCanvas, coordinator: ()) {
-        canvas.model?.attach(nil)
+        canvas.model?.detach(canvas.surface.renderer)
     }
 }
 

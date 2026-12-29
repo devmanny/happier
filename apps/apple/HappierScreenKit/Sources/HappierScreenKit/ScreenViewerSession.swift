@@ -77,8 +77,9 @@ public final class ScreenViewerSession: @unchecked Sendable {
     public var roundTripMs: Double? { lock.withLock { roundTrip } }
     public var framesReceived: Int { relay.framesReceived }
 
-    /// Where frames are drawn; nil while no view shows them.
-    public func attach(_ renderer: ScreenVideoRenderer?) { relay.attach(renderer) }
+    /// Where frames are drawn, starting with the last one.
+    public func attach(_ renderer: ScreenVideoRenderer) { relay.attach(renderer) }
+    public func detach(_ renderer: ScreenVideoRenderer) { relay.detach(renderer) }
 
     /// Offers over the relay and opens the direct link. Throws the Mac's refusal
     /// (`RemoteScreenError`) or a relay error; the session has then ended. `iceServers` come from
