@@ -53,6 +53,7 @@ struct AgentsSection: View {
             }
             .font(.subheadline.weight(editing ? .semibold : .regular))
             .buttonStyle(.borderless)
+            .pointerHover()
             .textCase(nil)
             .disabled(store.accountSettings == nil)
             .accessibilityIdentifier("agents-edit")
@@ -177,6 +178,7 @@ private struct AgentBubble: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointerHover()
         .accessibilityElement(children: .combine)
         .accessibilityValue(summary.needsYou > 0 ? Text("\(summary.needsYou) need you") : Text(verbatim: ""))
         .accessibilityIdentifier("agent-row-\(profile.id)")

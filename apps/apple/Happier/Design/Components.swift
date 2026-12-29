@@ -502,17 +502,12 @@ extension View {
 /// The one style for a control the system has no style for (a transcript line that unfolds, a
 /// thumbnail, the agent avatar as a button): the label as drawn, dimmed while pressed, and the
 /// iPad's hover under the Apple Pencil or a pointer. Everything else uses a system style
-/// (`.borderless`, `.glass`, the row style inside a `List`), which already has both.
+/// (`.borderless`, `.glass`, the row style inside a `List`) and says how it reacts to a pointer (`pointerHover`).
 struct PressableButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.55 : 1)
-            #if os(iOS)
-            // The whole button lights up (a full row, not just its text and icon), a little
-            // wider than its frame, like a system list row under the pointer.
-            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous).inset(by: -6))
-            .hoverEffect(.highlight)
-            #endif
+            .pointerHover()
     }
 }
 
@@ -520,31 +515,67 @@ extension ButtonStyle where Self == PressableButtonStyle {
     static var pressable: PressableButtonStyle { PressableButtonStyle() }
 }
 
-extension View {
-    /// A `List` row of the sidebar: the system's selection does not light the row up under the
-    /// Apple Pencil or a pointer on iPad (observed on iPadOS 26), so the row gets the highlight itself.
-    func pointerHoverRow(cornerRadius: CGFloat = 12) -> some View {
+/// What a control does under the Apple Pencil or a pointer on iPad: the system's highlight or lift, in the
+/// control's shape. A disabled one doesn't react.
+private struct PointerReaction<S: Shape>: ViewModifier {
+    let shape: S
+    var lifts = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
         #if os(iOS)
-        contentShape(.hoverEffect, RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .hoverEffect(.highlight)
+        content
+            .contentShape(.hoverEffect, shape)
+            .hoverEffect(lifts ? .lift : .highlight, isEnabled: isEnabled)
         #else
-        self
+        content
         #endif
     }
 }
 
+/// Everything that can be touched reacts when it's pointed at (Manny, Dec 2026). `.plain`, `.borderless` and
+/// `.glass` buttons and `List` rows don't by themselves (observed on iPadOS 26), so each says so with one of
+/// these; `.pressable` and the bordered styles already do.
 extension View {
-    /// Glass buttons don't light up under the Apple Pencil or a pointer on iPad by themselves; this
-    /// gives them the system's lift, as Apple recommends for controls that lack it.
-    @ViewBuilder
-    func glassHover() -> some View {
-        #if os(iOS)
-        // The glass is a capsule (or a circle, its square case): the lift takes its shape.
-        contentShape(.hoverEffect, Capsule())
-            .hoverEffect(.lift)
-        #else
-        self
-        #endif
+    /// A button drawn as text or an icon: it lights up a little wider than its frame.
+    func pointerHover() -> some View {
+        modifier(PointerReaction(shape: RoundedRectangle(cornerRadius: 10, style: .continuous).inset(by: -6)))
+    }
+
+    /// A row. `outset`: how far past its frame it lights up, where the list leaves room around it.
+    func pointerHoverRow(cornerRadius: CGFloat = 12, outset: CGFloat = 0) -> some View {
+        modifier(PointerReaction(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).inset(by: -outset)))
+    }
+
+    /// The label of a link in a system list, as wide as its row.
+    func pointerHoverListRow() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading).pointerHoverRow(outset: 6)
+    }
+
+    /// Glass: the system's lift, as Apple recommends for controls that lack it. The glass is a capsule (or a
+    /// circle, its square case), and the lift takes its shape.
+    func glassHover() -> some View { modifier(PointerReaction(shape: Capsule(), lifts: true)) }
+}
+
+/// The round buttons of a message box (+, the mic, send and stop): one size, whatever draws them.
+enum ComposerDisc {
+    static let size: CGFloat = 40
+}
+
+/// The filled one, which sends or stops.
+struct ComposerActionStyle: ButtonStyle {
+    let color: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.bold))
+            .foregroundStyle(.white)
+            .frame(width: ComposerDisc.size, height: ComposerDisc.size)
+            .background(color, in: Circle())
+            .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.55 : 1)
+            .contentShape(Circle())
+            .glassHover()
     }
 }
 

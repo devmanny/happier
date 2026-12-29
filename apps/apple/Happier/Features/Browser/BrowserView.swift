@@ -84,8 +84,8 @@ private struct BrowserNavigationBar: View {
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 4) {
-                BrowserBackButton().frame(width: controlSize, height: controlSize)
-                BrowserForwardButton().frame(width: controlSize, height: controlSize)
+                BrowserBackButton().frame(width: controlSize, height: controlSize).pointerHover()
+                BrowserForwardButton().frame(width: controlSize, height: controlSize).pointerHover()
             }
             .buttonStyle(.plain)
             .labelStyle(.iconOnly)
@@ -106,6 +106,7 @@ private struct BrowserNavigationBar: View {
                     ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.plain)
+                        .pointerHover()
                         .help("Share")
                 }
             }
@@ -202,6 +203,7 @@ private struct BrowserStartPage: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .pointerHover()
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
                     }
                 }
@@ -273,6 +275,7 @@ private struct BrowserAddressField: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .pointerHover()
                 .accessibilityLabel(Text("Clear"))
             }
             #endif
@@ -288,6 +291,7 @@ private struct BrowserAddressField: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .pointerHover()
                 .accessibilityLabel(Text(tab.isLoading ? "Stop" : "Reload"))
             }
         }
@@ -375,6 +379,7 @@ private struct BrowserSuggestions: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .pointerHover()
                     .accessibilityLabel(Text(entry.title.isEmpty ? Self.address(entry.url) : entry.title))
                     .accessibilityHint(Text(Self.address(entry.url)))
                 }
@@ -472,6 +477,7 @@ private struct BrowserPhoneBar: View {
                     .disabled(browser.selectedTab?.canGoBack != true)
                     .opacity(browser.selectedTab?.canGoBack == true ? 1 : 0.35)
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .glassHover()
                     .accessibilityLabel(Text("Back"))
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
@@ -489,6 +495,7 @@ private struct BrowserPhoneBar: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .glassHover()
                     .accessibilityLabel(Text("Forward"))
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
@@ -504,6 +511,7 @@ private struct BrowserPhoneBar: View {
                         .contentShape(.capsule)
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .capsule)
+                        .glassHover()
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                 } else {
                     tabsButton
@@ -517,6 +525,7 @@ private struct BrowserPhoneBar: View {
                     .menuStyle(.button)
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .glassHover()
                     .accessibilityLabel(Text("More"))
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
@@ -546,6 +555,7 @@ private struct BrowserPhoneBar: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
+        .glassHover()
         .accessibilityLabel(Text("Tabs"))
         .accessibilityValue(Text("\(browser.tabs.count)"))
         .contextMenu {
@@ -755,6 +765,7 @@ private struct BrowserTabCard: View {
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .pointerHover()
                     .accessibilityLabel(Text("Close Tab"))
                 }
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
@@ -769,6 +780,7 @@ private struct BrowserTabCard: View {
         }
         .contentShape(.rect)
         .onTapGesture(perform: select)
+        .pointerHoverRow(cornerRadius: 14)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { select() }
@@ -829,6 +841,7 @@ private struct BrowserTabItem: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .pointerHover()
             .opacity(hovering || selected ? 1 : 0)
             .allowsHitTesting(hovering || selected)
             .accessibilityHidden(!hovering && !selected)
@@ -860,6 +873,7 @@ private struct BrowserTabItem: View {
         .overlay { BrowserActivityOutline(tab: tab) }
         .contentShape(.capsule)
         .onTapGesture { browser.selectedTabId = tab.id }
+        .pointerHoverRow(cornerRadius: 16)
         .onHover { hovering = $0 }
         .help(tab.sessionId == nil ? tab.pageTitle : "\(browser.tabTitle(tab)) — \(tab.pageTitle)")
         .contextMenu {

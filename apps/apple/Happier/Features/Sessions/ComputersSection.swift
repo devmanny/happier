@@ -78,6 +78,7 @@ private struct ComputerRow: View {
         }
         // Each button by itself, not the whole row.
         .buttonStyle(.borderless)
+        .pointerHover()
         .disabled(!online)
         .accessibilityLabel(Text("\(Text(title)), \(machine.name)"))
         .help(Text(title))

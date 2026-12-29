@@ -284,6 +284,7 @@ struct MessageSearchSection: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointerHoverRow(outset: 6)
         .accessibilityIdentifier("message-search-hit")
     }
 }

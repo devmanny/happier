@@ -99,6 +99,7 @@ struct AgentProfileView: View {
                     .labelStyle(.iconOnly)
                     .fontWeight(.semibold)
             }
+            .glassHover()
             .buttonBorderShape(.circle)
             .help(Text("Close"))
             .accessibilityIdentifier("agent-profile-close")
@@ -108,6 +109,7 @@ struct AgentProfileView: View {
                     AppHaptics.light()
                     editing = profile
                 }
+                .glassHover()
                 .accessibilityIdentifier("agent-profile-edit")
             }
         }
@@ -223,6 +225,7 @@ struct AgentProfileView: View {
                 .frame(width: roundButtonSize, height: roundButtonSize)
         }
         .buttonStyle(.glass)
+        .glassHover()
         .buttonBorderShape(.circle)
         .help(Text(title))
         .accessibilityHint(Text(hint))
@@ -247,6 +250,7 @@ struct AgentProfileView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .glassHover()
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("agent-profile-tab-\(item.rawValue)")
             }
@@ -361,6 +365,7 @@ struct AgentProfileView: View {
                         editing = profile
                     }
                     .buttonStyle(.glass)
+                    .glassHover()
                     .accessibilityIdentifier("agent-profile-can-do-edit")
                 }
                 .frame(maxWidth: .infinity)
@@ -397,6 +402,7 @@ struct AgentProfileView: View {
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { descriptionExpanded.toggle() }
                 }
                 .buttonStyle(.borderless)
+                .pointerHover()
                 .font(.subheadline)
             })
         } header: {

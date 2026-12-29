@@ -443,6 +443,7 @@ struct Composer: View {
                 + (store.delegatedRuns[sessionId]?.filter(\.isActive).count ?? 0)
         return HStack(spacing: 6) {
             SessionStatusRow(session: session, agent: session.agentIdentity)
+                .glassHover()
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(Text(session.agentIdentity == nil ? "Shows the session's details" : "Shows the agent's card"))
@@ -456,6 +457,7 @@ struct Composer: View {
             ResumeSessionButton(sessionId: sessionId)
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.glass)
+                .glassHover()
                 .buttonBorderShape(.capsule)
             if running > 0 {
                 BackgroundActivityPill(count: running) {
@@ -590,44 +592,23 @@ struct Composer: View {
 
     /// A circle in the conversation's color, drawn by hand: the system's prominent glass loses its
     /// tint in a window that isn't in front, and the color is how the window tells its project.
-    /// A hidden prominent button gives it the size of the glass buttons beside it.
-    @ViewBuilder private var sendButton: some View {
+    private var sendButton: some View {
         let stop = working && !canSend
         let enabled = stop || canSend
-        Button {} label: { Color.clear.frame(width: 22, height: 22) }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .hidden()
-            .accessibilityHidden(true)
-            .overlay {
-                Button {
-                    if stop {
-                        AppHaptics.warning()
-                        onStop()
-                    } else {
-                        send()
-                    }
-                } label: {
-                    Circle()
-                        .fill(stop ? Color.red : accent)
-                        .overlay {
-                            Image(systemName: stop ? "stop.fill" : "arrow.up")
-                                .font(.body.weight(.bold))
-                                .foregroundStyle(.white)
-                                .contentTransition(.symbolEffect(.replace))
-                        }
-                        .opacity(enabled ? 1 : 0.4)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.pressable)
-                .glassHover()
-                .disabled(!enabled)
-                .accessibilityLabel(stop ? "Stop agent" : "Send")
-                #if os(macOS)
-                // The Mac draws its glass circles past their layout frame (measured on screen).
-                .padding(-3)
-                #endif
+        return Button {
+            if stop {
+                AppHaptics.warning()
+                onStop()
+            } else {
+                send()
             }
+        } label: {
+            Image(systemName: stop ? "stop.fill" : "arrow.up")
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(ComposerActionStyle(color: stop ? .red : accent))
+        .disabled(!enabled)
+        .accessibilityLabel(stop ? "Stop agent" : "Send")
     }
 
     // MARK: Slash commands (`composerSuggestionGrammar.ts`: token at start or after whitespace)
@@ -968,16 +949,18 @@ struct AddMenu: View, Equatable {
         } label: {
             Image(systemName: "plus")
                 .font(.body.weight(.semibold))
-                .frame(width: 22, height: 22)
+                .frame(width: ComposerDisc.size, height: ComposerDisc.size)
+                .contentShape(Circle())
         }
-        // The same glass disc as the mic and send buttons beside it, on every platform.
+        // The glass is drawn here, as the mic's is: the system's glass button adds its own margins, and came
+        // out smaller than the buttons beside it.
         .menuStyle(.button)
         .menuIndicator(.hidden)
         // The same order whichever way the menu opens (up from the iPhone composer, down on the Mac).
         .menuOrder(.fixed)
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
         .glassHover()
-        .buttonBorderShape(.circle)
         .fixedSize()
         .accessibilityLabel("Add")
     }
@@ -1326,10 +1309,9 @@ struct PushToTalkButton: View {
         // The mic stays a mic: the thumb covers it, and the panel shows that it listens.
         Image(systemName: cancelArmed && talking ? "trash" : talking || recording ? "mic.fill" : "mic")
             .font(.body.weight(.semibold))
-            .frame(width: 22, height: 22)
+            .frame(width: ComposerDisc.size, height: ComposerDisc.size)
             .foregroundStyle(talking || recording ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .contentTransition(.symbolEffect(.replace))
-            .padding(9)
             .background {
                 if talking {
                     // The app's blue while it listens; red once stuck to the trash.
@@ -1359,10 +1341,7 @@ struct PushToTalkButton: View {
             .animation(.smooth(duration: 0.15), value: talking)
             .animation(.smooth(duration: 0.1), value: pressing)
             .contentShape(Circle())
-            #if os(iOS)
-            .contentShape(.hoverEffect, Circle())
-            .hoverEffect(.lift)
-            #endif
+            .glassHover()
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     if !pressing {

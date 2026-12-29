@@ -116,6 +116,7 @@ struct RestSessionsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointerHoverRow(outset: 6)
         .disabled(activity == nil)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
         .accessibilityIdentifier("rest-session-\(id)")

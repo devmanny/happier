@@ -131,6 +131,7 @@ struct SessionInfoView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+            .pointerHover()
             .accessibilityLabel(Text(copyLabel))
             .accessibilityValue(copiedIdentifier == value ? Text("Copied") : Text(""))
             .help(Text(copyLabel))

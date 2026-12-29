@@ -286,6 +286,7 @@ private struct RemoteScreenCorner: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .pointerHoverRow()
         .accessibilityLabel(Text("\(model.machineName)'s screen"))
         .accessibilityHint(Text("Goes back to it"))
         .overlay(alignment: .topTrailing) {
@@ -302,6 +303,7 @@ private struct RemoteScreenCorner: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .pointerHover()
             .accessibilityLabel(Text("Disconnect"))
         }
         .clipShape(.rect(cornerRadius: 12, style: .continuous))

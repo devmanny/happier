@@ -237,6 +237,7 @@ struct MovingNotice: ViewModifier {
                                 Task { await store.cancelMove(sessionId) }
                             }
                             .buttonStyle(.borderless)
+                            .pointerHover()
                         }
                     }
                     .font(.footnote)

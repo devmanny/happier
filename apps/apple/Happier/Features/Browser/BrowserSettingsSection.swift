@@ -18,7 +18,7 @@ struct BrowserSettingsSection: View {
             NavigationLink {
                 SafariCookieImportView()
             } label: {
-                Label("Import from Safari", systemImage: "square.and.arrow.down")
+                Label("Import from Safari", systemImage: "square.and.arrow.down").pointerHoverListRow()
             }
             Toggle(isOn: $agentAccess) {
                 Label("Agents Can Use the Browser", systemImage: "safari")

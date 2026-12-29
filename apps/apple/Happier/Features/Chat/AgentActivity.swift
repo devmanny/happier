@@ -61,7 +61,7 @@ struct AgentActivitySheet: View {
                         Section("Subagents") {
                             ForEach(subagents) { subagent in
                                 NavigationLink(value: subagent) {
-                                    SubagentRow(subagent: subagent, now: context.date)
+                                    SubagentRow(subagent: subagent, now: context.date).pointerHoverListRow()
                                 }
                             }
                         }
@@ -92,6 +92,7 @@ struct AgentActivitySheet: View {
                                     NestedSessionRow(session: child)
                                 }
                                 .buttonStyle(.plain)
+                                .pointerHoverRow(outset: 6)
                                 .accessibilityHint("Opens the session")
                             }
                         }

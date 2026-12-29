@@ -445,6 +445,7 @@ struct SessionListView: View {
                 folderRow("Archived", systemImage: "archivebox", count: nil, unread: false)
             }
             .buttonStyle(.plain)
+            .pointerHoverRow(outset: 6)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 36 }
             .listRowSeparatorTint(isDrawer ? Self.separatorTint : nil)
         }
@@ -593,6 +594,7 @@ struct SessionListView: View {
                 folderRow(title, systemImage: systemImage, count: flat.count, unread: flat.contains { $0.unreadSince != nil })
             }
             .buttonStyle(.plain)
+            .pointerHoverRow(outset: 6)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 36 }
             .listRowSeparatorTint(isDrawer ? Self.separatorTint : nil)
         }
@@ -629,6 +631,7 @@ struct SessionListView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointerHoverRow(outset: 6)
         .archivedActions(session, store: store) { archivedSearch?.remove(session.id) }
     }
 
@@ -646,6 +649,7 @@ struct SessionListView: View {
                     changeFilter { $0.clear() }
                 }
                 .buttonStyle(.borderless)
+                .pointerHover()
                 .foregroundStyle(Color.userBubble)
                 .fontWeight(.semibold)
                 .accessibilityIdentifier("session-filter-clear")
@@ -1743,6 +1747,7 @@ struct CollapsibleListSection<Content: View, Accessory: View>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .pointerHover()
                 .accessibilityValue(collapsed ? Text("Collapsed") : Text("Expanded"))
                 if let activity {
                     // "Working" fades after two minutes without news, as in the rows.

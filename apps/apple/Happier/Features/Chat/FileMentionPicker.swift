@@ -88,7 +88,7 @@ private struct FileMentionFolder: View {
                 List(entries) { entry in
                     if entry.isDirectory {
                         NavigationLink(value: entry) {
-                            FileMentionRow(name: entry.name, detail: nil, isDirectory: true)
+                            FileMentionRow(name: entry.name, detail: nil, isDirectory: true).pointerHoverListRow()
                         }
                     } else {
                         Button { pick(relative(entry.path)) } label: {

@@ -145,6 +145,7 @@ private struct OidoSourcesList: View {
                         in: .rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .pointerHoverRow(cornerRadius: 10)
         .accessibilityAddTraits(selected == source.deviceId ? .isSelected : [])
     }
 
@@ -242,6 +243,7 @@ private struct OidoPanelFooter: View {
             if !oido.isListening, oido.machineId != nil {
                 Button("Start Listening", systemImage: "ear") { Task { await oido.start() } }
                     .buttonStyle(.glass)
+                    .glassHover()
             }
             if let openSessionId { listening(openSessionId) }
             if let failure {
@@ -266,6 +268,7 @@ private struct OidoPanelFooter: View {
                 Spacer()
                 Button("Stop") { run { try await live.stopListening(sessionId: sessionId) } }
                     .buttonStyle(.glass)
+                    .glassHover()
                     .disabled(working)
             }
         } else {
@@ -279,6 +282,7 @@ private struct OidoPanelFooter: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
+            .glassHover()
             .disabled(source == nil || working)
             Text("Every minute and a half, what it hears goes to this conversation for feedback.")
                 .font(.caption)
@@ -401,6 +405,7 @@ struct OidoListeningBar: View {
                 }
                 .menuIndicator(.hidden)
                 .buttonStyle(.glass)
+                .glassHover()
                 .controlSize(.small)
                 .padding(.top, 6)
                 .transition(.opacity)

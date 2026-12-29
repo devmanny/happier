@@ -114,6 +114,7 @@ struct AgentChatView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointerHover()
         .accessibilityLabel(Text(working ? "\(profile.name), working" : profile.name))
         .accessibilityHint(Text(showInfo ? "Hides its info" : "Shows its info"))
         .accessibilityIdentifier("agent-chat-header")

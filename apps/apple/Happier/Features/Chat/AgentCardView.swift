@@ -298,6 +298,7 @@ struct AgentCardView: View {
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 .buttonStyle(.borderless)
+                .pointerHover()
                 .font(.title3)
                 .accessibilityLabel(done ? "Mark as not done" : "Complete")
             } else {
@@ -353,7 +354,7 @@ struct AgentCardView: View {
                 .accessibilityElement(children: .combine)
             }
             if profile != nil {
-                NavigationLink(value: Route.memory) { Text("See Memory") }
+                NavigationLink(value: Route.memory) { Text("See Memory").pointerHoverListRow() }
             }
         } header: {
             Text("Recent Memory")
@@ -374,6 +375,7 @@ struct AgentCardView: View {
                         withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { descriptionExpanded.toggle() }
                     }
                     .buttonStyle(.borderless)
+                    .pointerHover()
                     .font(.subheadline)
                     .accessibilityLabel(descriptionExpanded ? "Show less of the description" : "Show the whole description")
                 }
@@ -389,7 +391,7 @@ struct AgentCardView: View {
         Section {
             if controls != nil {
                 NavigationLink(value: Route.model) {
-                    Label("Change Model or Effort", systemImage: "slider.horizontal.3")
+                    Label("Change Model or Effort", systemImage: "slider.horizontal.3").pointerHoverListRow()
                 }
             }
             Button {

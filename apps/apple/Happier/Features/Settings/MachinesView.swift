@@ -25,7 +25,7 @@ struct MachinesView: View {
                             NavigationLink {
                                 MachineDetailView(machineId: machine.id)
                             } label: {
-                                MachineRow(machine: machine, online: machine.isOnline(at: store.presenceDate(context.date)))
+                                MachineRow(machine: machine, online: machine.isOnline(at: store.presenceDate(context.date))).pointerHoverListRow()
                             }
                         }
                     } footer: {
@@ -250,6 +250,7 @@ private struct MachineDetailView: View {
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .pointerHover()
                     .disabled(!online)
                 }
             }
@@ -283,6 +284,7 @@ private struct MachineDetailView: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .pointerHover()
                 .accessibilityLabel(Text(icon.name))
                 .accessibilityAddTraits(icon == current ? .isSelected : [])
                 .help(Text(icon.name))

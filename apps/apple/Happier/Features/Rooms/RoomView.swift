@@ -395,6 +395,7 @@ struct RoomView: View {
             .accessibilityIdentifier("room-dismiss-wait-\(wait.agentId)")
         }
         .buttonStyle(.glass)
+        .glassHover()
         .controlSize(.small)
         .help(Text(verbatim: why))
     }
@@ -416,6 +417,7 @@ struct RoomView: View {
             Text(text).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
             action()
                 .buttonStyle(.glass)
+                .glassHover()
                 .controlSize(.small)
         }
         .padding(10)
@@ -496,11 +498,8 @@ struct RoomView: View {
                 } else {
                     Button(action: send) {
                         Image(systemName: "arrow.up")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 36, height: 36)
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.circle)
+                    .buttonStyle(ComposerActionStyle(color: .userBubble))
                     .disabled(sending)
                     .accessibilityLabel(Text("Send"))
                     .accessibilityIdentifier("room-send")
@@ -531,6 +530,7 @@ struct RoomView: View {
             .font(.footnote.weight(.medium))
         }
         .buttonStyle(.glass)
+        .glassHover()
         .controlSize(.small)
         .accessibilityLabel(Text("Model"))
         .accessibilityIdentifier("room-model")
@@ -613,6 +613,7 @@ struct RoomView: View {
                 Image(systemName: "xmark").font(.caption.weight(.semibold))
             }
             .buttonStyle(.glass)
+            .glassHover()
             .buttonBorderShape(.circle)
             .controlSize(.small)
             .accessibilityLabel(Text("Cancel Reply"))
@@ -640,6 +641,7 @@ struct RoomView: View {
                 ForEach(chips, id: \.self) { chip in
                     Button(chip.label(members: room.members)) { pick(chip) }
                         .buttonStyle(.glass)
+                        .glassHover()
                         .controlSize(.small)
                         .accessibilityIdentifier(chip == .everyone ? "room-chip-everyone" : "room-chip-\(chip.label(members: room.members))")
                 }
@@ -932,6 +934,7 @@ private struct RoomMessageRow: View {
                 .frame(maxWidth: 280, alignment: isUser ? .trailing : .leading)
         }
         .buttonStyle(.plain)
+        .pointerHover()
         .accessibilityHint(Text("Shows the message it answers"))
     }
 
@@ -1055,6 +1058,7 @@ private struct WaitingTap<Actions: View>: ViewModifier {
         if let waiting {
             content
                 .onTapGesture { AppHaptics.light(); showActions = true }
+                .pointerHoverRow(cornerRadius: 18)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(Text("Waiting for the agent. Shows actions for this message"))
                 .confirmationDialog(text, isPresented: $showActions, titleVisibility: .visible) {
