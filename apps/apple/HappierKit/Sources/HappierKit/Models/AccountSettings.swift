@@ -222,6 +222,21 @@ public struct AccountSettings: Sendable, Equatable {
         return [Self.folderColorsKey: .object(map)]
     }
 
+    // MARK: Machine icons
+
+    static let machineIconsKey = "nativeMachineIconsV1"
+
+    /// The icon picked for a computer (native app only; other apps keep the key as it is).
+    public func machineIcon(for machineId: String) -> MachineIcon? {
+        values[Self.machineIconsKey]?[machineId]?.stringValue.flatMap(MachineIcon.init(rawValue:))
+    }
+
+    public func delta(machineIcon icon: MachineIcon, for machineId: String) -> [String: JSONValue] {
+        var map = values[Self.machineIconsKey]?.objectValue ?? [:]
+        map[machineId] = .string(icon.rawValue)
+        return [Self.machineIconsKey: .object(map)]
+    }
+
     /// A folder's path as one key: the same folder written with a trailing separator is the same.
     static func folderKey(_ path: String) -> String {
         var key = path.trimmingCharacters(in: .whitespaces)

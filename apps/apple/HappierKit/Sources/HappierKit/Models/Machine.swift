@@ -177,6 +177,28 @@ public struct Machine: Identifiable, Sendable, Equatable {
     }
 }
 
+/// The small icon that tells on which computer a session runs. The raw value is its SF Symbol.
+public enum MachineIcon: String, CaseIterable, Sendable {
+    case macMini = "macmini.fill", macStudio = "macstudio.fill", laptop = "laptopcomputer", desktop = "desktopcomputer",
+         macPro = "macpro.gen3.fill", server = "server.rack"
+    case house = "house.fill", building = "building.2.fill", briefcase = "briefcase.fill", cloud = "cloud.fill",
+         bolt = "bolt.fill", star = "star.fill"
+    case heart = "heart.fill", leaf = "leaf.fill", flame = "flame.fill", moon = "moon.fill", hare = "hare.fill", crown = "crown.fill"
+
+    /// Until the user picks one: what its host name says it is. A Studio gets the screen, since at the
+    /// size of a list row its own symbol looks just like the mini's.
+    public init(host: String?) {
+        let words = Set((host ?? "").lowercased().split { !$0.isLetter })
+        if !words.isDisjoint(with: ["mini", "macmini"]) {
+            self = .macMini
+        } else if !words.isDisjoint(with: ["macbook", "book", "laptop", "air", "pro"]) {
+            self = .laptop
+        } else {
+            self = .desktop
+        }
+    }
+}
+
 /// What `capabilities.detect` found on a machine (`capabilitiesProtocol.ts`): each agent's CLI
 /// and tmux. Nil from a CLI too old to answer.
 public struct DetectedTools: Sendable, Equatable {
