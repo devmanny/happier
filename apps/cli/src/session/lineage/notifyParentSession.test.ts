@@ -57,6 +57,22 @@ describe('notifyParentSessionBestEffort', () => {
     expect(sendSessionMessage).not.toHaveBeenCalled();
   });
 
+  // Dec 2026: a dozen notices steered into one long turn, each taken between two commands, kept what
+  // the user wrote waiting behind them for ten minutes.
+  it.each([
+    { kind: 'turn_completed', assistantPreviewText: 'done' },
+    { kind: 'stopped', reason: 'Signal SIGTERM', crashed: true },
+  ] as const)('leaves a $kind notice for when the parent is free, behind what the user writes', async (event) => {
+    const { deps, sendSessionMessage } = createDeps();
+
+    await notifyParentSessionBestEffort({ session: createChildSession(), event }, deps);
+
+    expect(sendSessionMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      idOrPrefix: 'parent-1',
+      requestedAction: { v: 1, kind: 'enqueue' },
+    }));
+  });
+
   describe('when the child stops only to move to another machine', () => {
     const stopped = { kind: 'stopped', reason: 'Signal SIGTERM', crashed: false } as const;
 
