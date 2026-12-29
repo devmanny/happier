@@ -161,7 +161,7 @@ private let window = UUID()
         relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 2)]
         await store.refreshSessions()
 
-        let terminal = try #require(store.terminal(forSession: "s1"))
+        let terminal = try #require(store.terminal(at: .session("s1")))
         var printed = ""
         terminal.onOutput = { printed += $0 }
         terminal.open(cols: 60, rows: 20)
@@ -169,9 +169,28 @@ private let window = UUID()
         // The web app's key for the same shell (`SessionEmbeddedTerminalPane`), on the session's machine.
         #expect(relay.terminalLaunch == ["terminalKey": "session:s1:terminal", "cwd": "/tmp/radar", "cols": 60, "rows": 20])
         // The same one while the app runs: it knows the size its shell started with.
-        #expect(store.terminal(forSession: "s1") === terminal)
+        #expect(store.terminal(at: .session("s1")) === terminal)
         terminal.close()
-        #expect(store.terminal(forSession: "nope") == nil)
+        #expect(store.terminal(at: .session("nope")) == nil)
+    }
+
+    /// Manny, Dec 2026: into a computer without looking for a session that runs there.
+    @Test func aComputersOwnTerminalNeedsNoSession() async throws {
+        let relay = Relay()
+        relay.servesMachineList = true
+        let store = relay.store()
+        await store.refreshMachines()
+        #expect(store.sessionList.isEmpty)
+
+        let terminal = try #require(store.terminal(at: .machine("m1")))
+        var printed = ""
+        terminal.onOutput = { printed += $0 }
+        terminal.open(cols: 60, rows: 20)
+        try await until { !printed.isEmpty }
+        // One shell per computer, from any device, in its home folder.
+        #expect(relay.terminalLaunch == ["terminalKey": "machine:m1:terminal", "cwd": "~", "cols": 60, "rows": 20])
+        #expect(store.terminal(at: .machine("m1")) === terminal)
+        terminal.close()
     }
 
     // MARK: The models a machine lists

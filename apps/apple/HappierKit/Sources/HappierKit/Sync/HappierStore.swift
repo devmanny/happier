@@ -3215,9 +3215,9 @@ public final class HappierStore {
     /// Where the lists are kept between launches: a file per relay and account in Caches, beside
     /// its session list (the system may purge it; the machine is asked again).
     @ObservationIgnored private var listedModelsURL: URL?
-    /// The sessions' terminals opened since launch (`HappierStore+Terminal.swift`): each remembers
+    /// The terminals opened since launch (`HappierStore+Terminal.swift`): each remembers
     /// the size its shell started with, which its machine doesn't say again.
-    @ObservationIgnored var terminals: [String: MachineTerminal] = [:]
+    @ObservationIgnored var terminals: [TerminalPlace: MachineTerminal] = [:]
 
     private struct KeptModelListing: Codable {
         let machineId: String

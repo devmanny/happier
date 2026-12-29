@@ -17,7 +17,7 @@ extension HappierStore {
         switch outcome {
         case .moved:
             // Its shell was on the machine it left.
-            terminals[id] = nil
+            terminals[.session(id)] = nil
             return true
         case .cancelled:
             return false

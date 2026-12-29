@@ -865,7 +865,7 @@ private struct SessionToolbar: ViewModifier {
     @State private var showSessionTasks = false
     @State private var showOidoListen = false
     @State private var screenMachineId: String?
-    @State private var terminalSessionId: String?
+    @State private var terminalPlace: TerminalPlace?
     @State private var movingToMachine = false
     @Binding var showActivity: Bool
     @Binding var finding: Bool
@@ -919,7 +919,7 @@ private struct SessionToolbar: ViewModifier {
             }
             .modifier(RenameSessionAlert(session: $renaming))
             .remoteScreen(machineId: $screenMachineId)
-            .sessionTerminal(sessionId: $terminalSessionId)
+            .terminal(at: $terminalPlace)
             .sheet(isPresented: $movingToMachine) {
                 MoveSessionSheet(sessionId: sessionId)
             }
@@ -983,7 +983,7 @@ private struct SessionToolbar: ViewModifier {
         case .openInWindow: openWindow(id: SessionWindow.id, value: sessionId)
         case .browser: openBrowser()
         case .viewScreen: AppHaptics.light(); screenMachineId = details.screenMachineId
-        case .terminal: AppHaptics.light(); terminalSessionId = sessionId
+        case .terminal: AppHaptics.light(); terminalPlace = .session(sessionId)
         case .moveToMachine: AppHaptics.light(); movingToMachine = true
         case .folderColor(let color):
             AppHaptics.light()

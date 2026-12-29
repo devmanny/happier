@@ -7,17 +7,17 @@ import UIKit
 import AppKit
 #endif
 
-/// A session's terminal: the shell its machine's daemon runs in the session's folder
-/// (`MachineTerminal`), drawn by SwiftTerm. Opened from the conversation's ⓘ menu.
-struct SessionTerminalView: View {
-    let sessionId: String
+/// A terminal on one of your machines, run by its daemon (`MachineTerminal`) and drawn by SwiftTerm:
+/// a session's, in its folder (the conversation's ⓘ menu), or a computer's own (the list's Computers).
+struct PlaceTerminalView: View {
+    let place: TerminalPlace
     @Environment(HappierStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Group {
-                if let terminal = store.terminal(forSession: sessionId) {
+                if let terminal = store.terminal(at: place) {
                     TerminalScreen(terminal: terminal)
                 } else {
                     ContentUnavailableView("No Terminal", systemImage: "terminal",
@@ -25,7 +25,7 @@ struct SessionTerminalView: View {
                 }
             }
             .navigationTitle("Terminal")
-            .navigationSubtitle(folder ?? "")
+            .navigationSubtitle(placeName ?? "")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -35,9 +35,12 @@ struct SessionTerminalView: View {
         }
     }
 
-    /// The folder the shell starts in, named as the sidebar names it.
-    private var folder: String? {
-        store.sessions[sessionId]?.path.map { ($0 as NSString).lastPathComponent }
+    /// The folder the shell starts in, named as the sidebar names it; the computer for its own.
+    private var placeName: String? {
+        switch place {
+        case .session(let id): store.sessions[id]?.path.map { ($0 as NSString).lastPathComponent }
+        case .machine(let id): store.machines.first { $0.id == id }?.name
+        }
     }
 }
 
@@ -252,51 +255,47 @@ private final class TerminalBridge: @preconcurrency TerminalViewDelegate {
 
 // MARK: - Opening it
 
-/// Opens a session's terminal: a window of its own on a Mac, full screen elsewhere.
-private struct SessionTerminalPresenter: ViewModifier {
-    @Binding var sessionId: String?
+/// Opens a terminal: a window of its own on a Mac, full screen elsewhere.
+private struct TerminalPresenter: ViewModifier {
+    @Binding var place: TerminalPlace?
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.fullScreenCover(item: Binding(get: { sessionId.map(SessionTerminalTarget.init) }, set: { sessionId = $0?.id })) { target in
-            SessionTerminalView(sessionId: target.id)
+        content.fullScreenCover(item: $place) { place in
+            PlaceTerminalView(place: place)
         }
         #else
-        content.onChange(of: sessionId) { _, id in
-            guard let id else { return }
-            openWindow(id: SessionTerminalWindow.id, value: id)
-            sessionId = nil
+        content.onChange(of: place) { _, now in
+            guard let now else { return }
+            openWindow(id: TerminalWindow.id, value: now)
+            place = nil
         }
         #endif
     }
 }
 
-private struct SessionTerminalTarget: Identifiable {
-    let id: String
-}
-
 extension View {
-    func sessionTerminal(sessionId: Binding<String?>) -> some View {
-        modifier(SessionTerminalPresenter(sessionId: sessionId))
+    func terminal(at place: Binding<TerminalPlace?>) -> some View {
+        modifier(TerminalPresenter(place: place))
     }
 }
 
 #if os(macOS)
-/// One window per session's terminal.
-struct SessionTerminalWindow: View {
-    static let id = "session-terminal"
-    @Binding var sessionId: String?
+/// One window per terminal.
+struct TerminalWindow: View {
+    static let id = "terminal"
+    @Binding var place: TerminalPlace?
     @Environment(HappierStore.self) private var store
 
     var body: some View {
         Group {
-            if let sessionId {
-                SessionTerminalView(sessionId: sessionId)
+            if let place {
+                PlaceTerminalView(place: place)
             } else {
-                ContentUnavailableView("No Session Selected", systemImage: "terminal")
+                ContentUnavailableView("No Terminal", systemImage: "terminal")
             }
         }
         .task { store.restore() }

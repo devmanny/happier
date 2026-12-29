@@ -35,6 +35,9 @@ struct SessionListView: View {
     @Environment(\.tasksPanelAvailable) private var tasksPanelAvailable
     @Environment(NotificationInbox.self) private var inbox
     @State private var showRelay = false
+    /// A computer's screen or terminal, asked for in the Computers section.
+    @State private var screenMachineId: String?
+    @State private var terminalPlace: TerminalPlace?
     /// Resting, stopped and archived sessions open in their own window, at this section.
     @State private var olderSessions: OlderSessionsSection?
     /// The archive, loaded only while a search runs or the filter shows archived sessions.
@@ -1008,6 +1011,9 @@ extension SessionListView {
                 AgentsSection(sessions: listed.sessions ?? store.sessionList, drawer: isDrawer, selection: selection, open: open,
                               newSession: { newSessionAgent = $0 }, editing: $editingAgents)
             }
+            if query.isEmpty {
+                ComputersSection(drawer: isDrawer, screenMachineId: $screenMachineId, terminalPlace: $terminalPlace)
+            }
             if !query.isEmpty {
                 searchResults()
             } else if filter.isDefault {
@@ -1259,6 +1265,9 @@ extension SessionListView {
             await store.refreshAgentPhotos()
         }
         .task { await listed.follow(store) }
+        .task { await store.refreshMachines() }
+        .remoteScreen(machineId: $screenMachineId)
+        .terminal(at: $terminalPlace)
         .onChange(of: selection) { closed, now in
             guard now == nil, let closed, closed != NewChat.id else { return }
             justClosed = closed
