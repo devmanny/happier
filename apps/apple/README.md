@@ -375,6 +375,25 @@ process. On macOS 27 Happier Screen may not be listed: click +, press ⌘⇧G, p
 (Settings › Remote Screen › Copy Path), choose it, then scroll the sheet that opens and allow all
 five items before clicking Allow.
 
+**Agents using the Mac.** With **Let Agents Use This Mac** on (Settings › Remote Screen, off by default;
+`ComputerControlSwitch`, a file in the App Group), Happier Screen also does what this Mac's agents ask through
+`device.computer.v1`: `HappierScreenHost/ComputerControl/ComputerController.swift`, one thing at a time. An agent
+reads a window as text (`ComputerOutline`: a line and a ref per element, from the Accessibility tree) and acts on
+those refs, never on coordinates:
+
+- Pressing a control, choosing a menu item, writing in a native field and plain keys work with the app behind the
+  others. What needs it in front brings it there: any click in apps made with Chromium (Slack, Spark), which
+  accept a press and do nothing, and writing in web pages, which only take a paste. ⌘ shortcuts are refused for an
+  app that is behind, because it ignores them in silence.
+- A real click is only made if what's under the pointer is that element; the pointer then goes back.
+- After writing it reads the field again and says `not_verified` if the text isn't there, instead of writing twice.
+- It never writes in a password field nor shows what one has.
+
+While a session uses the Mac, and for 30 s after, the menu bar says which one, and **Stop Agents on This Mac**
+turns the switch off. The log has what was done and in which app, never what was written. To try it on real apps
+without the relay, a Debug copy signed for distribution (macOS ties the permissions to that signature) opened with
+`--computer-harness <folder>` answers the requests left in that folder (`ComputerHarness`).
+
 **The viewer.** iPad defaults to touch (tap where you click, hold for a right click, hold and move
 to drag, pinch to zoom and then one finger pans), iPhone to trackpad (one finger moves the pointer,
 tap clicks there); two fingers scroll in both, and Settings › Remote Screen changes the default.

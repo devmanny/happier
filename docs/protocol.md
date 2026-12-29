@@ -271,6 +271,26 @@ machines. The daemon never registers these methods.
   `browser_evaluate`, `browser_wait` and `browser_tabs`. These tools are auto-approved, and a
   Settings toggle on each device turns agent access off.
 
+#### Agents using a Mac (`device.computer.v1`)
+
+Happier Screen, the Mac app's helper, registers `<machineId>:device.computer.v1` with the CLI's
+credentials. A session on that Mac calls it like any machine RPC, so params and result are encrypted
+with that machine's data key. The daemon never registers it.
+
+- One method; `op` names the operation. Request and response schemas are in
+  `packages/protocol/src/deviceComputer/deviceComputerRpc.ts`. The Swift mirror is
+  `apps/apple/HappierKit/Sources/HappierKit/ComputerControl/ComputerControlRPC.swift`.
+- It answers `disabled` until the user lets agents use that Mac in the Mac app's settings, and again
+  after they stop them from the menu bar.
+- Every request carries `sessionId` and `sessionTitle`, set by the CLI. The refs of a read belong to
+  the session that made it, and a ref's number is never used twice.
+- A request is sent once. When the answer is lost, or the Mac can't see that an action worked
+  (`not_verified`), the agent is told to look before trying again.
+- Session agents on macOS see the operations as the Happier MCP tools `computer_apps`, `computer_read`,
+  `computer_screenshot`, `computer_click`, `computer_type`, `computer_key`, `computer_menu`,
+  `computer_open` and `computer_wait` (`apps/cli/src/mcp/deviceComputer`). They ask for permission like
+  any other tool.
+
 ## HTTP endpoints by area
 See `api.md` for the full HTTP endpoint catalog and auth flows.
 

@@ -141,13 +141,17 @@ final class DisplayAwake: @unchecked Sendable {
 final class HostStatusWriter: @unchecked Sendable {
     static let appGroup = "DPF7ZLTLN2.com.devmanny.happier"
 
+    /// What the helper and the Mac app leave each other.
+    static var folder: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appending(path: RemoteScreenHostStatus.folder)
+    }
+
     let url: URL?
     private let lock = NSLock()
     private var status: RemoteScreenHostStatus
 
     init(version: String) {
-        url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup)?
-            .appending(path: RemoteScreenHostStatus.folder).appending(path: RemoteScreenHostStatus.fileName)
+        url = Self.folder?.appending(path: RemoteScreenHostStatus.fileName)
         status = RemoteScreenHostStatus(pid: getpid(), hostVersion: version, updatedAt: Date(), permissions: HostPermissions.current(),
                                         relay: .connecting, viewer: nil, problem: nil, helperPath: Bundle.main.bundlePath)
     }
@@ -204,6 +208,8 @@ final class ClipboardBridge {
         let pasteboard = NSPasteboard.general
         guard pasteboard.changeCount != seen else { return }
         seen = pasteboard.changeCount
+        // An agent's text on its way to a field, not something copied.
+        guard pasteboard.types?.contains(PasteboardLoan.passing) != true else { return }
         guard let text = pasteboard.string(forType: .string), !text.isEmpty,
               text.utf8.count <= RemoteScreenControlMessage.maxClipboard else { return }
         send(text)

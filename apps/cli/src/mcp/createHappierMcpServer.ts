@@ -17,6 +17,8 @@ import { resolveSessionEncryptionContextFromCredentials } from '@/session/transp
 import { callExactMachineRpc, callMachineRpc } from '@/session/transport/rpc/machineRpc';
 import { createDeviceBrowserClient } from '@/mcp/deviceBrowser/deviceBrowserClient';
 import { registerDeviceBrowserMcpTools } from '@/mcp/deviceBrowser/registerDeviceBrowserMcpTools';
+import { invokeDeviceComputer, registerDeviceComputerMcpTools } from '@/mcp/deviceComputer/deviceComputerTools';
+import { getSessionNotificationTitle } from '@/agent/runtime/readyNotificationContext';
 import {
   PromptRegistryInstallRequestV1Schema,
   PromptRegistryInstallResponseV1Schema,
@@ -302,6 +304,18 @@ export function createHappierMcpServer(
       await callExactMachineRpc({ credentials, machineId: browserMachineId, method, request, timeoutMs }),
     { sessionId: client.sessionId });
     registerDeviceBrowserMcpTools(mcp, { invoke: deviceBrowser.invoke });
+
+    // The session's own Mac, through the Mac app's helper (Happier Screen).
+    if (process.platform === 'darwin') {
+      registerDeviceComputerMcpTools(mcp, {
+        invoke: async (request) => await invokeDeviceComputer(
+          async ({ method, request: params, timeoutMs }) =>
+            await callExactMachineRpc({ credentials, machineId: browserMachineId, method, request: params, timeoutMs }),
+          { sessionId: client.sessionId, sessionTitle: getSessionNotificationTitle(() => client.getMetadataSnapshot?.() ?? sessionMetadataSnapshot) },
+          request,
+        ),
+      });
+    }
   }
 
   return {
