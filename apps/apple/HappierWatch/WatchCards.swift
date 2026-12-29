@@ -204,6 +204,18 @@ final class WatchCards {
         saying[recording.sessionId] = Saying(recordingId: recording.id, seconds: seconds, askedBefore: known?.asked?.id)
     }
 
+    /// A new conversation about `task`, started by the iPhone where its New Session last did. It comes back
+    /// as the receiver, so its card is the one on screen, and its answer is read. What went wrong, if it did.
+    func startConversation(about task: String) async -> String? {
+        switch await phone.send(.newSession(text: task)) {
+        case .done(let sessionId):
+            if let sessionId { heard.sent(to: sessionId, words: nil) }
+            return nil
+        case .words: return nil
+        case .failed(let reason): return reason
+        }
+    }
+
     /// Its notification was tapped.
     func open(_ sessionId: String) {
         toRead = sessionId
