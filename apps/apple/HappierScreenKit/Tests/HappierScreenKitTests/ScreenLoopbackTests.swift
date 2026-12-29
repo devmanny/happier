@@ -113,6 +113,53 @@ struct ScreenLoopbackTests {
         ])
     }
 
+    /// Bigger letters while someone watches from a phone: the picture and the clicks follow the new size, and the
+    /// Mac gets its own back when they leave, however they leave.
+    @Test func aViewerChangesTheSizeAndTheMacGetsItsOwnBack() async throws {
+        let small = RemoteScreenSize(width: 1720, height: 720, retina: true)
+        var display = Self.ultrawide
+        display.sizes = [.init(width: 3440, height: 1440), small]
+        let rig = Rig(display: display)
+        let viewer = await rig.viewer(named: "iPhone")
+        let response = try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 956, h: 440, scale: 3), through: rig.connect)
+        #expect(response.display.sizes?.contains(small) == true)
+        try await until("the link opens") { viewer.session.state == .connected }
+
+        viewer.session.send(.resolution(small))
+        try await until("the viewer is told") {
+            viewer.events.messages.contains { if case .display(let now) = $0 { now.width == 1720 && now.original == .init(width: 3440, height: 1440) } else { false } }
+        }
+        try await until("the picture has the new size") { viewer.events.videoSizes.last == CGSize(width: 3440, height: 1440) && rig.sources.count == 2 }
+        viewer.session.send(.button(.left, down: true, at: CGPoint(x: 0.5, y: 0.5), clicks: 1, modifiers: []))
+        viewer.session.send(.button(.left, down: false, at: CGPoint(x: 0.5, y: 0.5), clicks: 1, modifiers: []))
+        try await until("a click lands where it looks") { rig.input.events.contains(.button(.left, down: true, at: CGPoint(x: 860, y: 360), clicks: 1)) }
+
+        // Another device takes over: it finds the Mac as it was.
+        let second = await rig.viewer(named: "iPad")
+        let next = try await second.session.connect(clientId: "ipad-1", idiom: .pad, viewport: .init(w: 1180, h: 820, scale: 2), through: rig.connect)
+        #expect(next.display.width == 3440 && next.display.original == nil)
+        #expect(rig.resizes == [small, nil])
+
+        try await until("the second link opens") { second.session.state == .connected }
+        second.session.send(.resolution(small))
+        try await until("it changes again") { rig.resizes.count == 3 }
+        second.session.close()
+        try await until("the Mac gets its own back") { rig.resizes == [small, nil, small, nil] }
+    }
+
+    @Test func aSizeTheDisplayRefusesLeavesEverythingAsItWas() async throws {
+        let rig = Rig(display: Self.ultrawide)
+        let viewer = await rig.viewer(named: "iPhone")
+        try await viewer.session.connect(clientId: "iphone-1", idiom: .phone, viewport: .init(w: 956, h: 440, scale: 3), through: rig.connect)
+        try await until("the link opens") { viewer.session.state == .connected }
+        viewer.session.send(.resolution(.init(width: 123, height: 45)))
+        try await until("the Mac says so") { viewer.events.messages.contains { if case .notice("resolution_failed", _) = $0 { true } else { false } } }
+        #expect(rig.sources.count == 1)
+        viewer.session.close()
+        try await until("it ends") { rig.host.viewer == nil }
+        #expect(rig.resizes.isEmpty)
+    }
+
     @Test func aNewViewerDisplacesTheOldOne() async throws {
         let rig = Rig(display: RemoteScreenDisplay(id: 1, name: "Built-in", width: 640, height: 400, scale: 2, main: true))
         let first = await rig.viewer(named: "iPhone")
@@ -246,7 +293,11 @@ private final class Rig: @unchecked Sendable {
     private var _sources: [SyntheticScreen] = []
     private var _viewerChanges: [ScreenHostService.Viewer?] = []
     private var _restarts = 0
+    private var _display: RemoteScreenDisplay
+    private var _resizes: [RemoteScreenSize?] = []
 
+    /// The sizes the Mac's display took, in order (nil: its own again).
+    var resizes: [RemoteScreenSize?] { lock.withLock { _resizes } }
     var sources: [SyntheticScreen] { lock.withLock { _sources } }
     var viewerChanges: [ScreenHostService.Viewer?] { lock.withLock { _viewerChanges } }
     var restartsAsked: Int { lock.withLock { _restarts } }
@@ -256,16 +307,33 @@ private final class Rig: @unchecked Sendable {
         let box = WeakRig()
         let input = RecordingInput()
         self.input = input
+        _display = display
+        let shown: @Sendable () -> RemoteScreenDisplay = { box.rig.map { rig in rig.lock.withLock { rig._display } } ?? display }
         host = ScreenHostService(environment: .init(
             hostVersion: "test",
-            status: { ([display], permissions) },
-            bounds: { $0 == display.id ? CGRect(x: 0, y: 0, width: display.width, height: display.height) : nil },
+            status: { ([shown()], permissions) },
+            bounds: { $0 == display.id ? CGRect(origin: .zero, size: shown().size) : nil },
             makeSource: {
                 let source = SyntheticScreen()
                 box.rig?.lock.withLock { box.rig?._sources.append(source) }
                 return source
             },
             input: input,
+            resize: { _, size in
+                guard let rig = box.rig else { return false }
+                return rig.lock.withLock {
+                    if let size, display.sizes?.contains(size) != true { return false }
+                    rig._resizes.append(size)
+                    rig._display = display
+                    if let size {
+                        rig._display.width = Double(size.width)
+                        rig._display.height = Double(size.height)
+                        rig._display.scale = size.retina ? 2 : 1
+                        rig._display.original = .init(width: Int(display.width), height: Int(display.height))
+                    }
+                    return true
+                }
+            },
             iceServers: iceServers,
             viewerChanged: { viewer in box.rig?.lock.withLock { box.rig?._viewerChanges.append(viewer) } },
             screenPermissionMissing: { box.rig?.lock.withLock { box.rig?._restarts += 1 } }))

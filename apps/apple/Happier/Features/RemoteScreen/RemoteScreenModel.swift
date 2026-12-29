@@ -343,6 +343,20 @@ final class RemoteScreenModel {
         sticky.tap(modifier)
     }
 
+    /// The sizes the Mac can take while this device watches; nil when there's nothing to choose.
+    var sizeMenu: RemoteScreenSizeMenu? {
+        guard let display, let sizes = display.sizes else { return nil }
+        let menu = RemoteScreenSizeMenu(sizes: sizes, original: display.original ?? RemoteScreenSize(display), viewport: geometry.viewSize)
+        return menu.suggested == nil && menu.others.isEmpty ? nil : menu
+    }
+
+    /// nil: the Mac's own size again.
+    func resize(_ size: RemoteScreenSize?) {
+        guard canControl else { return }
+        resetZoom()
+        session?.send(.resolution(size))
+    }
+
     func shortcut(_ shortcut: RemoteScreenKeymap.Shortcut) {
         guard canControl else { return }
         for message in shortcut.messages { session?.send(message) }

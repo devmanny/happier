@@ -106,14 +106,21 @@ public struct RemoteScreenDisplay: Codable, Equatable, Sendable, Identifiable {
     public var height: Double
     public var scale: Double
     public var main: Bool
+    /// The sizes it can take. Absent from an older Happier Screen, which can't change it.
+    public var sizes: [RemoteScreenSize]?
+    /// How it was before a viewer changed it; nil while it's as the Mac has it.
+    public var original: RemoteScreenSize?
 
-    public init(id: UInt32, name: String, width: Double, height: Double, scale: Double, main: Bool) {
+    public init(id: UInt32, name: String, width: Double, height: Double, scale: Double, main: Bool,
+                sizes: [RemoteScreenSize]? = nil, original: RemoteScreenSize? = nil) {
         self.id = id
         self.name = name
         self.width = width
         self.height = height
         self.scale = scale
         self.main = main
+        self.sizes = sizes
+        self.original = original
     }
 
     public var size: CGSize { CGSize(width: width, height: height) }
@@ -183,7 +190,7 @@ public struct RemoteScreenStatus: Codable, Equatable, Sendable {
     public var mainDisplay: RemoteScreenDisplay? { displays.first(where: \.main) ?? displays.first }
 }
 
-/// The kind of device watching; the Mac uses it to choose a resolution (Phase 2).
+/// The kind of device watching.
 public enum RemoteScreenIdiom: String, Codable, Sendable {
     case phone, pad, mac
 }

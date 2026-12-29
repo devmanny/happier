@@ -98,6 +98,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
             bounds: { HostDisplays.bounds($0) },
             makeSource: { ScreenCapturer(log: { log($0) }) },
             input: input,
+            resize: { HostDisplays.resize($0, to: $1) },
             iceServers: { HostIce.servers() },
             viewerChanged: { [weak self] viewer in
                 if let viewer { awake.hold(for: viewer.clientName) } else { awake.release() }

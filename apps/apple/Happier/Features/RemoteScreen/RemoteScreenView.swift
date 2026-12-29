@@ -261,6 +261,7 @@ private struct RemoteScreenTopBar: View {
                     model.resetZoom()
                 }
             }
+            RemoteScreenSizeButton(model: model)
             if let showsKeys {
                 Button("Keys", systemImage: "command") {
                     AppHaptics.light()
@@ -386,6 +387,7 @@ private struct RemoteScreenMacToolbar: ToolbarContent {
             if model.geometry.isZoomed {
                 Button("Fit Screen", systemImage: "arrow.down.right.and.arrow.up.left") { model.resetZoom() }
             }
+            RemoteScreenSizeButton(model: model)
             Button("Paste to Mac", systemImage: "doc.on.clipboard") {
                 if let text = NSPasteboard.general.string(forType: .string) { model.paste(text) }
             }
@@ -396,6 +398,49 @@ private struct RemoteScreenMacToolbar: ToolbarContent {
     }
 }
 #endif
+
+/// The Mac's resolution while you watch: bigger letters, or more room. It gets its own back when you leave.
+/// Not there for a Mac with one size, or with an older Happier Screen.
+private struct RemoteScreenSizeButton: View {
+    let model: RemoteScreenModel
+
+    var body: some View {
+        if let menu = model.sizeMenu, let display = model.display, model.canControl {
+            let now = RemoteScreenSize(display)
+            let own = display.original ?? now
+            Menu {
+                Section {
+                    entry(own, "The Mac's Own", selected: display.original == nil) { model.resize(nil) }
+                }
+                if let suggested = menu.suggested {
+                    Section {
+                        entry(suggested, "Best for This Device", selected: now.isAsBig(as: suggested)) { model.resize(suggested) }
+                    }
+                }
+                Section("More Sizes") {
+                    ForEach(menu.others, id: \.self) { size in
+                        entry(size, nil, selected: display.original != nil && now.isAsBig(as: size)) { model.resize(size) }
+                    }
+                }
+            } label: {
+                Label("Resolution", systemImage: "textformat.size")
+            }
+            .menuOrder(.fixed)
+            .help(Text("Resolution"))
+            .accessibilityValue(Text(verbatim: "\(now.width) × \(now.height)"))
+        }
+    }
+
+    private func entry(_ size: RemoteScreenSize, _ title: LocalizedStringKey?, selected: Bool, choose: @escaping () -> Void) -> some View {
+        Toggle(isOn: Binding(get: { selected }, set: { _ in
+            AppHaptics.selection()
+            choose()
+        })) {
+            if let title { Text(title) }
+            Text(verbatim: "\(size.width) × \(size.height)")
+        }
+    }
+}
 
 /// Keys the system keeps for itself on this device.
 private struct RemoteScreenShortcutsMenu: View {

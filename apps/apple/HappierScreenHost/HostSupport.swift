@@ -90,8 +90,47 @@ enum HostDisplays {
             let mode = CGDisplayCopyDisplayMode(id)
             let scale = mode.map { bounds.width > 0 ? Double($0.pixelWidth) / bounds.width : 1 } ?? 1
             return RemoteScreenDisplay(id: id, name: names[id] ?? "Display \(id)", width: bounds.width, height: bounds.height,
-                                       scale: scale, main: CGDisplayIsMain(id) != 0)
+                                       scale: scale, main: CGDisplayIsMain(id) != 0,
+                                       sizes: Array(Set(modes(of: id).map(size))), original: lock.withLock { originals[id] }.map(size))
         }
+    }
+
+    // MARK: Sizes
+
+    /// How each display was before a viewer changed it.
+    nonisolated(unsafe) private static var originals: [CGDirectDisplayID: CGDisplayMode] = [:]
+
+    private static func modes(of id: CGDirectDisplayID) -> [CGDisplayMode] {
+        // Without the option, the sharp ("Retina") ones are left out.
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        return (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []).filter { $0.isUsableForDesktopGUI() }
+    }
+
+    private static func size(_ mode: CGDisplayMode) -> RemoteScreenSize {
+        RemoteScreenSize(width: mode.width, height: mode.height, retina: mode.pixelWidth > mode.width)
+    }
+
+    /// Gives a display another of its sizes, or its own back (nil). For this process only: macOS undoes it by
+    /// itself if Happier Screen quits or dies.
+    static func resize(_ id: UInt32, to size: RemoteScreenSize?) -> Bool {
+        guard let now = CGDisplayCopyDisplayMode(id) else { return false }
+        let own = lock.withLock { originals[id] } ?? now
+        let mode = if let size {
+            // As fast as it is now when it can: a slower one makes the pointer drag.
+            modes(of: id).filter { Self.size($0) == size }.min { abs($0.refreshRate - own.refreshRate) < abs($1.refreshRate - own.refreshRate) }
+        } else {
+            own
+        }
+        guard let mode else { return false }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+        guard CGConfigureDisplayWithDisplayMode(config, id, mode, nil) == .success else {
+            CGCancelDisplayConfiguration(config)
+            return false
+        }
+        guard CGCompleteDisplayConfiguration(config, .forAppOnly) == .success else { return false }
+        lock.withLock { originals[id] = size == nil ? nil : own }
+        return true
     }
 
     static func bounds(_ id: UInt32) -> CGRect? {
