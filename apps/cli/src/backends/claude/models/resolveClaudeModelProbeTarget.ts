@@ -25,6 +25,8 @@ export type ClaudeModelProbeTarget = Readonly<{
   baseUrl: string | null;
   credential: ClaudeModelProbeCredential;
   cacheIdentity: string;
+  /** Where the effective environment (profile included) keeps Claude Code's settings. */
+  claudeConfigDir: string;
 }>;
 
 export type ClaudeProbeBinding = Readonly<{
@@ -204,6 +206,7 @@ export async function resolveClaudeModelProbeTarget(
     }
   }
 
+  const claudeConfigDir = resolveConfiguredClaudeConfigDir({ env: effectiveEnv });
   const baseUrl = normalizeExplicitBaseUrl(effectiveEnv);
   if (baseUrl === 'invalid') return null;
 
@@ -219,7 +222,7 @@ export async function resolveClaudeModelProbeTarget(
         nowMs: (params.nowMs ?? Date.now)(),
       });
       if (!credential) return null;
-      return { baseUrl, credential, cacheIdentity: targetCacheIdentity(baseUrl, credential) };
+      return { baseUrl, credential, cacheIdentity: targetCacheIdentity(baseUrl, credential), claudeConfigDir };
     } catch {
       return null;
     }
@@ -227,20 +230,18 @@ export async function resolveClaudeModelProbeTarget(
 
   const envCredential = readAuthFromEnv(effectiveEnv);
   if (envCredential) {
-    return { baseUrl, credential: envCredential, cacheIdentity: targetCacheIdentity(baseUrl, envCredential) };
+    return { baseUrl, credential: envCredential, cacheIdentity: targetCacheIdentity(baseUrl, envCredential), claudeConfigDir };
   }
 
   // Never pair a native saved subscription token with an explicitly configured third-party
   // endpoint. With the default endpoint, reading the native credential mirrors Claude Code login.
   if (baseUrl !== null) return null;
   try {
-    const native = await readClaudeCodeNativeCredential({
-      claudeConfigDir: resolveConfiguredClaudeConfigDir({ env: effectiveEnv }),
-    });
+    const native = await readClaudeCodeNativeCredential({ claudeConfigDir });
     const accessToken = readNonBlankString(native?.payload.claudeAiOauth.accessToken);
     if (!accessToken) return null;
     const credential = { kind: 'bearer' as const, value: accessToken };
-    return { baseUrl: null, credential, cacheIdentity: targetCacheIdentity(null, credential) };
+    return { baseUrl: null, credential, cacheIdentity: targetCacheIdentity(null, credential), claudeConfigDir };
   } catch {
     return null;
   }

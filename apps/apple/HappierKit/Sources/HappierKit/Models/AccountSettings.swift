@@ -127,6 +127,21 @@ public struct AccountSettings: Sendable, Equatable {
         [Self.agentFilesSyncKey: .bool(enabled)]
     }
 
+    // MARK: Walkie-talkie
+
+    /// The conversation that receives what's said with the walkie-talkie, whatever device it's said
+    /// on or picked from (native app only; other apps keep the key as it is).
+    static let walkieSessionKey = "nativeWalkieSessionV1"
+
+    public var walkieSessionId: String? {
+        values[Self.walkieSessionKey]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Empty rather than absent when off: writes only add or replace keys.
+    public func delta(walkieSessionId id: String?) -> [String: JSONValue] {
+        [Self.walkieSessionKey: .string(id ?? "")]
+    }
+
     // MARK: Agent order
 
     /// The order of the agents atop the session list, as profile ids, the same on every device

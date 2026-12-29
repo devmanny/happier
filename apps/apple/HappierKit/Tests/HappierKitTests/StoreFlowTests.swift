@@ -126,6 +126,33 @@ private let window = UUID()
         #expect(HappierStore(server: chosen).pendingTerminalConnect == nil)
     }
 
+    // MARK: The watch's walkie-talkie
+
+    @Test func theWatchGetsWhatWasSaidInAConversationNotOpenHere() async throws {
+        let relay = Relay()
+        let store = relay.store()
+        relay.sessionRows = [try relay.sessionRow(id: "s1", seq: 3)]
+        await store.refreshSessions()
+        relay.agentReply = Self.codexReply(Self.codexReplyText[...], state: "complete", updatedAtMs: 9_000)
+
+        let words = try #require(await store.walkieWords("s1"))
+        #expect(words.main?.text == String(Self.codexReplyText))
+        #expect(words.lines.contains { $0.mine })
+        // Reading it on the wrist doesn't open the conversation here.
+        #expect(store.transcripts["s1"] == nil)
+
+        // Going back: what's before it, until there's nothing older.
+        #expect(words.olderFrom == 1)
+        let last = try #require(await store.olderWalkieWords("s1", before: 3))
+        #expect(last.lines.map(\.seq) == [1, 2] && last.olderFrom == nil)
+
+        // What was said on the wrist has arrived once the relay has it, waiting its turn included.
+        relay.pendingRows = [Relay.queuedPendingRow("r1")]
+        let after = try #require(await store.walkieWords("s1", confirming: ["r1", "r2"]))
+        #expect(after.arrived == ["r1"])
+        #expect(after.asked?.text == "mensaje r1" && !after.isAnswered)
+    }
+
     // MARK: A session's terminal
 
     @Test func aSessionsTerminalIsAShellOnItsMachineInItsFolder() async throws {
@@ -1203,6 +1230,10 @@ private final class Relay: @unchecked Sendable {
                 log.add("messages after=\(after)" + (query["limit"].map { " limit=\($0)" } ?? ""))
                 let newer = rows.filter { ($0["seq"]?.intValue ?? 0) > after }
                 return (200, ["messages": .array(Array(newer.prefix(query["limit"].flatMap(Int.init) ?? newer.count))), "hasMore": false])
+            }
+            if let before = query["beforeSeq"].flatMap(Int.init) {
+                log.add("messages before=\(before)")
+                return (200, ["messages": .array(rows.filter { ($0["seq"]?.intValue ?? 0) < before }.reversed()), "hasMore": false])
             }
             log.add("messages latest")
             return (200, ["messages": .array(rows.reversed()), "hasMore": false])

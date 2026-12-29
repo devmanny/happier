@@ -758,6 +758,10 @@ extension View {
                         MessageSpeaker.shared.toggleAutoRead(session.id, store: store)
                     }
                 }
+                WalkieMenuButton(on: store.accountSettings?.walkieSessionId == session.id) {
+                    AppHaptics.selection()
+                    store.toggleWalkie(session.id)
+                }
                 if let path = session.path {
                     FolderColorMenu(path: path, current: store.accountSettings?.folderColor(for: path)) { color in
                         store.setFolderColor(color, forPath: path)
@@ -1353,6 +1357,12 @@ struct SessionRow: View, Equatable {
                                 .foregroundStyle(Color.userBubble)
                                 .symbolEffect(.variableColor.iterative, isActive: speaker.speakingText != nil && onScreen)
                                 .accessibilityLabel(Text("Reading new messages aloud"))
+                        }
+                        if store.accountSettings?.walkieSessionId == session.id {
+                            Image(systemName: WalkieMenuButton.symbol)
+                                .font(.caption2)
+                                .foregroundStyle(Color.userBubble)
+                                .accessibilityLabel(Text("Receives the walkie-talkie"))
                         }
                         Text(session.title)
                             .font(.subheadline.weight(.semibold))

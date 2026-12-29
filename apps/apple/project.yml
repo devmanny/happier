@@ -347,8 +347,10 @@ targets:
         # Everything comes from the iPhone app (no account keys, no relay on the wrist).
         WKRunsIndependentlyOfCompanionApp: false
         # Oído on the wrist: a recording started in the app goes on with the screen off.
-        NSMicrophoneUsageDescription: Happier listens when you turn on Oído on your watch, and your iPhone sends what's said to your Mac for transcription.
+        NSMicrophoneUsageDescription: Happier listens when you turn on Oído or talk with the walkie-talkie on your watch, and your iPhone sends what's said to your Mac for transcription.
         UIBackgroundModes: [audio]
+        # Reading aloud goes on with the wrist down (`WatchAwake`): the kind of session that lasts an hour.
+        WKBackgroundModes: [mindfulness]
         # A complication tapped opens its session.
         CFBundleURLTypes:
           - CFBundleURLName: com.devmanny.happier.watchkitapp
@@ -374,6 +376,8 @@ targets:
     platform: watchOS
     sources:
       - path: HappierWatchWidgets
+      # The control's action: compiled here to be offered, run in the watch app.
+      - path: HappierWatch/WalkieIntent.swift
       - path: HappierWidgets/WidgetAssets.xcassets
       - path: HappierWidgets/AgentBadge.swift
     dependencies:
@@ -394,6 +398,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.devmanny.happier.watchkitapp.widgets
         PRODUCT_NAME: HappierWatchWidgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WATCH_WIDGETS
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "4"

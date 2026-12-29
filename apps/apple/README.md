@@ -472,14 +472,16 @@ The watch keeps no account keys and never talks to the relay: the iPhone app is 
 `AttentionWidgetPublisher` sends it the same two snapshots the Home Screen widgets read
 (`AttentionSnapshot` with the first pending request and the agent's last words, `ActivitySnapshot`)
 as the WatchConnectivity application context; the watch app saves them in the App Group for its
-complications (Needs You, Working Now, Usage). Allow/Deny, a dictated reply and a dictated new
-session go back as `WatchMessage`s; the iPhone answers them through `HappierStore.handle(PushTap)`
-(the notification buttons' path, which signs in from the saved credentials when woken in the
-background) and `QuickSessionStart` → `createSession` with the agent, model, effort, machine and
-folder the new-session screen last used (`NewSessionDefaults`). "New session in Happier" is also
-an App Shortcut on both the iPhone and the watch (Siri, Shortcuts, the Ultra's Action button).
+complications (Push to Talk, Needs You, Working Now, Usage). The app is one screen: the walkie-talkie's
+cards, with Oído's ear in the corner. Approving and answering in writing are left to the iPhone and its
+notifications. What the watch asks goes to the iPhone as `WatchMessage`s, answered through
+`HappierStore` even when it's woken in the background. WatchConnectivity calls the reply handlers on
+its own queue: they must be `@Sendable`, or Swift closes the app (Dec 2026). "New session in Happier" is
+an App Shortcut on both the iPhone and the watch (Siri, Shortcuts, the Ultra's Action button), through
+`QuickSessionStart` → `createSession` with the agent, model, effort, machine and folder the
+new-session screen last used (`NewSessionDefaults`).
 
-**Oído on the wrist.** The Oído row at the top of the watch app starts and stops a recording
+**Oído on the wrist.** The ear at the top of the watch app starts and stops a recording
 (`WatchEar`). watchOS lets a recording start only with the app in front; it then goes on with the
 screen off (`UIBackgroundModes: audio`). The watch has no speech classifier and no relay: it writes
 AAC pieces of a minute (`PieceRecorder` with `OidoM4AWriter`), named by `OidoWatchRecording`
@@ -496,6 +498,61 @@ read) and the background time iOS grants until the spool is empty. A piece it ca
 starts again when the app is back in front. "Oído" (`ToggleOidoIntent`) is also an App Shortcut on
 the watch for the Ultra's Action button (Settings › Action Button › Shortcut), Siri and Shortcuts: it
 opens the app (a recording can't start from the background), listens or stops, and taps the wrist.
+
+**Walkie-talkie.** The watch shows one card per conversation (`WatchCards`, `WalkieView`): the crown
+turns through the pinned ones, in the order of the iPhone's Pinned section, and then the most recent, 15 in all
+without the ones another started. They keep their place from the first turn of the crown until the app is next opened,
+turning it up goes up the list (`WalkieCrown`). The screen goes past the system's margins to the edge, with the buttons following the corners,
+and the one on screen hears you. The receiver is an account setting (`nativeWalkieSessionV1`), so any
+device can change it: also **Receive Walkie-Talkie** in a conversation's ⓘ menu or its context menu in
+the list, where a small watch marks it. The iPhone leaves the watch the receiver and the list
+(`WalkieContext`, in the application context; a new receiver goes at once, not at the widgets' pace). A
+choice made on the watch goes back as `WatchMessage.walkieTarget`, or with `transferUserInfo` while the
+phone is out of reach.
+
+A card shows what you said last, in blue, and what the agent answered. While it's on screen the watch
+asks the iPhone for the last messages (`WatchMessage.words` → `HappierStore.walkieWords`, read without
+opening the conversation, with yours still waiting for the agent), every 25 s, or every 5 s while the
+agent works, owes an answer or is being read. `WalkieWords.main` picks the answer since your last message,
+skipping the short asides after it ("nothing else found"), and the card opens there (`anchorId`). The finger
+moves inside the conversation, never to another one: down to the rest of a long answer, up to older messages,
+which load on the way (`WatchMessage.olderWords`). Touching one reads it aloud, unless the speaker is crossed out.
+
+What arrives is read aloud in order (`WalkieHeard`): the speaker has a blue ring while that's on, and touching
+it crosses it out and silences the watch until it's touched again (which reads what's on screen). Closing the
+app silences it at once too, and it doesn't start by itself when it's opened again; with the wrist down
+(`isLuminanceReduced`) it goes on. watchOS freezes an app soon after the screen dims and lets it go on sounding only
+through headphones (the speaker, just from the Series 10 and the Ultra 2 on), so while it reads the app holds an
+extended session (`WatchAwake`, `WKBackgroundModes`: an hour at most, over when the crown is pressed). It never reads while Oído listens or you talk. The voice is the watch's
+own, synthesized ahead into one stream that doesn't stop between messages (`SpeechStream`): with the
+system's own queue the app was suspended between sentences with the wrist down and long messages came
+out in bursts. A notification's sound or Siri only pauses it, when the sound stops for any other reason it goes on
+from that phrase, and a phrase the synthesizer never answers for is left out rather than all that follows. When a
+reading is cut short, by you too, the iPhone saves what happened, never what was read, with its reports
+(`watchWentQuiet` in `happier diagnostics pull`, with the watch's build); so does the first whole one of each build
+(`SpeechTrace`). The stream stays on five minutes after the last word, so what comes next is read with the
+wrist down too, if the iPhone still answers; later, the notification taps the wrist, and touching it opens
+that card and reads it, unless the speaker is crossed out.
+
+Holding **Talk** records until it's let go; sliding up to the top of the screen first cancels, with the whole
+screen in red and a tap on the wrist to say so, and six seconds to undo it. A tap talks hands-free until the next one, as do the **Push to
+Talk** complication (`happier-watch://talk`), control (`TalkControl`: the Ultra's Action button, under Settings
+› Action Button, and Control Center) and App Shortcut, all through `ToggleWalkieIntent`. A tap on the wrist
+says the microphone is on. A touch the system takes away (a notification on top) isn't letting go: it goes
+on hands-free (`WalkieButton.touchLost`), and while you talk nothing is refreshed, shown or sounded. When a
+call or Siri takes the microphone the same recording goes on after it. Oído on the watch lends the
+microphone meanwhile.
+
+**Nothing said is lost.** The recording (`WalkieRecording`, one file however long it is) names the
+conversation it was said to, so changing the receiver afterwards doesn't reroute it, and stays on the watch
+(`WalkieOutbox`) until its message is in that conversation: the watch asks about it with its `words`, and the
+relay finds it by its local id, the recording's. After ten minutes without showing up it's sent again by itself, up to three times; after
+two, or when the app closed while you talked (it's rebuilt from an uncompressed copy written as you go),
+the card says so and offers to send it or delete it. The iPhone puts it in Oído's spool whole, ahead of
+everything else and without the speech gate, with `mode` `walkie` and `session_id` in its manifest; the
+`oido` server on the Mac transcribes it first, sends the text with `happier session send` and keeps trying for a
+week. Every step ignores one it already has. It needs Oído's computer chosen on the iPhone (Settings ›
+Oído) and an `oido` server that knows the walkie-talkie; an older one moves these to `rechazados/`.
 
 ## Current scope
 

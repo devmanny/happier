@@ -1,3 +1,4 @@
+import AppIntents
 import HappierKit
 import SwiftUI
 import WidgetKit
@@ -7,6 +8,8 @@ import WidgetKit
 @main
 struct HappierWatchWidgets: WidgetBundle {
     var body: some Widget {
+        TalkWidget()
+        TalkControl()
         NeedsYouWidget()
         WorkingWidget()
         UsageWidget()
@@ -34,8 +37,62 @@ struct WatchProvider: TimelineProvider {
     }
 }
 
-private func sessionURL(_ item: AttentionSnapshot.Item?) -> URL? {
-    item.flatMap { URL(string: "happier-watch://session/\($0.sessionId)") }
+// MARK: - Talk
+
+/// The walkie-talkie one tap away on any watch: it opens the app already recording; a tap there sends it.
+struct TalkWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "happier.watch.talk", provider: WatchProvider()) { entry in
+            TalkView(receiver: entry.context?.walkie?.target?.title)
+        }
+        .configurationDisplayName("Push to Talk")
+        .description("Starts talking to the conversation you chose.")
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
+    }
+}
+
+/// The same as a control: what the Ultra's Action button and Control Center can be set to (watchOS 26).
+struct TalkControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "happier.watch.talk.control") {
+            ControlWidgetButton(action: ToggleWalkieIntent()) { Label("Push to Talk", systemImage: "mic.fill") }
+        }
+        .displayName("Push to Talk")
+        .description("Starts talking to the conversation you chose. Press again to send.")
+    }
+}
+
+private struct TalkView: View {
+    let receiver: String?
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        content
+            .widgetURL(URL(string: "happier-watch://talk"))
+            .containerBackground(for: .widget) { Color.clear }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch family {
+        case .accessoryRectangular:
+            HStack(spacing: 8) {
+                Image(systemName: "mic.fill").font(.title2).widgetAccentable()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Talk").font(.headline)
+                    if let receiver { Text(receiver).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+            }
+        case .accessoryInline:
+            Label("Talk", systemImage: "mic.fill")
+        default:
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: "mic.fill").font(.title3).widgetAccentable()
+            }
+            .accessibilityLabel(Text("Talk"))
+        }
+    }
 }
 
 // MARK: - Needs You
@@ -63,7 +120,6 @@ private struct NeedsYouView: View {
 
     var body: some View {
         content
-            .widgetURL(sessionURL(first))
             .containerBackground(for: .widget) { Color.clear }
     }
 

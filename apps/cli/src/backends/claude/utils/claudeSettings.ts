@@ -2,8 +2,9 @@
  * Claude-related settings helpers.
  *
  * IMPORTANT:
- * Happier does NOT read Claude Code's `settings.json` (or any of its setting-source files).
- * Claude reads and merges those settings internally.
+ * Happier does NOT act on Claude Code's `settings.json` (or any of its setting-source files).
+ * Claude reads and merges those settings internally. The one read is for display: the effort a
+ * model starts with (`readClaudeConfiguredEffortLevels`).
  *
  * For Happier-owned behavior (like whether we append co-authored-by credits),
  * we rely solely on Happier settings propagated into env vars.

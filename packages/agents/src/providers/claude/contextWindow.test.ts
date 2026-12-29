@@ -26,6 +26,13 @@ describe('claude 1m context facts', () => {
     expect(isClaude1mContextSupportedModelId('claude-sonnet-4-6[1m]')).toBe(true);
   });
 
+  it.each(['claude-opus-5-6', 'claude-sonnet-5-6'])('marks %s as always 1M', (modelId) => {
+    expect(isClaude1mContextSupportedModelId(modelId)).toBe(true);
+    expect(isClaude1mAlwaysOnModelId(modelId)).toBe(true);
+    expect(isClaude1mContextOptInModelId(modelId)).toBe(false);
+    expect(resolveClaudeContextWindowTokensForModelId(modelId)).toBe(1_000_000);
+  });
+
   it('marks non-1M models as unsupported', () => {
     expect(isClaude1mContextSupportedModelId('claude-haiku-4-5')).toBe(false);
     expect(isClaude1mContextSupportedModelId('claude-opus-4-5')).toBe(false);

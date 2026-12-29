@@ -37,7 +37,8 @@ struct ChatView: View {
             notificationsMuted: session?.notificationsMuted == true,
             screenMachineId: screenMachineId(of: session),
             hasTerminal: session?.machineId != nil,
-            movable: store.sessionMovesAvailable && store.sessionMoves[sessionId] == nil && session.map(SessionMove.canMove) == true)
+            movable: store.sessionMovesAvailable && store.sessionMoves[sessionId] == nil && session.map(SessionMove.canMove) == true,
+            receivesWalkie: store.accountSettings?.walkieSessionId == sessionId)
     }
 
     /// The Mac the session runs on, when its screen can be opened from the ⓘ menu. The session
@@ -972,6 +973,9 @@ private struct SessionToolbar: ViewModifier {
         case .toggleReadAloud:
             AppHaptics.light()
             MessageSpeaker.shared.toggleAutoRead(sessionId, store: store)
+        case .toggleWalkie:
+            AppHaptics.selection()
+            store.toggleWalkie(sessionId)
         case .toggleNotifications:
             AppHaptics.selection()
             let muted = store.sessions[sessionId]?.notificationsMuted == true
@@ -1243,10 +1247,12 @@ private struct SessionDetailsMenu: View, Equatable {
         var hasTerminal = false
         /// It can go to another machine, and isn't on its way to one.
         var movable = false
+        /// What's said with the walkie-talkie comes here.
+        var receivesWalkie = false
     }
 
     enum Action {
-        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, listenWithOido, viewScreen, terminal, moveToMachine
+        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, toggleWalkie, listenWithOido, viewScreen, terminal, moveToMachine
         case folderColor(AccountSettings.FolderColor?)
     }
 
@@ -1288,6 +1294,8 @@ private struct SessionDetailsMenu: View, Equatable {
                 if readAloudInMenu {
                     ReadAloudMenuButton(sessionId: details.sessionId) { perform(.toggleReadAloud) }
                 }
+                // What's said holding the watch's button comes here, whichever device chose it.
+                WalkieMenuButton(on: details.receivesWalkie) { perform(.toggleWalkie) }
                 // The session's bell, with its state: on by default; off, it never notifies you. It
                 // still reports to its parent session, which notifies as usual.
                 Button(details.notificationsMuted ? "Turn On Notifications" : "Mute Notifications",
@@ -1357,6 +1365,24 @@ final class ChatScrollState {
     var geometry: ChatScroll.Geometry?
     var visibleIds: [String] = []
     var followScheduled = false
+}
+
+/// One conversation of the account receives the walkie-talkie; choosing another moves it there.
+struct WalkieMenuButton: View {
+    static let symbol = "applewatch.radiowaves.left.and.right"
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(on ? "Stop Receiving Walkie-Talkie" : "Receive Walkie-Talkie", systemImage: Self.symbol, action: action)
+    }
+}
+
+extension HappierStore {
+    func toggleWalkie(_ sessionId: String) {
+        let on = accountSettings?.walkieSessionId == sessionId
+        Task { await setWalkieSession(on ? nil : sessionId) }
+    }
 }
 
 /// "Read new messages aloud" in the ⓘ menu, with its state, when the bar has no room for it.

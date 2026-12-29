@@ -18,7 +18,7 @@ struct NewHappierSessionIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         switch await PhoneLink.shared.send(.newSession(text: text)) {
-        case .done: return .result(dialog: "Started. The agent is on it.")
+        case .done, .words: return .result(dialog: "Started. The agent is on it.")
         case .failed(let reason): throw WatchIntentError.failed(reason)
         }
     }
@@ -39,6 +39,9 @@ struct HappierWatchShortcuts: AppShortcutsProvider {
         AppShortcut(intent: NewHappierSessionIntent(),
                     phrases: ["New session in \(.applicationName)", "Start a \(.applicationName) session", "Ask \(.applicationName) to work on something"],
                     shortTitle: "New Session", systemImageName: "plus.bubble.fill")
+        AppShortcut(intent: ToggleWalkieIntent(),
+                    phrases: ["Talk with \(.applicationName)", "Push to talk in \(.applicationName)"],
+                    shortTitle: "Push to Talk", systemImageName: "dot.radiowaves.left.and.right")
         AppShortcut(intent: ToggleOidoIntent(),
                     phrases: ["Listen with \(.applicationName)", "Oído in \(.applicationName)", "Stop listening in \(.applicationName)"],
                     shortTitle: "Oído", systemImageName: "ear")

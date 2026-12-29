@@ -26,6 +26,12 @@ const INSTALLED_RUNTIME_CAPABILITIES_TTL_MS = 12 * 60 * 60 * 1_000;
 export type ClaudeInstalledRuntimeCapabilities = Readonly<{
   supportsEffort: boolean;
   supportsUltracode: boolean;
+  /**
+   * `false` when a probe never answered (a timeout on a busy machine, a spawn that couldn't run):
+   * an unsupported control is then only unknown. Enough to leave it out of a launch, not to forget
+   * what the user chose.
+   */
+  conclusive?: false;
 }>;
 
 /** Installed-runtime half of Claude model-option admission; model capability is checked separately. */
@@ -191,6 +197,10 @@ type InstalledRuntimeCapabilitiesProbeOutcome = Readonly<{
   conclusive: boolean;
 }>;
 
+function toCapabilities(outcome: InstalledRuntimeCapabilitiesProbeOutcome): ClaudeInstalledRuntimeCapabilities {
+  return outcome.conclusive ? outcome.capabilities : { ...outcome.capabilities, conclusive: false };
+}
+
 /**
  * Resolve the controls recognized by the installed Claude Code parser.
  *
@@ -300,7 +310,7 @@ export async function probeClaudeInstalledRuntimeCapabilities(
   }> = {},
 ): Promise<ClaudeInstalledRuntimeCapabilities> {
   const identity = (options.resolveInstalledCliIdentity ?? resolveInstalledClaudeCliIdentity)(params.processEnv);
-  if (identity === null) return (await runInstalledRuntimeCapabilitiesProbe(params, probe)).capabilities;
+  if (identity === null) return toCapabilities(await runInstalledRuntimeCapabilitiesProbe(params, probe));
 
   const nowMs = options.nowMs ?? Date.now;
   const cached = installedRuntimeCapabilitiesCache.get(identity);
@@ -314,6 +324,6 @@ export async function probeClaudeInstalledRuntimeCapabilities(
     if (outcome.conclusive) {
       installedRuntimeCapabilitiesCache.setSuccess(identity, outcome.capabilities, { nowMs: nowMs() });
     }
-    return outcome.capabilities;
+    return toCapabilities(outcome);
   });
 }

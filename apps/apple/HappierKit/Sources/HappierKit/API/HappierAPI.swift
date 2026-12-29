@@ -142,6 +142,15 @@ public struct HappierAPI: Sendable {
 
     // MARK: Pending queue (`pendingRoutes.ts`)
 
+    /// Whether a message sent with this id is in the conversation.
+    public func hasMessage(sessionId: String, localId: String) async throws -> Bool {
+        do {
+            return try await http.get("/v2/sessions/\(sessionId)/messages/by-local-id/\(localId)")["message"] != nil
+        } catch let error as HTTPClient.ServerError where error.status == 404 {
+            return false
+        }
+    }
+
     public func pending(sessionId: String) async throws -> [JSONValue] {
         try await http.get("/v2/sessions/\(sessionId)/pending", query: ["includeDiscarded": "1"])["pending"]?.arrayValue ?? []
     }

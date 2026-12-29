@@ -3,26 +3,29 @@ import { logger } from '@/ui/logger';
 
 import { reconcileClaudeSessionModelsState } from '../sessionModels/reconcileClaudeSessionModelsState';
 import { resolveClaudeEffortLevelsFromModelDescriptor } from '../models/resolveClaudeModelCatalog';
-import { resolveClaudeEffortLevelsForModel } from '../utils/claudeEffort';
+import { isCuratedClaudeModelId, resolveClaudeEffortLevelsForModel } from '../utils/claudeEffort';
 import { probeClaudeInstalledRuntimeCapabilities, type ClaudeInstalledRuntimeCapabilities } from './probeClaudeInstalledRuntimeCapabilities';
 import { resolveClaudeSessionModelsState } from './resolveClaudeSessionModelsState';
 
 /** Options that only exist while the installed CLI can apply `--effort`. */
-const EFFORT_DEPENDENT_OPTION_IDS = ['reasoning_effort', 'ultracode'] as const;
+type EffortDependentOptionId = 'reasoning_effort' | 'ultracode';
 
 /**
- * Drop effort-dependent overrides the selected model does not advertise.
+ * Drop effort-dependent overrides the selected model or the installed CLI is known not to have.
  *
  * Hiding the controls from `sessionModelsV1` is not enough: the composer emits whatever overrides
  * are in metadata regardless of which options are advertised, and treats them as non-steerable — so
  * a stale `ultracode` would keep riding later prompts and could push a busy send down the
  * "provider config change refused" path.
+ *
+ * Only what is known: a model newer than the static table on a start without the Models API (an
+ * expired token, no network), or a capability probe that timed out, says nothing about the model.
+ * Dropping the user's level then lost it at every such start.
  */
 function withoutUnsupportedEffortDependentOverrides(
   prev: Metadata,
-  supportedOptionIds: ReadonlySet<string>,
+  unsupportedOptionIds: readonly EffortDependentOptionId[],
 ): Metadata {
-  const unsupportedOptionIds = EFFORT_DEPENDENT_OPTION_IDS.filter((id) => !supportedOptionIds.has(id));
   if (unsupportedOptionIds.length === 0) return prev;
 
   const next = { ...prev };
@@ -36,7 +39,7 @@ function withoutUnsupportedEffortDependentOverrides(
 
     const retained = Object.fromEntries(
       Object.entries(overrides).filter(
-        ([id]) => !unsupportedOptionIds.includes(id as typeof unsupportedOptionIds[number]),
+        ([id]) => !unsupportedOptionIds.includes(id as EffortDependentOptionId),
       ),
     );
     next[key] = { ...state, overrides: retained };
@@ -90,15 +93,25 @@ export async function publishClaudeSessionModelsMetadataBestEffort(params: Reado
   const effortLevels = resolveClaudeEffortLevelsForModel(
     currentModelId, resolveClaudeEffortLevelsFromModelDescriptor(selectedModel),
   );
-  const selectedModelOptionIds = new Set<string>();
-  if (installedCapabilities.supportsEffort && effortLevels.length > 0) selectedModelOptionIds.add('reasoning_effort');
-  if (installedCapabilities.supportsEffort && installedCapabilities.supportsUltracode && effortLevels.includes('xhigh')) {
-    selectedModelOptionIds.add('ultracode');
+  // The options a list carries are already filtered by the installed CLI, so they say something
+  // about the model only when that CLI takes `--effort`. `updatedAt` is zero for the static list.
+  const effortLevelsAreKnown = isCuratedClaudeModelId(currentModelId)
+    || (state.updatedAt > 0 && selectedModel !== undefined && installedCapabilities.supportsEffort);
+  const runtimeIsKnown = installedCapabilities.conclusive !== false;
+  const unsupportedOptionIds: EffortDependentOptionId[] = [];
+  if ((runtimeIsKnown && !installedCapabilities.supportsEffort) || (effortLevelsAreKnown && effortLevels.length === 0)) {
+    unsupportedOptionIds.push('reasoning_effort');
+  }
+  if (
+    (runtimeIsKnown && !(installedCapabilities.supportsEffort && installedCapabilities.supportsUltracode))
+    || (effortLevelsAreKnown && !effortLevels.includes('xhigh'))
+  ) {
+    unsupportedOptionIds.push('ultracode');
   }
 
   try {
     await params.session.updateMetadata((prev) => {
-      const base = withoutUnsupportedEffortDependentOverrides(prev, selectedModelOptionIds);
+      const base = withoutUnsupportedEffortDependentOverrides(prev, unsupportedOptionIds);
       const reconciled = (params.reconcileModels ?? reconcileClaudeSessionModelsState)({
         metadata: base,
         incomingState: state,

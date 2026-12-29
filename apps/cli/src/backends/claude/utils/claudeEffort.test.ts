@@ -8,34 +8,24 @@ import {
 } from './claudeEffort';
 
 describe('buildClaudeEffortCliArgs', () => {
-  it('treats Fable 5 high as the default effort', () => {
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-fable-5', effort: 'high' })).toEqual([]);
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-fable-5', effort: 'xhigh' })).toEqual(['--effort', 'xhigh']);
+  // Claude Code's settings.json can start a model at any level, so Happier's idea of the model's default
+  // says nothing about what a launch without the flag would use.
+  it.each([
+    ['claude-opus-5-6', 'high'], ['claude-fable-5', 'high'], ['claude-opus-4-8', 'high'], ['claude-opus-5', 'high'],
+    ['claude-opus-4-7', 'xhigh'], ['claude-opus-5-5', 'medium'], ['opus', 'medium'],
+  ])('sends the effort chosen for %s even when it is the model default (%s)', (modelId, effort) => {
+    expect(resolveClaudeDefaultEffortForModel(modelId)).toBe(effort);
+    expect(buildClaudeEffortCliArgs({ modelId, effort })).toEqual(['--effort', effort]);
+    expect(buildClaudeEffortCliArgs({ modelId, effort: 'low' })).toEqual(['--effort', 'low']);
   });
 
-  it('treats Opus 4.8 high as the default effort', () => {
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-4-8', effort: 'high' })).toEqual([]);
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-4-8', effort: 'xhigh' })).toEqual(['--effort', 'xhigh']);
-  });
-
-  it('treats Opus 5 high as the default effort', () => {
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-5', effort: 'high' })).toEqual([]);
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-5', effort: 'xhigh' })).toEqual(['--effort', 'xhigh']);
-  });
-
-  it('treats the generic opus alias as the current flagship Claude model for default effort resolution', () => {
-    expect(buildClaudeEffortCliArgs({ modelId: 'opus', effort: 'medium' })).toEqual([]);
-    expect(buildClaudeEffortCliArgs({ modelId: 'opus', effort: 'high' })).toEqual(['--effort', 'high']);
-    expect(buildClaudeEffortCliArgs({ modelId: 'opus', effort: 'xhigh' })).toEqual(['--effort', 'xhigh']);
-  });
-
-  it('keeps Opus 4.7 behavior where high still requires an explicit override', () => {
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-4-7', effort: 'high' })).toEqual(['--effort', 'high']);
+  it('leaves the level to Claude Code when none was chosen', () => {
+    expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-5-6', effort: undefined })).toEqual([]);
   });
 
   it('resolves effort for [1m]-suffixed model ids the same as the bare id', () => {
     expect(buildClaudeEffortCliArgs({ modelId: 'claude-fable-5[1m]', effort: 'xhigh' })).toEqual(['--effort', 'xhigh']);
-    expect(buildClaudeEffortCliArgs({ modelId: 'claude-fable-5[1m]', effort: 'high' })).toEqual([]);
+    expect(buildClaudeEffortCliArgs({ modelId: 'claude-fable-5[1m]', effort: 'high' })).toEqual(['--effort', 'high']);
     expect(buildClaudeEffortCliArgs({ modelId: 'claude-sonnet-4-6[1m]', effort: 'low' })).toEqual(['--effort', 'low']);
   });
 
