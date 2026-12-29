@@ -42,8 +42,6 @@ struct Composer: View {
     @State private var trashX: CGFloat?
     @State private var micX: CGFloat?
     @State private var textBeforeTalking = ""
-    /// The mic was held from the box at rest: it stays like that, under the finger, though the words come in.
-    @State private var talkingFromRest = false
     @State private var showCamera = false
     @State private var showCameraPermission = false
     @State private var focused = false
@@ -73,23 +71,6 @@ struct Composer: View {
         loadingAttachments == 0 && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
 
-    /// Nothing being written: one line with +, the field and the mic. The model, the permissions and send come
-    /// out when you're going to write (Manny, Dec 2026: less noise). A Mac has room for them, and a pointer.
-    private var isAtRest: Bool {
-        #if os(iOS)
-        if talking { return talkingFromRest }
-        return !focused && text.isEmpty && attachments.isEmpty && loadingAttachments == 0 && !dictation.isRecording
-            && store.armedAgents[sessionId] == nil
-        #else
-        return false
-        #endif
-    }
-
-    private var placeholder: String {
-        if isAtRest { return session?.agentIdentity.map { String(localized: "Message \($0.name)…") } ?? String(localized: "Message…") }
-        return String(localized: working ? "Steer or queue a message…" : "Describe a task or ask a question…")
-    }
-
     private func add(_ drafts: [AttachmentDraft]) {
         AttachmentLoader.add(drafts, to: $attachments, store: store)
     }
@@ -99,7 +80,6 @@ struct Composer: View {
     private func startTalking() {
         guard !talking else { return }
         textBeforeTalking = text
-        talkingFromRest = isAtRest
         talkCancelArmed = false
         talking = true
         // The microphone holds audio first: reading aloud, turned on just below, must not start
@@ -270,92 +250,68 @@ struct Composer: View {
             if !attachments.isEmpty || loadingAttachments > 0 {
                 AttachmentStrip(attachments: $attachments, loading: loadingAttachments)
             }
-            // The field is in the same place of the tree at rest and while writing: anywhere else it would be
-            // another field, and lose the keyboard it's just been given.
-            HStack(spacing: 6) {
-                HStack(spacing: 2) {
-                    if isAtRest { addMenu }
-                    ComposerTextField(
-                        text: $text,
-                        placeholder: placeholder,
-                        isFocused: $focused,
-                        editor: editor,
-                        onSubmit: { send() },
-                        onPasteImages: { add($0) },
-                        onMentionQuery: { query in
-                            withAnimation(.smooth(duration: 0.2)) { mentionQuery = query }
-                        }
-                    )
-                    .task(id: mentionQuery) {
-                        guard let query = mentionQuery else {
-                            fileResults = .loading
-                            return
-                        }
-                        guard let machineId = session?.machineId, let path = session?.path else { return }
-                        fileResults = await FileSuggestionResults.load(query, in: path, on: machineId, limit: 6, store: store) ?? fileResults
-                    }
-                    .padding(.horizontal, 6)
-                    .onChange(of: text) { _, new in
-                        if let until = discardDictationUntil, !focused, .now < until, !new.isEmpty {
-                            Self.log.notice("dropped \(new.count, privacy: .public) characters of keyboard dictation after send")
-                            text = ""
-                        }
-                    }
+            ComposerTextField(
+                text: $text,
+                placeholder: String(localized: working ? "Steer or queue a message…" : "Describe a task or ask a question…"),
+                isFocused: $focused,
+                editor: editor,
+                onSubmit: { send() },
+                onPasteImages: { add($0) },
+                onMentionQuery: { query in
+                    withAnimation(.smooth(duration: 0.2)) { mentionQuery = query }
                 }
-                .opacity(isAtRest && talking ? 0 : 1)
-                .allowsHitTesting(!(isAtRest && talking))
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX + TalkPanel.trashCenter } action: { if isAtRest { trashX = $0 } }
+            )
+            .task(id: mentionQuery) {
+                guard let query = mentionQuery else {
+                    fileResults = .loading
+                    return
+                }
+                guard let machineId = session?.machineId, let path = session?.path else { return }
+                fileResults = await FileSuggestionResults.load(query, in: path, on: machineId, limit: 6, store: store) ?? fileResults
+            }
+            .padding(.horizontal, 6)
+            .onChange(of: text) { _, new in
+                if let until = discardDictationUntil, !focused, .now < until, !new.isEmpty {
+                    Self.log.notice("dropped \(new.count, privacy: .public) characters of keyboard dictation after send")
+                    text = ""
+                }
+            }
+
+            HStack(spacing: 8) {
+                // Push to talk takes over this part of the row (WhatsApp): the trash, "Slide to
+                // cancel" and the moving bars in place of these controls, which hide meanwhile.
+                HStack(spacing: 8) {
+                    addMenu
+                    if let controls {
+                        modelPill(controls)
+                        permissionPill(controls)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .opacity(talking ? 0 : 1)
+                .allowsHitTesting(!talking)
+                .accessibilityHidden(talking)
+                // Where the trash will be: the panel lays it out from this edge.
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX + TalkPanel.trashCenter } action: { trashX = $0 }
                 .overlay {
-                    if isAtRest, talking {
+                    if talking {
                         TalkPanel(levels: dictation.levels, cancelArmed: talkCancelArmed)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
-                if isAtRest {
+                // Until something is typed: a photo alone can still be sent, or spoken about first.
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dictation.isRecording || talking {
                     micButton
-                    // Only to stop it: there's nothing to send.
-                    if working, !talking { sendButton }
                 }
-            }
-
-            if !isAtRest {
-                HStack(spacing: 8) {
-                    // Push to talk takes over this part of the row (WhatsApp): the trash, "Slide to
-                    // cancel" and the moving bars in place of these controls, which hide meanwhile.
-                    HStack(spacing: 8) {
-                        addMenu
-                        if let controls {
-                            modelPill(controls)
-                            permissionPill(controls)
-                        }
-                        Spacer(minLength: 0)
-                    }
+                // Kept in place, unseen, while talking so the mic doesn't slide out from under the finger.
+                sendButton
                     .opacity(talking ? 0 : 1)
                     .allowsHitTesting(!talking)
                     .accessibilityHidden(talking)
-                    // Where the trash will be: the panel lays it out from this edge.
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX + TalkPanel.trashCenter } action: { trashX = $0 }
-                    .overlay {
-                        if talking {
-                            TalkPanel(levels: dictation.levels, cancelArmed: talkCancelArmed)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        }
-                    }
-                    // Until something is typed: a photo alone can still be sent, or spoken about first.
-                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dictation.isRecording || talking {
-                        micButton
-                    }
-                    // Kept in place, unseen, while talking so the mic doesn't slide out from under the finger.
-                    sendButton
-                        .opacity(talking ? 0 : 1)
-                        .allowsHitTesting(!talking)
-                        .accessibilityHidden(talking)
-                }
-                .animation(.smooth(duration: 0.2), value: talking)
             }
+            .animation(.smooth(duration: 0.2), value: talking)
         }
-        .padding(isAtRest ? 6 : 12)
-        .animation(.smooth(duration: 0.22), value: isAtRest)
+        .padding(12)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
