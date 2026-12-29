@@ -189,9 +189,9 @@ struct SessionMoveTests {
     @Test func theTerminalOfAMovedSessionOpensOnItsNewMachine() async throws {
         let relay = MovingRelay(script: [.succeeded])
         let store = try relay.store()
-        let before = try #require(store.terminal(forSession: "s1"))
+        let before = try #require(store.terminal(at: .session("s1")))
         #expect(await store.moveSession("s1", .init(machineId: "m2", copiesFiles: false)))
-        #expect(store.terminal(forSession: "s1") !== before)
+        #expect(store.terminal(at: .session("s1")) !== before)
     }
 
     private func until(_ condition: () -> Bool) async throws {

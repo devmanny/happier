@@ -100,9 +100,9 @@ struct HappierApp: App {
         }
         .defaultSize(width: 1280, height: 800)
 
-        // A session's terminal, one window per session (a conversation's ⓘ menu).
-        WindowGroup("Terminal", id: SessionTerminalWindow.id, for: String.self) { $sessionId in
-            SessionTerminalWindow(sessionId: $sessionId)
+        // A terminal, one window per session (a conversation's ⓘ menu) or computer (the list's Computers).
+        WindowGroup("Terminal", id: TerminalWindow.id, for: TerminalPlace.self) { $place in
+            TerminalWindow(place: $place)
                 .environment(store)
                 .modifier(FollowsAppAppearance())
         }
