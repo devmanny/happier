@@ -328,7 +328,8 @@ final class MessageSpeaker: NSObject {
     private func start(_ markdown: String) {
         guard recordingOwners.isEmpty else { return }
         let parts = SpokenText.sentences(markdown: markdown)
-        guard !parts.isEmpty else { return }
+        // Nothing to say (only a link, only code): what waits after it doesn't wait forever.
+        guard !parts.isEmpty else { return nextBlock() }
         currentUtterance = nil
         synthesizer.stopSpeaking(at: .immediate)
         takeAudio()

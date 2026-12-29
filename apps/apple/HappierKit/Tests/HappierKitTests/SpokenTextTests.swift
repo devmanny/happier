@@ -43,6 +43,36 @@ import Testing
         #expect(SpokenText.sentences(markdown: "```\ncode\n```").isEmpty)
     }
 
+    /// Manny, Dec 2026: an address read aloud is random words and numbers.
+    @Test(arguments: [
+        // Something extra: not a word about it.
+        ("Te dejo el PR: https://github.com/devmanny/happier/pull/30", ["Te dejo el PR"]),
+        ("Te dejo el PR: https://github.com/devmanny/happier/pull/30. Dime si te gusta.", ["Te dejo el PR.", "Dime si te gusta."]),
+        ("Ya quedó (https://x.dev/a?b=1&c=2).", ["Ya quedó."]),
+        ("Mira:\n- https://x.dev/9f3a\n- <https://x.dev/77b1>\n\nListo", ["Mira:", "Listo"]),
+        ("PR 30: **[https://x.dev/pull/30](https://x.dev/pull/30)**", ["PR 30"]),
+        // The sentence needs it.
+        ("Abre https://x.dev/a.b/c-1?q=%20z y dime.", ["Abre link y dime."]),
+        ("Entra a www.x.dev/login, por favor.", ["Entra a link, por favor."]),
+        ("Está en happier.nomada.cloud/s/cmabc123", ["Está en link"]),
+        ("Corre en `http://localhost:3000/`", ["Corre en link"]),
+        // What the link is called, and what only looks like one, are words.
+        ("Es [la guía](https://x.dev/9f3a).", ["Es la guía."]),
+        ("Usa Node.js/Bun y/o nomada.cloud, 24/7.", ["Usa Node.js/Bun y/o nomada.cloud, 24/7."]),
+        ("Escribe a ana@x.com/ventas", ["Escribe a ana@x.com/ventas"]),
+    ])
+    func linksAreNotReadOut(markdown: String, spoken: [String]) {
+        #expect(SpokenText.sentences(markdown: markdown) == spoken)
+    }
+
+    @Test func aCellWithOnlyALinkIsNotReadButTheTextShownKeepsIt() {
+        let table = "| PR | Enlace |\n|---|---|\n| Reloj | https://x.dev/pull/30 |"
+        #expect(SpokenText.sentences(markdown: table) == ["PR: Reloj."])
+        #expect(SpokenText.pieces(markdown: "https://x.dev/pull/30").isEmpty)
+        // The watch shows this one.
+        #expect(SpokenText.from(markdown: "PR: https://x.dev/pull/30") == "PR: https://x.dev/pull/30")
+    }
+
     @Test func speedStepsUpAndDownWithinRange() {
         // Fine steps around the normal pace.
         #expect(SpeechRate.faster(1) == 1.1)
