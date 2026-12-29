@@ -41,6 +41,8 @@ public final class ScreenHostService: @unchecked Sendable {
         public var bounds: @Sendable (UInt32) -> CGRect?
         public var makeSource: @Sendable () -> any ScreenFrameSource
         public var input: any ScreenInputSink
+        /// Gives a display another of its sizes, or its own back (nil); false when it doesn't take it.
+        public var resize: @Sendable (UInt32, RemoteScreenSize?) -> Bool
         /// The relay's STUN and TURN, with a TURN username signed now (none: one network or
         /// Tailscale). The Mac uses them and hands them to the viewer with its status.
         public var iceServers: @Sendable () -> [RemoteScreenIceServer]
@@ -54,7 +56,8 @@ public final class ScreenHostService: @unchecked Sendable {
         public init(hostVersion: String,
                     status: @escaping @Sendable () -> (displays: [RemoteScreenDisplay], permissions: RemoteScreenPermissions),
                     bounds: @escaping @Sendable (UInt32) -> CGRect?, makeSource: @escaping @Sendable () -> any ScreenFrameSource,
-                    input: any ScreenInputSink, iceServers: @escaping @Sendable () -> [RemoteScreenIceServer] = { [] },
+                    input: any ScreenInputSink, resize: @escaping @Sendable (UInt32, RemoteScreenSize?) -> Bool = { _, _ in false },
+                    iceServers: @escaping @Sendable () -> [RemoteScreenIceServer] = { [] },
                     viewerChanged: @escaping @Sendable (Viewer?) -> Void = { _ in },
                     screenPermissionMissing: @escaping @Sendable () -> Void = {}, log: @escaping @Sendable (String) -> Void = { _ in },
                     now: @escaping @Sendable () -> Date = { Date() }) {
@@ -63,6 +66,7 @@ public final class ScreenHostService: @unchecked Sendable {
             self.bounds = bounds
             self.makeSource = makeSource
             self.input = input
+            self.resize = resize
             self.iceServers = iceServers
             self.viewerChanged = viewerChanged
             self.screenPermissionMissing = screenPermissionMissing
@@ -96,6 +100,8 @@ public final class ScreenHostService: @unchecked Sendable {
         var missing: [RemoteScreenPermission]
         var pressed = RemoteScreenPressedInputs()
         var linked = false
+        /// The viewer gave the display another size: it gets its own back when they go.
+        var resized = false
         /// For the log line when the session ends: whether a picture went out and input came in.
         let startedAt: Date
         var pointerMessages = 0
@@ -196,20 +202,21 @@ public final class ScreenHostService: @unchecked Sendable {
             return nil
         }
         if let refusal { throw refusal }
-        let current = env.status()
-        guard current.permissions.screen else {
+        guard env.status().permissions.screen else {
             env.screenPermissionMissing()
             throw RemoteScreenError(.screenPermissionMissing, "This Mac hasn't allowed Happier Screen to record the screen yet.")
         }
-        guard let display = current.displays.first(where: \.main) ?? current.displays.first,
-              let bounds = env.bounds(display.id) else {
-            throw RemoteScreenError(.noDisplay, "This Mac has no display to share.")
-        }
 
-        // One viewer at a time: the newest wins.
+        // One viewer at a time: the newest wins. Before looking at the displays: the one leaving may have
+        // changed theirs, and leaves them as they were.
         if let previous = viewer {
             env.log("\(request.clientName) displaces \(previous.clientName)")
             await end(sessionId: previous.sessionId, reason: "displaced")
+        }
+        let current = env.status()
+        guard let display = current.displays.first(where: \.main) ?? current.displays.first,
+              let bounds = env.bounds(display.id) else {
+            throw RemoteScreenError(.noDisplay, "This Mac has no display to share.")
         }
 
         let viewer = Viewer(sessionId: UUID().uuidString, clientName: request.clientName, idiom: request.idiom)
@@ -297,6 +304,7 @@ public final class ScreenHostService: @unchecked Sendable {
         }
         if reason != "lost" { ended.peer.send(RemoteScreenControlMessage.bye(reason: reason).encoded(), on: RemoteScreenChannel.control) }
         await source.stop()
+        if ended.resized, !env.resize(ended.display.id, nil) { env.log("display \(ended.display.id) didn't take its own size back") }
         ended.peer.close()
         let seconds = Int(env.now().timeIntervalSince(ended.startedAt).rounded())
         env.log("\(ended.viewer.clientName) stopped watching (\(reason)) after \(seconds) s: \(ended.sink.framesPushed) frames sent, \(pointerMessages) pointer and \(inputMessages) key or click messages received")
@@ -328,11 +336,20 @@ public final class ScreenHostService: @unchecked Sendable {
             reply(.pong(ts), session)
         case .quality(let fps, let maxKbps):
             session.peer.limitVideo(maxKbps: maxKbps, maxFramerate: fps)
-        case .resolution:
-            reply(.notice(code: "unsupported", message: "Changing this Mac's resolution comes in a later version."), session)
         case .selectDisplay(let displayId):
-            switchDisplay(to: displayId, session: session)
-        case .key, .text, .button, .clipboard:
+            guard displayId != session.display.id else { return }
+            if session.resized { session.resized = !env.resize(session.display.id, nil) }
+            show(displayId, session)
+        case .resolution(let size) where session.canControl:
+            guard size != nil || session.resized else { return }
+            guard env.resize(session.display.id, size) else {
+                reply(.notice(code: "resolution_failed", message: "This Mac's display didn't take that size."), session)
+                return
+            }
+            session.resized = size != nil
+            env.log("display \(session.display.id) " + (size.map { "set to \($0.width)×\($0.height) for \(session.viewer.clientName)" } ?? "back to its own size"))
+            show(session.display.id, session)
+        case .resolution, .key, .text, .button, .clipboard:
             session.inputMessages += 1
             guard session.canControl else {
                 reply(.notice(code: "control_unavailable", message: "This Mac hasn't allowed Happier Screen to control it (Accessibility)."), session)
@@ -376,8 +393,8 @@ public final class ScreenHostService: @unchecked Sendable {
         }
     }
 
-    private func switchDisplay(to displayId: UInt32, session: Session) {
-        guard displayId != session.display.id else { return }
+    /// Sends the viewer this display as it is now: another one, or the same at another size. On `queue`.
+    private func show(_ displayId: UInt32, _ session: Session) {
         guard let display = env.status().displays.first(where: { $0.id == displayId }), let bounds = env.bounds(displayId) else {
             reply(.notice(code: "no_display", message: "That display isn't connected anymore."), session)
             return
@@ -390,7 +407,7 @@ public final class ScreenHostService: @unchecked Sendable {
             do {
                 try await next.start(display: display, into: session.sink)
             } catch {
-                self?.env.log("switching to display \(displayId) failed: \(error)")
+                self?.env.log("showing display \(displayId) failed: \(error)")
                 await self?.end(sessionId: id, reason: "lost")
                 return
             }

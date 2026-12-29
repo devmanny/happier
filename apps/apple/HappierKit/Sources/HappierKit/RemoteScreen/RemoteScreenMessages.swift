@@ -28,11 +28,6 @@ public struct RemoteScreenModifiers: OptionSet, Hashable, Sendable {
     static let known: Self = [.command, .option, .control, .shift, .capsLock, .function]
 }
 
-/// What the viewer asks of the Mac's resolution (Phase 2; Phase 1 always keeps it).
-public enum RemoteScreenResolutionMode: String, Codable, Sendable {
-    case keep, match, native
-}
-
 /// Messages on the `control` channel. Wire form: a JSON object whose `t` names the message.
 public enum RemoteScreenControlMessage: Equatable, Sendable {
     // Viewer → Mac
@@ -45,7 +40,8 @@ public enum RemoteScreenControlMessage: Equatable, Sendable {
     case button(RemoteScreenMouseButton, down: Bool, at: CGPoint, clicks: Int, modifiers: RemoteScreenModifiers)
     /// Text for the other side's clipboard (both directions).
     case clipboard(String)
-    case resolution(RemoteScreenResolutionMode, viewport: RemoteScreenViewport?)
+    /// The size the shared display takes while this viewer watches; nil goes back to the Mac's own.
+    case resolution(RemoteScreenSize?)
     case quality(fps: Int, maxKbps: Int)
     case selectDisplay(UInt32)
     /// The sender's clock in milliseconds, echoed back by `pong`.
@@ -87,10 +83,8 @@ public enum RemoteScreenControlMessage: Equatable, Sendable {
                     "y": .number(Double(point.y)), "clicks": .number(Double(clicks)), "flags": .number(Double(modifiers.rawValue))]
         case .clipboard(let text):
             return ["t": "clipboard", "s": .string(text)]
-        case .resolution(let mode, let viewport):
-            var object: [String: JSONValue] = ["t": "resolution", "mode": .string(mode.rawValue)]
-            if let viewport, let encoded = try? JSONValue.from(viewport) { object["viewport"] = encoded }
-            return .object(object)
+        case .resolution(let size):
+            return ["t": "resolution", "size": size.flatMap { try? JSONValue.from($0) } ?? .null]
         case .quality(let fps, let maxKbps):
             return ["t": "quality", "fps": .number(Double(fps)), "maxKbps": .number(Double(maxKbps))]
         case .selectDisplay(let id):
@@ -133,8 +127,10 @@ public enum RemoteScreenControlMessage: Equatable, Sendable {
             guard text.utf8.count <= Self.maxClipboard else { throw RemoteScreenError(.invalidRequest, "Clipboard too big") }
             self = .clipboard(text)
         case "resolution":
-            guard let mode = RemoteScreenResolutionMode(rawValue: try fields.string("mode")) else { throw RemoteScreenWire.invalid("mode") }
-            self = .resolution(mode, viewport: json["viewport"].flatMap { try? $0.decode(RemoteScreenViewport.self) })
+            guard let size = json["size"] else { throw RemoteScreenWire.invalid("size") }
+            guard !size.isNull else { self = .resolution(nil); return }
+            guard let decoded = try? size.decode(RemoteScreenSize.self) else { throw RemoteScreenWire.invalid("size") }
+            self = .resolution(decoded)
         case "quality":
             self = .quality(fps: try fields.int("fps"), maxKbps: try fields.int("maxKbps"))
         case "display":

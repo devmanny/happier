@@ -405,8 +405,13 @@ not characters, so the Mac's layout decides what a key types). The bar under the
 ⌘ ⌥ ⌃ ⇧ (tap: next key; tap twice: locked), Esc, Tab, arrows, the touch keyboard, **Paste to Mac**
 (this device's clipboard onto the Mac's, then ⌘V) and the shortcuts the system keeps (⌘⇥, ⌘Space,
 Mission Control, Lock Screen). Text copied on the Mac arrives on this device's clipboard. Face ID
-(or the passcode) is asked before connecting, by default on iPhone and iPad. Changing the Mac's
-resolution and a virtual display are Phase 2; the protocol already carries `resolution`.
+(or the passcode) is asked before connecting, by default on iPhone and iPad.
+
+**Resolution.** **Aa** in the bar gives the Mac's display another of the sizes it can take, for bigger letters or
+more room: one that suits this device, and the rest (`RemoteScreenSizeMenu`). The Mac's own monitor shows it too.
+It gets its own size back when the viewer leaves or another takes over, and macOS undoes it by itself if Happier
+Screen dies (`HostDisplays.resize`, a change for that process only). A Mac whose display has a single size, as one
+without a monitor may, has no **Aa**: that needs a virtual display, which macOS has no public way to make.
 
 **To the chat and back.** On iPhone and iPad the Mac belongs to `RemoteScreenCenter`, not to the
 conversation it was opened from: turning a large iPhone lays the whole app out again (`MainView.layout`),
