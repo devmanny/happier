@@ -339,6 +339,7 @@ private struct ConversationList: View {
 
     var body: some View {
         List {
+            NewConversationRow { dismiss() }
             let pinned = cards.cards.filter { $0.pinned == true }, others = cards.cards.filter { $0.pinned != true }
             if pinned.isEmpty || others.isEmpty {
                 rows(cards.cards)
@@ -367,6 +368,40 @@ private struct ConversationList: View {
                 }
             }
         }
+    }
+}
+
+/// Say what to work on and a new conversation starts: taken out with the old home screen, back because
+/// Manny missed it (Dec 2026).
+private struct NewConversationRow: View {
+    let started: () -> Void
+    @Environment(WatchCards.self) private var cards
+    @State private var starting = false
+    @State private var problem: String?
+
+    var body: some View {
+        TextFieldLink(prompt: Text("What should we work on?")) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus.bubble.fill").foregroundStyle(.blue).frame(width: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(starting ? "Starting…" : "New Session").font(.footnote.weight(.semibold))
+                    if let problem { Text(problem).font(.caption2).foregroundStyle(.red) }
+                }
+                Spacer(minLength: 0)
+                if starting { ProgressView().frame(width: 20, height: 20) }
+            }
+        } onSubmit: { text in
+            let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !task.isEmpty else { return }
+            starting = true
+            problem = nil
+            Task {
+                problem = await cards.startConversation(about: task)
+                starting = false
+                if problem == nil { started() }
+            }
+        }
+        .disabled(starting)
     }
 }
 
