@@ -13,8 +13,6 @@ struct HappierWatchApp: App {
     @State private var ear = WatchEar.shared
     @State private var walkie = WatchWalkie.shared
     @State private var voice = WatchVoice.shared
-    /// The Push to Talk complication was tapped; watchOS only lets a recording start once the app is in front.
-    @State private var talkWhenActive = false
     /// It was closed or in the background, not just covered for a moment.
     @State private var wasAway = true
     @Environment(\.scenePhase) private var scenePhase
@@ -39,27 +37,20 @@ struct HappierWatchApp: App {
                     ear.appBecameActive()
                     voice.appBecameActive()
                     walkie.sendWaiting()
-                    startTalking()
                 }
                 .onOpenURL { url in
+                    // The Push to Talk complication.
                     guard url.scheme == "happier-watch", url.host == "talk" else { return }
-                    talkWhenActive = true
-                    if scenePhase == .active { startTalking() }
+                    cards.calledFromOutside()
                 }
         }
-    }
-
-    private func startTalking() {
-        guard talkWhenActive else { return }
-        talkWhenActive = false
-        guard !walkie.isTalking, phone.walkie?.hasComputer == true else { return }
-        walkie.toggle(for: cards.receiverForTalking())
     }
 }
 
 /// Notifications the iPhone passes on: touching one opens its conversation here and reads it aloud.
 final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching() {
+        WatchVoice.rememberExceptions()
         UNUserNotificationCenter.current().delegate = self
     }
 

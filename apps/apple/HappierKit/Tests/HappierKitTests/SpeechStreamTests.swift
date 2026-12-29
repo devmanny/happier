@@ -147,6 +147,21 @@ import Testing
         #expect(lines.contains { $0.hasPrefix("went silent at 0.") } && lines.last == "all said", "\(lines)")
     }
 
+    /// 27 Dec 2026, on the watch: the app closed three seconds into a message, when it first looks whether the
+    /// sound goes on. AVFAudio raises an exception for a time that isn't one, which closes the app.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func anOutputWithoutATimeYetIsNotAsked() throws {
+        let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+        engine.mainMixerNode.outputVolume = 0
+        try engine.start()
+        player.play()
+        #expect(SpeechStream.position(of: player, at: AVAudioTime()) == nil)
+        #expect(SpeechStream.position(of: player, at: nil) == nil)
+        engine.stop()
+    }
+
     /// Nothing can be heard whatever it does: it says so instead of trying for ever.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil), .timeLimit(.minutes(1)))
     func itGivesUpWhenTheSoundNeverComesBack() async throws {
