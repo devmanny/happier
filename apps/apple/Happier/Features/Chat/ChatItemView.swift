@@ -164,6 +164,7 @@ private struct AgentBubble: View {
     let sessionId: String
     @Environment(HappierStore.self) private var store
     @Environment(\.borrowedInto) private var borrowedInto
+    @Environment(\.userBubbleColor) private var bubbleColor
     /// Its TL;DR is shown instead of it (`TLDRButton`).
     @State private var showsSummary = false
 
@@ -174,6 +175,7 @@ private struct AgentBubble: View {
         let summary = showsSummary ? MessageSummaries.shared.summaries[itemId] : nil
         // Only for the record: there to be seen, but it doesn't call for attention.
         let isFYI = FYIMark.isOn(text)
+        let isReading = MessageSpeaker.shared.isReading(text)
         VStack(alignment: .leading, spacing: 6) {
             if !content.isEmpty {
                 HStack {
@@ -193,11 +195,23 @@ private struct AgentBubble: View {
                     }
                     .bubblePadding(fromUser: false)
                     .background(Color.agentBubble, in: BubbleShape(fromUser: false, tail: tail && options.isEmpty))
+                    // The one being read aloud, to follow it with your eyes.
+                    .overlay {
+                        if isReading { BubbleShape(fromUser: false, tail: tail && options.isEmpty).stroke(bubbleColor.opacity(0.75), lineWidth: 1.5) }
+                    }
+                    .animation(.smooth(duration: 0.2), value: isReading)
                     .messageActions(text: text, spoken: summary, date: date, shape: BubbleShape(fromUser: false, tail: tail && options.isEmpty), selectionId: itemId,
                                     target: seq.map { MessageTarget(sessionId: sessionId, seq: $0, role: .assistant) })
                     .selectableMessage(id: itemId, markdown: text, fromUser: false, shape: BubbleShape(fromUser: false, tail: tail && options.isEmpty))
                     .tldr(id: itemId, text: text, showsSummary: $showsSummary)
-                    Spacer(minLength: 40)
+                    if isReading {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption)
+                            .foregroundStyle(bubbleColor)
+                            .symbolEffect(.variableColor.iterative, isActive: !MessageSpeaker.shared.isPaused)
+                            .accessibilityLabel("Being read aloud")
+                    }
+                    Spacer(minLength: isReading ? 18 : 40)
                 }
             }
             if !options.isEmpty {

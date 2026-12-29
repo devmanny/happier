@@ -45,12 +45,14 @@ public struct ReadAloudQueue: Equatable, Sendable {
         return first
     }
 
-    /// Read from Here: the message `id` and what the agent said after it, oldest first, to catch up.
-    /// Its thinking and what's only for the record (`FYIMark`) aren't read, unless it's the one chosen.
-    /// `lastComesLater`: the last one is still being written and auto read brings it once it's whole.
-    public static func recap(of items: [ChatItem], from id: String, lastComesLater: Bool) -> [Block] {
-        (lastComesLater ? items.dropLast() : items[...]).drop { $0.id != id }.compactMap { item in
-            guard case .agentText(let said) = item, !said.isThinking, said.id == id || !FYIMark.isOn(said.text) else { return nil }
+    /// Read from Here: the message `id` and what the agent said after it, oldest first, to catch up. What the
+    /// conversation shows, that is (`ChatRow`): not what it said on the way to an answer nor only for the record
+    /// (`FYIMark`), unless it's where you start. `lastComesLater`: the last one is still being written and auto
+    /// read brings it once it's whole.
+    public static func recap(of items: [ChatItem], from id: String, working: Bool = false, lastComesLater: Bool) -> [Block] {
+        let shown = Set(ChatRow.rows(from: items, working: working).map(\.id))
+        return (lastComesLater ? items.dropLast() : items[...]).drop { $0.id != id }.compactMap { item in
+            guard case .agentText(let said) = item, !said.isThinking, said.id == id || shown.contains(said.id) && !FYIMark.isOn(said.text) else { return nil }
             let text = said.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? nil : Block(id: said.id, text: text, picked: true)
         }

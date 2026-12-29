@@ -838,7 +838,7 @@ private struct RoomMessageRow: View {
                 .animation(.smooth(duration: 0.15), value: swipe <= -RoomReplySwipe.threshold)
                 .accessibilityHidden(true)
         }
-        .gesture(RoomReplySwipe { translation in
+        .gesture(LeftwardSwipe { translation in
             guard waiting == nil else { return }
             // Past the threshold it gives, with a tick, like Messages.
             let pulled = translation < -RoomReplySwipe.threshold ? -RoomReplySwipe.threshold + (translation + RoomReplySwipe.threshold) / 3 : translation
@@ -1188,40 +1188,9 @@ private extension AgentRoomMessage {
 }
 
 #if os(iOS)
-/// Dragging a message to the left replies to it. It only claims a drag that starts out horizontal
-/// and leftward: the room still scrolls vertically, and a rightward drag stays the conversation's
-/// (on iPhone it opens the sessions, `OpenSwipe`).
-private struct RoomReplySwipe: UIGestureRecognizerRepresentable {
+/// Dragging a message to the left replies to it (`LeftwardSwipe`).
+private enum RoomReplySwipe {
     /// How far to drag for the reply.
     static let threshold: CGFloat = 56
-    var onChange: (CGFloat) -> Void
-    var onEnd: (CGFloat) -> Void
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let recognizer = UIPanGestureRecognizer()
-        recognizer.delegate = context.coordinator
-        return recognizer
-    }
-
-    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        // In window coordinates: the message moves with the finger, so its own space would not.
-        let translation = min(recognizer.translation(in: recognizer.view?.window).x, 0)
-        switch recognizer.state {
-        case .began, .changed: onChange(translation)
-        case .ended: onEnd(translation)
-        case .cancelled, .failed: onEnd(0)
-        default: break
-        }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
-            let velocity = pan.velocity(in: view)
-            return velocity.x < 0 && abs(velocity.x) > abs(velocity.y) * 1.2
-        }
-    }
 }
 #endif

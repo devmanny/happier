@@ -600,6 +600,18 @@ new sessions on a machine; attachments; dictation, also from any app with the di
 push notifications.
 Not yet: live voice conversations, artifacts, file diffs.
 
+**The conversation is quiet by default.** A finished turn is one line, "Worked for 8m", and the answer; what
+the agent said and did on the way is inside it (`ChatRow.rows`). While it works, that line shows the current
+step. What other sessions report, with the replies that are only for the record (`<fyi>`), is one line too:
+"3 updates from your sessions · 1 failed" (`UpdatesRow`). Days are separated; the time of each message shows
+while dragging the conversation to the left (`MessageTimes`), and on a Mac or with a pointer in the message's
+menu. Search, a pinned message or a search result open the line that holds what they're looking for.
+Beside a back button the bar only has ⓘ: the usage rings come out when a limit reaches 80%
+(`SessionToolbarLayout`), and are otherwise in the menu, whose less used entries are under **More**.
+On iPhone and iPad the box at rest is one line, with +, the field and the mic; the model, the permissions and
+send come out when you write. The agent's pill and the line it's on stay above it. Reading aloud is one line
+as well, with what it's saying: touching it brings out the rest, and the message being read has an outline.
+
 The session context menu's **New Session in This Folder** opens the normal new-session
 assistant with that session's machine and folder. **Move Into… → Group Both in a New Session**
 uses the same assistant, including agent, model, effort and permissions; the new parent starts

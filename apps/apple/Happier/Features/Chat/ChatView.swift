@@ -66,6 +66,8 @@ private struct SessionChatHost: View, Equatable {
     @State private var finding = false
     @State private var pinnedToEnd = true
     @State private var scrollPosition = ScrollPosition(idType: String.self)
+    /// A pinned message chosen in the ⓘ menu, for the conversation to go to.
+    @State private var jumpTo: String?
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.sessionId == rhs.sessionId && lhs.details == rhs.details
@@ -73,9 +75,9 @@ private struct SessionChatHost: View, Equatable {
 
     var body: some View {
         ChatConversationView(sessionId: sessionId, showActivity: $showActivity, scrollPosition: $scrollPosition,
-                             pinnedToEnd: $pinnedToEnd, finding: $finding)
+                             pinnedToEnd: $pinnedToEnd, finding: $finding, jumpTo: $jumpTo)
             .modifier(SessionToolbar(sessionId: sessionId, details: details, showActivity: $showActivity,
-                                     finding: $finding, pinnedToEnd: $pinnedToEnd, scrollPosition: $scrollPosition))
+                                     finding: $finding, jumpTo: $jumpTo))
     }
 }
 
@@ -104,6 +106,7 @@ private struct ChatConversationView: View {
     @Binding var scrollPosition: ScrollPosition
     @Binding var pinnedToEnd: Bool
     @Binding var finding: Bool
+    @Binding var jumpTo: String?
     @Environment(HappierStore.self) private var store
     /// Bumped only when "working" flips with time alone.
     @State private var statusClock = 0
@@ -124,7 +127,7 @@ private struct ChatConversationView: View {
             folderColor: store.folderColor(of: session),
             agentId: session?.agentId)
         ChatConversationContent(sessionId: sessionId, facts: facts, showActivity: $showActivity, scrollPosition: $scrollPosition,
-                                pinnedToEnd: $pinnedToEnd, finding: $finding)
+                                pinnedToEnd: $pinnedToEnd, finding: $finding, jumpTo: $jumpTo)
             .equatable()
             .task(id: sessionId) {
                 // "Working" ends by itself once the session stops signalling: check every 15 s and
@@ -180,8 +183,12 @@ private struct ChatConversationContent: View, Equatable {
     @State private var revealingOlder = false
     /// Search inside this conversation.
     @Binding var finding: Bool
+    @Binding var jumpTo: String?
     @State private var findQuery = ""
     @State private var findCurrentId: String?
+    /// The item last asked for (a search result, a pinned message): where it's folded, it opens.
+    @State private var revealed: String?
+    @State private var times = MessageTimes()
     /// The row a message-search result opened, lit for a moment.
     @State private var jumpHighlightId: String?
     /// Selected transcript item ids; nil when not in selection mode.
@@ -251,6 +258,9 @@ private struct ChatConversationContent: View, Equatable {
         // frame with the viewport, so padding around it became a horizontal offset that ate the
         // left margin until the first scroll.
         .simultaneousGesture(closeTextSelection)
+        #if os(iOS)
+        .gesture(LeftwardSwipe { times.follow($0) } onEnd: { _ in times.letGo() })
+        #endif
         .contentMargins(.horizontal, 14, for: .scrollContent)
         .contentMargins(.vertical, 10, for: .scrollContent)
         .scrollPosition($scrollPosition)
@@ -407,16 +417,13 @@ private struct ChatConversationContent: View, Equatable {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .onChange(of: findCurrentId) { _, id in
+        .onChange(of: findCurrentId) { _, id in if let id { reveal(id) } }
+        .onChange(of: jumpTo) { _, id in
             guard let id else { return }
-            pinnedToEnd = false
-            // An older match may lie outside the drawn window: widen it first, then scroll.
-            windowLimit = ChatWindow.limit(including: id, in: ChatRow.rows(from: items, working: false), current: windowLimit)
-            Task { @MainActor in
-                await Task.yield()
-                withAnimation(.smooth) { scrollPosition.scrollTo(id: id, anchor: .center) }
-            }
+            jumpTo = nil
+            reveal(id)
         }
+        .environment(\.messageTimes, times)
         .task(id: pendingMessageJump) { await jumpToRequestedMessage() }
         .task(id: finding && !findQuery.isEmpty) {
             // The transcript is end-to-end encrypted: searching it means having it here, all of it.
@@ -538,8 +545,8 @@ private struct ChatConversationContent: View, Equatable {
         let row = rows[index]
         let previous = index > 0 ? rows[index - 1] : nil
         let next = index + 1 < rows.count ? rows[index + 1] : nil
-        if previous.map({ row.createdAt.timeIntervalSince($0.createdAt) > ChatDate.separatorGap }) ?? true {
-            Text(ChatDate.separatorLabel(row.createdAt))
+        if previous.map({ !Calendar.current.isDate(row.createdAt, inSameDayAs: $0.createdAt) }) ?? true {
+            Text(ChatDate.dayLabel(row.createdAt))
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.top, 14)
@@ -553,11 +560,12 @@ private struct ChatConversationContent: View, Equatable {
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             rowContent(row, previous: previous, next: next, working: working)
+                .modifier(MessageTimeWhen(row: row))
                 .environment(\.borrowedInto, origin(of: row) != sessionId ? sessionId : nil)
                 .allowsHitTesting(selected == nil)
         }
         .background {
-            if (finding && row.id == findCurrentId) || row.id == jumpHighlightId {
+            if (finding && findCurrentId != nil && ChatRow.rowId(showing: findCurrentId!, in: [row]) != nil) || row.id == jumpHighlightId {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(Color.yellow.opacity(0.28))
                     .padding(-4)
@@ -570,17 +578,7 @@ private struct ChatConversationContent: View, Equatable {
             if selected != nil { AppHaptics.selection() }
             if self.selected?.contains(item.id) == true { self.selected?.remove(item.id) } else { self.selected?.insert(item.id) }
         }, including: selected == nil ? .subviews : .all)
-        .padding(.top, previous.map { Side($0) == Side(row) ? 0 : 8 } ?? 0)
-        // Under every message (not the steps between them), and under the last row of each side.
-        // Two of the agent's in a row within the same minute (files, then what it says of them) share one.
-        if Side(row) != .center,
-           row.isMessage && !(next.map { $0.isMessage && Side($0) == Side(row) && $0.createdAt.timeIntervalSince(row.createdAt) < 60 } ?? false)
-            || next.map({ Side($0) != Side(row) }) ?? true {
-            MessageTime(date: row.createdAt)
-                .frame(maxWidth: .infinity, alignment: Side(row) == .user ? .trailing : .leading)
-                .padding(.horizontal, 6)
-                .padding(.top, 2)
-        }
+        .padding(.top, previous.map { Side($0) == Side(row) ? 4 : 12 } ?? 0)
     }
 
     @ViewBuilder
@@ -597,7 +595,9 @@ private struct ChatConversationContent: View, Equatable {
             WorkRow(steps: steps, inProgress: inProgress,
                     startedAt: previous.flatMap { if case .item = $0 { $0.createdAt } else { nil } },
                     endedAt: next.flatMap { Side($0) == .agent ? $0.createdAt : nil },
-                    sessionId: origin(of: row))
+                    sessionId: origin(of: row), showing: revealed)
+        case .updates(let items, _):
+            UpdatesRow(items: items, sessionId: origin(of: row), showing: revealed)
         case .tools(let tools, _):
             ToolGroupRow(tools: tools, sessionId: origin(of: row))
         }
@@ -610,6 +610,7 @@ private struct ChatConversationContent: View, Equatable {
         case .item(let item): item.id
         case .work(let steps, _, _): steps.first?.id
         case .tools(let tools, _): tools.first?.itemId
+        case .updates(let items, _): items.first?.id
         }
         return first.flatMap { store.forkContextSession(ofItem: $0, in: sessionId) } ?? sessionId
     }
@@ -642,7 +643,20 @@ private struct ChatConversationContent: View, Equatable {
         }
     }
 
-    /// Adds text to what's being written, a space apart.
+    /// Goes to an item of the conversation, opening the line it's folded in.
+    private func reveal(_ itemId: String) {
+        pinnedToEnd = false
+        let rows = ChatRow.rows(from: items, working: facts.working)
+        guard let row = ChatRow.rowId(showing: itemId, in: rows) else { return }
+        revealed = itemId
+        // An older one may lie outside the drawn window: widen it first, then scroll.
+        windowLimit = ChatWindow.limit(including: row, in: rows, current: windowLimit)
+        Task { @MainActor in
+            await Task.yield()
+            withAnimation(.smooth) { scrollPosition.scrollTo(id: row, anchor: .center) }
+        }
+    }
+
     /// What the rows' actions do here; set once (they write this view's state, which outlives copies).
     private func connectRowActions() {
         rowActions.beginMessageSelection = { id in
@@ -670,6 +684,7 @@ private struct ChatConversationContent: View, Equatable {
         rowActions.replyDragStarted = { text in draggedReply = text }
     }
 
+    /// Adds text to what's being written, a space apart.
     private func appendToDraft(_ text: String) {
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             draft = text
@@ -708,6 +723,13 @@ private struct ChatConversationContent: View, Equatable {
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
         pinnedToEnd = false
+        revealed = items.first { item in
+            switch item {
+            case .userText(let said): said.seq == request.seq
+            case .agentText(let said): said.seq == request.seq && !said.isThinking
+            default: false
+            }
+        }?.id
         windowLimit = ChatWindow.limit(including: target, in: ChatRow.rows(from: items, working: facts.working), current: windowLimit)
         await Task.yield()
         withAnimation(.smooth) { scrollPosition.scrollTo(id: target, anchor: .center) }
@@ -873,10 +895,10 @@ private struct SessionToolbar: ViewModifier {
     @State private var movingToMachine = false
     @Binding var showActivity: Bool
     @Binding var finding: Bool
-    @Binding var pinnedToEnd: Bool
-    @Binding var scrollPosition: ScrollPosition
+    @Binding var jumpTo: String?
     @Environment(HappierStore.self) private var store
     @State private var showInfo = false
+    @State private var showUsage = false
     @State private var renaming: Session?
     @State private var showBrowser = false
     @Environment(\.openWindow) private var openWindow
@@ -898,8 +920,8 @@ private struct SessionToolbar: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        // The title matters most: at most three buttons beside it, two beside a back button
-        // (`SessionToolbarLayout`); everything else is in the ⓘ menu.
+        // The title matters most: at most three buttons beside it, and beside a back button only ⓘ, with
+        // everything else (`SessionToolbarLayout`).
         let slots = SessionToolbarLayout.slots(hasBackButton: hasBackButton)
         content
             #if os(macOS)
@@ -916,9 +938,9 @@ private struct SessionToolbar: ViewModifier {
                 if slots.contains(.readAloud) {
                     ToolbarItem(placement: .primaryAction) { AutoReadButton(sessionId: sessionId, color: details.folderColor?.color ?? .userBubble) }
                 }
-                SessionUsageToolbar(sessionId: sessionId)
+                SessionUsageToolbar(sessionId: sessionId, hasBackButton: hasBackButton)
                 ToolbarItem(placement: .primaryAction) {
-                    SessionDetailsMenu(details: details, readAloudInMenu: !slots.contains(.readAloud), perform: perform).equatable()
+                    SessionDetailsMenu(details: details, readAloudInMenu: !slots.contains(.readAloud), usageInMenu: hasBackButton, perform: perform).equatable()
                 }
             }
             .modifier(RenameSessionAlert(session: $renaming))
@@ -942,6 +964,9 @@ private struct SessionToolbar: ViewModifier {
             }
             .sheet(isPresented: $showBrowser) {
                 BrowserView(inSheet: true)
+            }
+            .sheet(isPresented: $showUsage) {
+                SessionUsageSheet(sessionId: sessionId)
             }
             .sheet(isPresented: $showInfo) {
                 SessionInfoView(sessionId: sessionId)
@@ -970,6 +995,7 @@ private struct SessionToolbar: ViewModifier {
     private func perform(_ action: SessionDetailsMenu.Action) {
         switch action {
         case .info: AppHaptics.light(); showInfo = true
+        case .usage: AppHaptics.light(); showUsage = true
         case .search: startFinding()
         case .background: AppHaptics.light(); showActivity = true
         case .sessionTasks: AppHaptics.light(); showSessionTasks = true
@@ -998,8 +1024,7 @@ private struct SessionToolbar: ViewModifier {
             Task { await store.nest(sessionId, under: nil) }
         case .jump(let itemId):
             AppHaptics.selection()
-            pinnedToEnd = false
-            withAnimation(.smooth) { scrollPosition.scrollTo(id: itemId, anchor: .center) }
+            jumpTo = itemId
         case .stopAgent:
             AppHaptics.warning()
             Task { await store.abort(sessionId) }
@@ -1019,21 +1044,13 @@ private struct SessionToolbar: ViewModifier {
 
 private struct SessionUsageToolbar: ToolbarContent {
     let sessionId: String
+    let hasBackButton: Bool
     @Environment(HappierStore.self) private var store
 
     var body: some ToolbarContent {
-        let session = store.sessions[sessionId]
-        let usage = store.usage(for: sessionId)
-        let context = store.transcripts[sessionId]?.contextUsage
-        let controls = store.controls(for: sessionId)
-        let modelId = controls.flatMap { $0.selectedModelId != "default" ? $0.selectedModelId : $0.appliedModelId }
-        if session != nil {
-            ToolbarItem(placement: .primaryAction) {
-                SessionUsageButton(sessionId: sessionId, context: context,
-                                   window: context.flatMap { controls?.contextWindow(for: $0) },
-                                   usage: usage, modelId: modelId,
-                                   agentName: session?.agentId.flatMap { Agent.displayNames[$0] })
-            }
+        let usage = SessionUsage(sessionId, in: store)
+        if let usage, SessionToolbarLayout.slots(hasBackButton: hasBackButton, usage: [usage.contextFraction, usage.weeklyFraction]).contains(.usage) {
+            ToolbarItem(placement: .primaryAction) { SessionUsageButton(usage: usage) }
         }
     }
 }
@@ -1045,38 +1062,22 @@ private enum Side: Equatable {
         switch row {
         case .item(.userText(let message)): self = message.sessionNotice == nil && message.sessionMessageOrigin == nil ? .user : .center
         case .item(.agentText), .item(.toolCall), .work, .tools: self = .agent
-        case .item(.event): self = .center
+        case .item(.event), .updates: self = .center
         }
     }
 }
 
-private extension ChatRow {
-    /// What you or the agent said, or files the agent sent you: each says when it came.
-    var isMessage: Bool {
-        switch self {
+/// Your messages, the agent's and the files it sent say when they came (`MessageTimes`).
+private struct MessageTimeWhen: ViewModifier {
+    let row: ChatRow
+
+    func body(content: Content) -> some View {
+        let isMessage = switch row {
         case .item(.userText), .item(.agentText): true
         case .item(.toolCall(let tool)): tool.sentFiles != nil
         default: false
         }
-    }
-}
-
-/// When a message came (`ChatDate.messageLabel`). One from today counts on as the minutes pass.
-private struct MessageTime: View {
-    let date: Date
-
-    var body: some View {
-        if Calendar.current.isDateInToday(date) {
-            TimelineView(.everyMinute) { context in label(now: context.date) }
-        } else {
-            label(now: .now)
-        }
-    }
-
-    private func label(now: Date) -> some View {
-        Text(ChatDate.messageLabel(date, now: now))
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
+        if isMessage, Side(row) != .center { content.messageTime(row.createdAt, mine: Side(row) == .user) } else { content }
     }
 }
 
@@ -1256,29 +1257,31 @@ private struct SessionDetailsMenu: View, Equatable {
     }
 
     enum Action {
-        case info, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, toggleWalkie, listenWithOido, viewScreen, terminal, moveToMachine
+        case info, usage, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, toggleWalkie, listenWithOido, viewScreen, terminal, moveToMachine
         case folderColor(AccountSettings.FolderColor?)
     }
 
     let details: Details
     /// No room for "read aloud" in the bar (`SessionToolbarLayout`).
     let readAloudInMenu: Bool
+    /// Nor for the usage, which comes out to the bar only when it's running out.
+    let usageInMenu: Bool
     let perform: (Action) -> Void
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @Environment(\.inSessionWindow) private var inSessionWindow
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.details == rhs.details && lhs.readAloudInMenu == rhs.readAloudInMenu
+        lhs.details == rhs.details && lhs.readAloudInMenu == rhs.readAloudInMenu && lhs.usageInMenu == rhs.usageInMenu
     }
 
     var body: some View {
         Menu {
-            if supportsMultipleWindows && !inSessionWindow {
-                Button("Open in New Window", systemImage: "macwindow.badge.plus") { perform(.openInWindow) }
-            }
-            // Find your way around the conversation.
+            // What's used most; the rest is one level down (Manny, Dec 2026: it had grown to twenty).
             Section {
                 Button("Search Here", systemImage: "magnifyingglass") { perform(.search) }
+                if readAloudInMenu {
+                    ReadAloudMenuButton(sessionId: details.sessionId) { perform(.toggleReadAloud) }
+                }
                 if !details.pins.isEmpty {
                     Menu("Pinned Messages", systemImage: "pin") {
                         ForEach(details.pins, id: \.itemId) { pin in
@@ -1295,49 +1298,59 @@ private struct SessionDetailsMenu: View, Equatable {
                         perform(.sessionTasks)
                     }
                 }
-                if readAloudInMenu {
-                    ReadAloudMenuButton(sessionId: details.sessionId) { perform(.toggleReadAloud) }
-                }
-                // What's said holding the watch's button comes here, whichever device chose it.
-                WalkieMenuButton(on: details.receivesWalkie) { perform(.toggleWalkie) }
-                // The session's bell, with its state: on by default; off, it never notifies you. It
-                // still reports to its parent session, which notifies as usual.
-                Button(details.notificationsMuted ? "Turn On Notifications" : "Mute Notifications",
-                       systemImage: details.notificationsMuted ? "bell.slash" : "bell") {
-                    perform(.toggleNotifications)
-                }
-                // This session's tab in the integrated browser, where its agent browses.
-                Button("Browser", systemImage: "safari") { perform(.browser) }
-                // A shell on the session's machine, in its folder.
+            }
+            // The computer it runs on.
+            Section {
                 if details.hasTerminal {
                     Button("Terminal", systemImage: "terminal") { perform(.terminal) }
                 }
-                // The screen of the Mac the session runs on.
                 if details.screenMachineId != nil {
                     Button("View Mac's Screen", systemImage: "display") { perform(.viewScreen) }
                 }
-                // What a device hears, sent here every minute and a half for feedback.
-                Button("Listen with Oído…", systemImage: "ear.badge.waveform") { perform(.listenWithOido) }
+                // This session's tab in the integrated browser, where its agent browses.
+                Button("Browser", systemImage: "safari") { perform(.browser) }
             }
-            if details.loaded {
-                // The session itself: its name and the ids other tools know it by.
-                Section {
-                    Button("Session Info…", systemImage: "info.circle") { perform(.info) }
-                    Button("Rename…", systemImage: "pencil") { perform(.rename) }
-                    if let path = details.folderPath {
-                        FolderColorMenu(path: path, current: details.folderColor) { perform(.folderColor($0)) }
+            Section {
+                if usageInMenu { Button("Usage…", systemImage: "chart.pie") { perform(.usage) } }
+                if details.loaded { Button("Session Info…", systemImage: "info.circle") { perform(.info) } }
+                Menu("More", systemImage: "ellipsis.circle") {
+                    if supportsMultipleWindows && !inSessionWindow {
+                        Button("Open in New Window", systemImage: "macwindow.badge.plus") { perform(.openInWindow) }
                     }
-                    if details.movable {
-                        Button("Move to Another Machine…", systemImage: "laptopcomputer.and.arrow.down") { perform(.moveToMachine) }
+                    Section {
+                        // The session's bell, with its state: on by default; off, it never notifies you. It
+                        // still reports to its parent session, which notifies as usual.
+                        Button(details.notificationsMuted ? "Turn On Notifications" : "Mute Notifications",
+                               systemImage: details.notificationsMuted ? "bell.slash" : "bell") {
+                            perform(.toggleNotifications)
+                        }
+                        // What's said holding the watch's button comes here, whichever device chose it.
+                        WalkieMenuButton(on: details.receivesWalkie) { perform(.toggleWalkie) }
+                        // What a device hears, sent here every minute and a half for feedback.
+                        Button("Listen with Oído…", systemImage: "ear.badge.waveform") { perform(.listenWithOido) }
                     }
-                    if details.nested {
-                        Button { perform(.moveToTopLevel) } label: {
-                            Label("Detach from Parent", image: "DetachFromParent")
+                    if details.loaded {
+                        // The session itself: its name and the ids other tools know it by.
+                        Section {
+                            Button("Rename…", systemImage: "pencil") { perform(.rename) }
+                            if let path = details.folderPath {
+                                FolderColorMenu(path: path, current: details.folderColor) { perform(.folderColor($0)) }
+                            }
+                            if details.movable {
+                                Button("Move to Another Machine…", systemImage: "laptopcomputer.and.arrow.down") { perform(.moveToMachine) }
+                            }
+                            if details.nested {
+                                Button { perform(.moveToTopLevel) } label: {
+                                    Label("Detach from Parent", image: "DetachFromParent")
+                                }
+                            }
+                            SessionIDMenu(sessionId: details.sessionId, providerName: details.agentName,
+                                          providerSessionId: details.vendorSessionId)
                         }
                     }
-                    SessionIDMenu(sessionId: details.sessionId, providerName: details.agentName,
-                                  providerSessionId: details.vendorSessionId)
                 }
+            }
+            if details.loaded {
                 // Ending things, last.
                 Section {
                     if details.active {

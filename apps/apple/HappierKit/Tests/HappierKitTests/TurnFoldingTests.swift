@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import HappierKit
 
-/// Turn folding: the agent's messages always show; the steps between them (thinking, tools,
-/// events) fold into one line each.
+/// Turn folding: while the agent works its messages all show, with the steps between them folded; once
+/// it's done, one line for the work and its answer (Manny, Dec 2026: the conversation had become noisy).
 @Suite struct TurnFoldingTests {
     private func tool(_ id: String, pending: Bool = false, at t: Double = 0) -> ChatItem {
         .toolCall(ToolCall(id: id, itemId: "i-\(id)", name: "Bash", input: .null, title: nil, state: .completed, result: nil,
@@ -26,13 +26,86 @@ import Testing
             case .item(.event): "event"
             case .work(let steps, _, let inProgress): "work\(steps.count)\(inProgress ? "…" : "")"
             case .tools(let tools, _): "tools\(tools.count)"
+            case .updates(let items, _): "updates\(items.count)"
             }
         }
     }
 
-    @Test func messagesStayVisibleAndOnlyTheStepsBetweenThemFold() {
+    @Test func aFinishedTurnIsItsWorkInOneLineAndItsAnswer() {
         let items = [user("q"), text("plan", thinking: true), text("narration"), tool("1"), tool("2"), text("answer"), user("q2"), text("short")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "text:narration", "work2", "text:answer", "user:q2", "text:short"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work4", "text:answer", "user:q2", "text:short"])
+        // Still running, all it says shows; and what's folded opens in the same place it had.
+        let running = ChatRow.rows(from: Array(items.prefix(5)), working: true)
+        #expect(shape(running) == ["user:q", "work1", "text:narration", "work2…"])
+        #expect(running[1].id == ChatRow.rows(from: items, working: false)[1].id)
+        // What came after the answer is part of the same work.
+        #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), text("answer"), tool("2")], working: false)) == ["user:q", "work2", "text:answer"])
+        #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), tool("2")], working: false)) == ["user:q", "work2"])
+    }
+
+    @Test func nothingYouSaidIsLost() {
+        #expect(shape(ChatRow.rows(from: [user("q"), user("q2"), user("q3")], working: false)) == ["user:q", "user:q2", "user:q3"])
+        #expect(shape(ChatRow.rows(from: [text("hello"), user("q")], working: true)) == ["text:hello", "user:q"])
+        #expect(ChatRow.rows(from: [], working: true).isEmpty)
+    }
+
+    @Test func theAnswerIsNotWhatWasSaidOnlyForTheRecord() {
+        let noted = ChatItem.agentText(AgentText(id: "noted", text: "<fyi>\nThe child goes on.", isThinking: false, createdAt: .distantPast))
+        #expect(shape(ChatRow.rows(from: [user("q"), text("answer"), noted], working: false)) == ["user:q", "work1", "text:answer"])
+        #expect(shape(ChatRow.rows(from: [user("q"), noted], working: false)) == ["user:q", "text:noted"])
+    }
+
+    // MARK: What other sessions report
+
+    private func notice(_ id: String, failed: Bool = false) -> ChatItem {
+        let event = failed ? "stopped with an error: x" : "finished its turn and is now idle, waiting for input"
+        let text = """
+        [Happier automatic notice — child session event, not a user message]
+        Child session: "Prices" (id: \(id))
+        Event: \(event)
+        To reply to it, run: happier session send \(id) "<your message>"
+        Communicate only with your direct parent and your direct children; never relay to, or contact, grandparents or grandchildren.
+        """
+        return .userText(UserText(id: id, text: text, createdAt: .distantPast, localId: nil, isPending: false))
+    }
+    private func said(_ id: String, _ text: String) -> ChatItem { .agentText(AgentText(id: id, text: text, isThinking: false, createdAt: .distantPast)) }
+
+    @Test func reportsInARowAreOneLine() {
+        let items = [user("q"), text("done"), notice("n1"), tool("1"), said("a", "<fyi>\nNoted."), notice("n2", failed: true), said("b", "<fyi>\nNoted.")]
+        let rows = ChatRow.rows(from: items, working: false)
+        #expect(shape(rows) == ["user:q", "text:done", "updates5"])
+        guard case .updates(let updates, let id) = rows[2] else { return }
+        // It keeps its place, open or not, as more arrive.
+        #expect(id == ChatRow.rows(from: Array(items.prefix(3)), working: false)[2].id)
+        #expect(SessionUpdates(updates) == SessionUpdates(count: 2, failed: 1, waiting: 0))
+    }
+
+    @Test func whatTheAgentHasToSayAboutThemShows() {
+        let items = [notice("n1"), said("a", "The prices are ready."), notice("n2"), tool("1"), said("b", "<fyi>\nNoted.")]
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["updates1", "text:a", "updates3"])
+        // While it's looking into it, its steps show as always.
+        #expect(shape(ChatRow.rows(from: [notice("n1"), tool("1")], working: true)) == ["updates1", "work1…"])
+    }
+
+    /// "Login reached its time limit", once for each report that came in.
+    @Test func theSameAnswerToEachReportShowsOnce() {
+        let items = [notice("n1"), said("a", "Log in."), notice("n2"), said("b", "Log in."), said("c", "Log in."), notice("n3"), said("d", "Log in."),
+                     user("q"), said("e", "Log in.")]
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["updates6", "text:d", "user:q", "text:e"])
+    }
+
+    @Test func aReportWaitingItsTurnIsNotInTheLineYet() {
+        guard case .userText(var waiting) = notice("n1") else { return }
+        waiting.isPending = true
+        #expect(shape(ChatRow.rows(from: [.userText(waiting)], working: false)) == ["user:n1"])
+    }
+
+    @Test func findsWhatIsFolded() {
+        let rows = ChatRow.rows(from: [user("q"), text("narration"), text("answer"), notice("n1"), said("a", "<fyi>\nNoted.")], working: false)
+        #expect(ChatRow.rowId(showing: "narration", in: rows) == "work:narration")
+        #expect(ChatRow.rowId(showing: "answer", in: rows) == "answer")
+        #expect(ChatRow.rowId(showing: "a", in: rows) == rows.last?.id)
+        #expect(ChatRow.rowId(showing: "gone", in: rows) == nil)
     }
 
     @Test func runningTurnShowsItsMessagesAndFoldsTheStepsInProgress() {
@@ -48,7 +121,7 @@ import Testing
             .event(TranscriptEvent(id: kind, kind: kind, data: ["message": "Model changed to Opus 5.5", "text": "/mcp"], createdAt: .distantPast))
         }
         let items = [user("q"), tool("1"), event("runtime-config-outcome"), tool("2"), event("local-command"), text("done")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "event", "work1", "event", "text:done"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work2", "event", "event", "text:done"])
         // Other events (a ready, a switch) still fold with the steps.
         #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), event("switch"), text("done")], working: false)) == ["user:q", "work2", "text:done"])
     }
@@ -72,7 +145,7 @@ import Testing
             title: nil, state: .completed, result: ["answers": ["Where?": ["Calendar"]]],
             permission: nil, createdAt: .distantPast))
         let items = [tool("before"), question, tool("after"), text("done")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["work1", "tool:question", "work1", "text:done"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["work2", "tool:question", "text:done"])
         #expect(shape(ChatRow.groupTools(items)) == ["tool:before", "tool:question", "tool:after", "text:done"])
     }
 
@@ -83,7 +156,7 @@ import Testing
                                title: nil, state: state, result: nil, permission: nil, createdAt: .distantPast))
         }
         let items = [user("q"), tool("1"), sendFile("file", state: .completed), tool("2"), text("done")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "tool:file", "work1", "text:done"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work2", "tool:file", "text:done"])
         // Mid-turn, the steps before it are done; only the ones after it are in progress.
         #expect(shape(ChatRow.rows(from: Array(items.prefix(4)), working: true)) == ["user:q", "work1", "tool:file", "work1…"])
         // A send that failed delivered nothing: it folds as a failed step.
