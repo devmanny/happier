@@ -58,6 +58,7 @@ struct DictationKeyboardPanel: View {
                             Text("Turn Off Microphone")
                         }
                         .buttonStyle(.borderless)
+                        .pointerHover()
                         .font(.footnote)
                     }
                 }

@@ -192,6 +192,7 @@ struct InboxCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .pointerHoverRow(outset: 6)
             .accessibilityHint(Text("Opens the session"))
 
             if card.isPending {
@@ -266,6 +267,7 @@ struct InboxCardView: View {
                     Image(systemName: "arrow.up.circle.fill").font(.title2)
                 }
                 .buttonStyle(.plain)
+                .pointerHover()
                 .foregroundStyle(Color.userBubble)
                 .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel(Text("Send"))

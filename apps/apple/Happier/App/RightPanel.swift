@@ -49,6 +49,7 @@ struct PanelSearchField: View {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .buttonStyle(.plain)
+                .pointerHover()
                 .foregroundStyle(.secondary)
                 .accessibilityLabel(Text("Clear"))
             }

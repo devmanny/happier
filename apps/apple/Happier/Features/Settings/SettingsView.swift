@@ -24,7 +24,7 @@ struct SettingsView: View {
                 NavigationLink {
                     MachinesView()
                 } label: {
-                    Label("Machines", systemImage: "desktopcomputer")
+                    Label("Machines", systemImage: "desktopcomputer").pointerHoverListRow()
                 }
             } footer: {
                 Text("The computers your sessions run on.")
@@ -33,7 +33,7 @@ struct SettingsView: View {
                 NavigationLink {
                     AgentsView()
                 } label: {
-                    Label("Agents", systemImage: "person.2")
+                    Label("Agents", systemImage: "person.2").pointerHoverListRow()
                 }
             } footer: {
                 Text("Named agents with their own description, engine and account. Choose one when you start a session.")
@@ -43,7 +43,7 @@ struct SettingsView: View {
                 NavigationLink {
                     DefaultPermissionsView()
                 } label: {
-                    Label("Default Permissions", systemImage: "hand.raised")
+                    Label("Default Permissions", systemImage: "hand.raised").pointerHoverListRow()
                 }
             } header: {
                 Text("New Sessions")
@@ -55,7 +55,7 @@ struct SettingsView: View {
                 NavigationLink {
                     DictationSettingsView()
                 } label: {
-                    Label("Dictation", systemImage: "mic")
+                    Label("Dictation", systemImage: "mic").pointerHoverListRow()
                 }
             } footer: {
                 Text("Whisper on this device, or Apple's speech recognition.")
@@ -65,7 +65,7 @@ struct SettingsView: View {
                 NavigationLink {
                     OidoSettingsView()
                 } label: {
-                    Label("Oído", systemImage: "ear")
+                    Label("Oído", systemImage: "ear").pointerHoverListRow()
                 }
             } footer: {
                 Text("Listen all day and have your Mac transcribe what's said.")
@@ -85,7 +85,7 @@ struct SettingsView: View {
                 NavigationLink {
                     RemoteScreenSettingsView()
                 } label: {
-                    Label("Remote Screen", systemImage: "display")
+                    Label("Remote Screen", systemImage: "display").pointerHoverListRow()
                 }
             } footer: {
                 #if os(macOS)

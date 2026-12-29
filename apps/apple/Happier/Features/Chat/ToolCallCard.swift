@@ -59,7 +59,7 @@ struct ToolCallCard: View {
             })) {
                 details
             } label: {
-                Text("Technical details").font(.caption)
+                Text("Technical details").font(.caption).pointerHover()
             }
             .tint(.secondary)
         }
@@ -180,7 +180,7 @@ struct ToolCallCard: View {
                 DisclosureGroup {
                     rawDetails
                 } label: {
-                    Text("Raw Input and Output").font(.caption)
+                    Text("Raw Input and Output").font(.caption).pointerHover()
                 }
                 .tint(.secondary)
             }
@@ -408,6 +408,7 @@ private struct PlanReview: View {
                 }
                 .font(.caption)
                 .buttonStyle(.borderless)
+                .pointerHover()
             }
             HStack(spacing: 8) {
                 Menu {

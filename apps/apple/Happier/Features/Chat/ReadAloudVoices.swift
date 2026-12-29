@@ -70,6 +70,7 @@ struct ReadAloudVoices: View {
                 Image(systemName: "play.circle")
             }
             .buttonStyle(.borderless)
+            .pointerHover()
             .accessibilityLabel(Text("Play a sample"))
         }
     }

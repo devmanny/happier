@@ -186,6 +186,7 @@ struct AgentEditor: View {
                         if shownPhoto != nil {
                             Button("Remove Photo", role: .destructive) { newPhoto = Data() }
                                 .buttonStyle(.borderless)
+                                .pointerHover()
                         }
                     }
                 }
@@ -258,7 +259,7 @@ struct AgentEditor: View {
                     NavigationLink {
                         AgentMemoryView(agent: profile)
                     } label: {
-                        Label("Memory", systemImage: "brain")
+                        Label("Memory", systemImage: "brain").pointerHoverListRow()
                     }
                 } footer: {
                     Text("What this agent's threads are doing, its journal and its notes.")
@@ -835,6 +836,7 @@ struct TasksView: View {
         if selecting {
             Button("Done") { toggleSelecting() }
                 .buttonStyle(.glassProminent)
+                .glassHover()
         } else {
             Menu {
                 Button("Select", systemImage: "checkmark.circle") { toggleSelecting() }
@@ -845,6 +847,7 @@ struct TasksView: View {
             .menuIndicator(.hidden)
             .labelStyle(.iconOnly)
             .buttonStyle(.glass)
+            .glassHover()
             .buttonBorderShape(.circle)
         }
     }
@@ -1078,12 +1081,14 @@ private struct TasksPanelControls<Filter: View, More: View, Add: View>: View {
                 .labelStyle(.iconOnly)
                 .menuIndicator(.hidden)
                 .buttonStyle(.glass)
+                .glassHover()
                 .buttonBorderShape(.circle)
             more()
             add()
                 .labelStyle(.iconOnly)
                 .menuIndicator(.hidden)
                 .buttonStyle(.glassProminent)
+                .glassHover()
                 .buttonBorderShape(.circle)
         }
         .controlSize(.regular)
@@ -1213,6 +1218,7 @@ struct TaskRow: View {
                         }
                     }
                     .buttonStyle(.borderless)
+                    .pointerHover()
                     .accessibilityLabel(link.sessionId == openSessionId ? "Open session (this one)" : "Open session")
                 }
                 if linked.count > 2 { Text("+\(linked.count - 2)").foregroundStyle(.secondary) }
@@ -1255,6 +1261,7 @@ struct TaskRow: View {
                     .contentShape(Rectangle().inset(by: -11))
             }
             .buttonStyle(.borderless)
+            .pointerHover()
             .accessibilityLabel(done ? "Mark as not done" : "Complete")
         } else {
             Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(.tertiary)
@@ -1436,6 +1443,7 @@ private struct TaskPickerSheet: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .pointerHoverRow(outset: 6)
             }
             .overlay {
                 if matches.isEmpty { ContentUnavailableView("No Open Tasks", systemImage: "checklist") }
@@ -1489,6 +1497,7 @@ private struct TaskSessionPicker: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .pointerHoverRow(outset: 6)
             }
             .overlay {
                 if matches.isEmpty { ContentUnavailableView("No Sessions", systemImage: "bubble.left.and.bubble.right") }
@@ -2141,6 +2150,7 @@ private struct TaskRepeatSections: View {
                     Text(rule.summary).foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
+                .pointerHoverRow(outset: 6)
             }
             .onDelete { offsets in
                 guard var next = draft, next.rules.count > offsets.count else { return }
@@ -2222,6 +2232,7 @@ private struct TaskRepeatSections: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .pointerHoverRow(outset: 6)
                 .disabled(occurrence.sessionId == nil)
             }
         }

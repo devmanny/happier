@@ -612,6 +612,12 @@ On iPhone and iPad the box at rest is one line, with +, the field and the mic; t
 send come out when you write. The agent's pill and the line it's on stay above it. Reading aloud is one line
 as well, with what it's saying: touching it brings out the rest, and the message being read has an outline.
 
+**On iPad everything that can be touched reacts to the Apple Pencil or a pointer** held over it, with the
+system's highlight, or its lift on glass. `.plain`, `.borderless` and `.glass` buttons and `List` rows don't do
+it by themselves, so each one says so with `pointerHover`, `pointerHoverRow`, `pointerHoverListRow` or
+`glassHover` (`Design/Components.swift`); a disabled control doesn't react. Message bubbles don't either: they'd
+flash while you read with the Pencil in hand.
+
 The session context menu's **New Session in This Folder** opens the normal new-session
 assistant with that session's machine and folder. **Move Into… → Group Both in a New Session**
 uses the same assistant, including agent, model, effort and permissions; the new parent starts

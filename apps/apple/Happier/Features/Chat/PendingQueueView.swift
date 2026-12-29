@@ -113,6 +113,7 @@ struct PendingBubble: View {
         }
         .font(.caption)
         .buttonStyle(.borderless)
+        .pointerHover()
         .frame(minHeight: 44, alignment: .leading)
         .contextMenu { actions }
         .accessibilityIdentifier("\(prefix)-actions-\(message.localId)")
@@ -145,6 +146,7 @@ struct PendingBubble: View {
                     .background(bubbleColor.opacity(message.state == .discarded ? 0.35 : 0.55),
                                 in: BubbleShape(fromUser: true, tail: true))
                     .onTapGesture { AppHaptics.light(); showActions = true }
+                    .pointerHoverRow(cornerRadius: 18)
                     .contextMenu { actions }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Shows actions for this queued message")

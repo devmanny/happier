@@ -68,6 +68,7 @@ struct TLDRButton: View {
             .contentShape(Capsule().inset(by: -10))
         }
         .buttonStyle(.plain)
+        .glassHover()
         .disabled(writing)
         .help(Text(failed ? "Couldn't write the TL;DR. Try again." : showsSummary ? "Show Whole Message" : "TL;DR"))
         .accessibilityLabel(Text(failed ? "Couldn't write the TL;DR. Try again." : showsSummary ? "Show Whole Message" : "TL;DR"))

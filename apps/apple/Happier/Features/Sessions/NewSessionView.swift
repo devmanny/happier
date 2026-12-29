@@ -502,15 +502,11 @@ struct NewSessionView: View {
                         if starting {
                             HappierSpinner(size: HappierSpinner.mini, color: .white)
                         } else {
-                            Image(systemName: "arrow.up").font(.body.weight(.bold))
+                            Image(systemName: "arrow.up")
                         }
                     }
-                    .frame(width: 22, height: 22)
                 }
-                .buttonStyle(.glassProminent)
-                .glassHover()
-                .buttonBorderShape(.circle)
-                .tint(.userBubble)
+                .buttonStyle(ComposerActionStyle(color: .userBubble))
                 .disabled(!canStart)
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel(draft?.group == nil ? "Send" : "Create Parent Session")

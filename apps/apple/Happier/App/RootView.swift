@@ -263,6 +263,7 @@ struct MainView: View {
                                     .labelStyle(.iconOnly)
                             }
                             .buttonStyle(.glass)
+                            .glassHover()
                             .buttonBorderShape(.circle)
                             .help(Text(tasksPanelOpen ? "Hide Tasks and Oído" : "Show Tasks and Oído"))
                             .keyboardShortcut("t", modifiers: [.command, .option])

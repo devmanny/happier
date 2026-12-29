@@ -23,7 +23,7 @@ struct FolderBrowserView: View {
                     Section("Recents") {
                         ForEach(recents.prefix(8), id: \.self) { path in
                             NavigationLink(value: RemoteFolder(name: (path as NSString).lastPathComponent, path: path)) {
-                                FolderRow(name: (path as NSString).lastPathComponent, detail: displayPath(path))
+                                FolderRow(name: (path as NSString).lastPathComponent, detail: displayPath(path)).pointerHoverListRow()
                             }
                         }
                     }
@@ -31,7 +31,7 @@ struct FolderBrowserView: View {
                 Section("Locations") {
                     if let home = machine.homeDir, !roots.contains(where: { $0.path == home }) {
                         NavigationLink(value: RemoteFolder(name: (home as NSString).lastPathComponent, path: home)) {
-                            FolderRow(name: String(localized: "Home"), detail: "~", systemImage: "house")
+                            FolderRow(name: String(localized: "Home"), detail: "~", systemImage: "house").pointerHoverListRow()
                         }
                     }
                     if roots.isEmpty, rootsError == nil {
@@ -42,7 +42,7 @@ struct FolderBrowserView: View {
                     }
                     ForEach(roots) { root in
                         NavigationLink(value: root) {
-                            FolderRow(name: root.name, detail: root.name == root.path ? nil : displayPath(root.path), systemImage: "externaldrive")
+                            FolderRow(name: root.name, detail: root.name == root.path ? nil : displayPath(root.path), systemImage: "externaldrive").pointerHoverListRow()
                         }
                     }
                 }
@@ -115,6 +115,7 @@ private struct FolderListView: View {
                 NavigationLink(value: child) {
                     FolderRow(name: child.name, detail: nil)
                         .opacity(child.isHidden ? 0.6 : 1)
+                        .pointerHoverListRow()
                 }
             }
             if showsLimitNote {

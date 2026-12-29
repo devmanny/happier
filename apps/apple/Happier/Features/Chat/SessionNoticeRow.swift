@@ -144,6 +144,7 @@ struct SessionActivityRow<Actions: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .pointerHover()
         .disabled(openingSource)
         .accessibilityLabel("Open Sender Session")
         .accessibilityValue(Text(openingSource ? String(localized: "Opening") : senderTitle(origin)))
@@ -171,6 +172,7 @@ struct SessionActivityRow<Actions: View>: View {
                         .frame(minHeight: 44, alignment: .leading)
                 }
                 .buttonStyle(.borderless)
+                .pointerHover()
                 .accessibilityValue(Text(related.title))
                 .accessibilityIdentifier("session-notice-related-\(itemId)")
             }
@@ -237,6 +239,7 @@ struct SessionActivityRow<Actions: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .pointerHover()
         .accessibilityLabel(Text(isMessage ? String(localized: "Copy Message") : String(localized: "Copy Original Text")))
         .accessibilityValue(copied ? Text("Copied") : Text(""))
         .accessibilityIdentifier("\(prefix)-copy-\(itemId)")

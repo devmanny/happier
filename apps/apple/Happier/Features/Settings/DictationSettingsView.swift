@@ -229,6 +229,7 @@ private struct WhisperModelRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .pointerHover()
                 .accessibilityAddTraits(inUse ? .isSelected : [])
                 action(state)
             }
@@ -295,6 +296,7 @@ private struct WhisperModelRow: View {
                     Task { await download() }
                 }
                 .buttonStyle(.glass)
+                .glassHover()
                 .disabled(library.isBusy)
             }
         case .downloading, .preparing:

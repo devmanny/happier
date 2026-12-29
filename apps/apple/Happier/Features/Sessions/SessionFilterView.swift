@@ -46,6 +46,7 @@ struct SessionFilterView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .pointerHoverRow(outset: 6)
                         .accessibilityAddTraits(filter == shortcut.filter ? .isSelected : [])
                         .accessibilityIdentifier("session-filter-shortcut-\(shortcut.id)")
                     }
