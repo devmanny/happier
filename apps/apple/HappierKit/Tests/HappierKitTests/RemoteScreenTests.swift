@@ -683,3 +683,67 @@ import Testing
     }
     #endif
 }
+
+/// Two fingers on the picture: they scroll or they zoom, never one after the other (Manny, Dec 2026:
+/// dragging two fingers always opens or closes them a little, and that little zoomed instead).
+struct RemoteScreenTwoFingersTests {
+    private typealias Fingers = RemoteScreenTwoFingers
+
+    private func fingers(_ steps: [(CGPoint, CGPoint)]) -> [Fingers.Intent] {
+        var fingers = Fingers(CGPoint(x: 100, y: 300), CGPoint(x: 160, y: 300))
+        return steps.map { fingers.moved(to: $0.0, $0.1) }
+    }
+
+    @Test func draggingBothScrollsThoughTheyOpenALittle() {
+        #expect(fingers([(CGPoint(x: 100, y: 297), CGPoint(x: 160, y: 297)),
+                         (CGPoint(x: 97, y: 286), CGPoint(x: 164, y: 288)),
+                         // Far along, one finger lags behind: it's still the same scroll.
+                         (CGPoint(x: 70, y: 200), CGPoint(x: 190, y: 160))]) == [.undecided, .scroll, .scroll])
+    }
+
+    @Test func openingThemZooms() {
+        #expect(fingers([(CGPoint(x: 95, y: 300), CGPoint(x: 165, y: 300)),
+                         (CGPoint(x: 85, y: 300), CGPoint(x: 178, y: 301)),
+                         (CGPoint(x: 85, y: 200), CGPoint(x: 178, y: 201))]) == [.undecided, .zoom, .zoom])
+        // With one finger still.
+        #expect(fingers([(CGPoint(x: 100, y: 300), CGPoint(x: 190, y: 300))]) == [.zoom])
+    }
+
+    @Test func aDoubtIsNotLeftForLong() {
+        #expect(fingers([(CGPoint(x: 80, y: 276), CGPoint(x: 180, y: 276)), (CGPoint(x: 70, y: 264), CGPoint(x: 190, y: 264))]) == [.undecided, .scroll])
+    }
+}
+
+struct RemoteScreenScrollTargetTests {
+    private let window = CGRect(x: 1000, y: 100, width: 600, height: 700)
+
+    /// On an iPhone the pointer is wherever it was left: the window in use is the one that scrolls.
+    @Test func scrollsTheWindowInUse() {
+        #expect(RemoteScreenGeometry.scrollPoint(pointer: CGPoint(x: 50, y: 900), window: window) == CGPoint(x: 1300, y: 450))
+        // With the pointer over it, the part of it that's under the pointer (a sidebar, a list).
+        #expect(RemoteScreenGeometry.scrollPoint(pointer: CGPoint(x: 1050, y: 200), window: window) == CGPoint(x: 1050, y: 200))
+        #expect(RemoteScreenGeometry.scrollPoint(pointer: CGPoint(x: 50, y: 900), window: nil) == CGPoint(x: 50, y: 900))
+    }
+
+    @Test func theTrackpadScrollsTheWindowInUseAndTouchTheOneUnderTheFingers() {
+        func scroll(_ mode: RemoteScreenInputMode) -> [RemoteScreenPointerAction] {
+            var geometry = RemoteScreenGeometry(screenSize: CGSize(width: 1600, height: 1200), viewSize: CGSize(width: 800, height: 600))
+            var interpreter = RemoteScreenGestureInterpreter(mode: mode)
+            return interpreter.handle(.scroll(delta: CGSize(width: 0, height: -10), at: CGPoint(x: 200, y: 300)), geometry: &geometry)
+        }
+        #expect(scroll(.trackpad) == [.scroll(dx: 0, dy: -20, at: CGPoint(x: 0.5, y: 0.5), inFocus: true)])
+        #expect(scroll(.touch) == [.scroll(dx: 0, dy: -20, at: CGPoint(x: 0.25, y: 0.5), inFocus: false)])
+    }
+
+    @Test func theMacIsToldAndAnOlderAppIsUnderstood() throws {
+        let message = RemoteScreenPointerMessage.scroll(dx: 0, dy: -4, at: CGPoint(x: 0.5, y: 0.5), inFocus: true)
+        #expect(try RemoteScreenPointerMessage(data: message.encoded()) == message)
+        #expect(try RemoteScreenPointerMessage(data: Data(#"{"t":"scroll","dx":0,"dy":-4,"x":0.5,"y":0.5}"#.utf8))
+            == .scroll(dx: 0, dy: -4, at: CGPoint(x: 0.5, y: 0.5), inFocus: false))
+        // What's added up while it waits keeps where it goes.
+        var throttle = RemoteScreenPointerThrottle()
+        _ = throttle.offer(.move(.zero), at: 1)
+        _ = throttle.offer(message, at: 1.001)
+        #expect(throttle.drain() == [message])
+    }
+}

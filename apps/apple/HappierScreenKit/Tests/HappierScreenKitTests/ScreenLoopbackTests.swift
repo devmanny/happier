@@ -329,7 +329,7 @@ private final class RecordingInput: ScreenInputSink, @unchecked Sendable {
     func button(_ button: RemoteScreenMouseButton, down: Bool, at point: CGPoint, clicks: Int, modifiers: RemoteScreenModifiers) {
         record(.button(button, down: down, at: point, clicks: clicks))
     }
-    func scroll(dx: Double, dy: Double, at point: CGPoint) { record(.scroll(dx: dx, dy: dy, at: point)) }
+    func scroll(dx: Double, dy: Double, at point: CGPoint, inFocus: Bool) { record(.scroll(dx: dx, dy: dy, at: point)) }
     func key(_ code: UInt16, down: Bool, modifiers: RemoteScreenModifiers) { record(.key(code, down: down, modifiers: modifiers)) }
     func type(_ text: String) { record(.text(text)) }
     func setClipboard(_ text: String) { record(.clipboard(text)) }

@@ -226,7 +226,7 @@ public struct RemoteScreenPointerThrottle: Sendable {
 
     private var lastSent = -TimeInterval.infinity
     private var move: CGPoint?
-    private var scroll: (dx: Double, dy: Double, at: CGPoint)?
+    private var scroll: (dx: Double, dy: Double, at: CGPoint, inFocus: Bool)?
 
     public init() {}
 
@@ -236,8 +236,8 @@ public struct RemoteScreenPointerThrottle: Sendable {
     public mutating func offer(_ message: RemoteScreenPointerMessage, at time: TimeInterval) -> [RemoteScreenPointerMessage] {
         switch message {
         case .move(let point): move = point
-        case .scroll(let dx, let dy, let point):
-            scroll = ((scroll?.dx ?? 0) + dx, (scroll?.dy ?? 0) + dy, point)
+        case .scroll(let dx, let dy, let point, let inFocus):
+            scroll = ((scroll?.dx ?? 0) + dx, (scroll?.dy ?? 0) + dy, point, inFocus)
         }
         return flush(at: time)
     }
@@ -252,7 +252,7 @@ public struct RemoteScreenPointerThrottle: Sendable {
     public mutating func drain() -> [RemoteScreenPointerMessage] {
         var out: [RemoteScreenPointerMessage] = []
         if let move { out.append(.move(move)) }
-        if let scroll { out.append(.scroll(dx: scroll.dx, dy: scroll.dy, at: scroll.at)) }
+        if let scroll { out.append(.scroll(dx: scroll.dx, dy: scroll.dy, at: scroll.at, inFocus: scroll.inFocus)) }
         move = nil
         scroll = nil
         return out

@@ -45,8 +45,8 @@ public enum RemoteScreenGesture: Equatable, Sendable {
 public enum RemoteScreenPointerAction: Equatable, Sendable {
     case move(CGPoint)
     case button(RemoteScreenMouseButton, down: Bool, at: CGPoint, clicks: Int)
-    /// In the Mac's points; positive `dy` scrolls up.
-    case scroll(dx: Double, dy: Double, at: CGPoint)
+    /// In the Mac's points; positive `dy` scrolls up. `inFocus`: the window in use, wherever the pointer is.
+    case scroll(dx: Double, dy: Double, at: CGPoint, inFocus: Bool = false)
 }
 
 /// Turns gestures into pointer actions for the current mode. Zoom and pan only change the
@@ -139,7 +139,8 @@ public struct RemoteScreenGestureInterpreter: Sendable {
             let at = mode == .touch ? geometry.normalized(point) : cursor
             let distance = geometry.screenDelta(delta)
             guard distance != .zero else { return [] }
-            return [.scroll(dx: Double(distance.width), dy: Double(distance.height), at: at)]
+            // The trackpad's pointer is wherever it was left, so what scrolls is the window in use.
+            return [.scroll(dx: Double(distance.width), dy: Double(distance.height), at: at, inFocus: mode == .trackpad)]
 
         case .pinch(let scale, let point):
             geometry.zoom(by: scale, around: point)
@@ -192,4 +193,43 @@ public struct RemoteScreenGestureInterpreter: Sendable {
     private func clamp(_ point: CGPoint) -> CGPoint {
         CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
     }
+}
+
+/// What two fingers on the picture are doing. Dragging them always opens or closes them a little, and a
+/// pinch always moves them a little: whichever they do most decides, and it stays until they're lifted.
+public struct RemoteScreenTwoFingers: Equatable, Sendable {
+    public enum Intent: Equatable, Sendable { case undecided, scroll, zoom }
+
+    /// Nothing is decided from less than this, in points: fingers are never still.
+    private static let least: CGFloat = 8
+    /// By here it's whichever is ahead.
+    private static let most: CGFloat = 30
+
+    public private(set) var intent = Intent.undecided
+    private let middle: CGPoint
+    private let distance: CGFloat
+
+    /// Where each finger landed.
+    public init(_ a: CGPoint, _ b: CGPoint) {
+        middle = Self.middle(a, b)
+        distance = hypot(a.x - b.x, a.y - b.y)
+    }
+
+    public mutating func moved(to a: CGPoint, _ b: CGPoint) -> Intent {
+        guard intent == .undecided else { return intent }
+        let now = Self.middle(a, b)
+        let travel = hypot(now.x - middle.x, now.y - middle.y)
+        // What each finger did of it. One still and the other away is as much of both, and it's a pinch.
+        let opening = abs(hypot(a.x - b.x, a.y - b.y) - distance) / 2
+        if travel >= Self.least, travel > opening * 1.3 {
+            intent = .scroll
+        } else if opening >= Self.least, opening >= travel * 0.9 {
+            intent = .zoom
+        } else if max(travel, opening) >= Self.most {
+            intent = travel > opening ? .scroll : .zoom
+        }
+        return intent
+    }
+
+    private static func middle(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
 }

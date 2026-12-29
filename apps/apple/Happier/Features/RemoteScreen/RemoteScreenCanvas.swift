@@ -44,6 +44,9 @@ final class RemoteScreenCanvas: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     private let noKeyboard = UIView(frame: .zero)
     private var pinch: UIPinchGestureRecognizer!
     private var twoFingerPan: UIPanGestureRecognizer!
+    private var pan: UIPanGestureRecognizer!
+    /// The two fingers on the picture, since the second one landed.
+    private var twoFingers: RemoteScreenTwoFingers?
     private var repeating: (code: UInt16, timer: Timer)?
 
     var showsKeyboard = false {
@@ -86,6 +89,8 @@ final class RemoteScreenCanvas: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     /// Beside a conversation (iPad), keys go to whichever was touched last.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if !isFirstResponder { becomeFirstResponder() }
+        let fingers = event?.touches(for: self)?.filter { $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled } ?? []
+        twoFingers = fingers.count == 2 ? RemoteScreenTwoFingers(fingers[0].location(in: self), fingers[1].location(in: self)) : nil
         super.touchesBegan(touches, with: event)
     }
 
@@ -191,10 +196,11 @@ final class RemoteScreenCanvas: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         press.minimumPressDuration = 0.4
         press.allowableMovement = RemoteScreenGestureInterpreter.dragThreshold
         press.allowedTouchTypes = direct
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+        pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.minimumNumberOfTouches = 1
         pan.maximumNumberOfTouches = 1
         pan.allowedTouchTypes = direct
+        pan.delegate = self
         twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
         twoFingerPan.minimumNumberOfTouches = 2
         twoFingerPan.maximumNumberOfTouches = 2
@@ -212,17 +218,25 @@ final class RemoteScreenCanvas: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         hover.delegate = self
 
-        for recognizer in [tap, twoFingerTap, secondary, press, pan, twoFingerPan, wheel, drag, pinch, hover] as [UIGestureRecognizer] {
+        for recognizer in [tap, twoFingerTap, secondary, press, pan!, twoFingerPan, wheel, drag, pinch, hover] as [UIGestureRecognizer] {
             addGestureRecognizer(recognizer)
         }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // Pinching and two-finger scrolling start alike; the pointer's hover goes along with anything.
+        // The pointer's hover goes along with anything.
         if gestureRecognizer is UIHoverGestureRecognizer || other is UIHoverGestureRecognizer { return true }
-        let pair: Set<ObjectIdentifier> = [ObjectIdentifier(gestureRecognizer), ObjectIdentifier(other)]
-        return pair == [ObjectIdentifier(pinch), ObjectIdentifier(twoFingerPan)]
+        // Pinching and two-finger scrolling start alike (`RemoteScreenTwoFingers` tells them apart), and one
+        // finger may already be moving when the second lands: it mustn't leave the other two without a say.
+        let fingers: [UIGestureRecognizer] = [pinch, twoFingerPan, pan]
+        return fingers.contains(gestureRecognizer) && fingers.contains(other)
+    }
+
+    /// What the two fingers are doing; nil for a gesture without fingers on the screen (an iPad's trackpad).
+    private func intent(of recognizer: UIGestureRecognizer) -> RemoteScreenTwoFingers.Intent? {
+        guard recognizer.numberOfTouches == 2 else { return twoFingers?.intent }
+        return twoFingers?.moved(to: recognizer.location(ofTouch: 0, in: self), recognizer.location(ofTouch: 1, in: self))
     }
 
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
@@ -259,10 +273,13 @@ final class RemoteScreenCanvas: UIView, UIKeyInput, UIGestureRecognizerDelegate,
 
     @objc private func scrolled(_ recognizer: UIPanGestureRecognizer) {
         guard recognizer.state == .began || recognizer.state == .changed else { return }
-        // Scrolling stops while the fingers pinch.
-        guard recognizer !== twoFingerPan || !(pinch.state == .began || pinch.state == .changed) else {
-            recognizer.setTranslation(.zero, in: self)
-            return
+        if recognizer === twoFingerPan {
+            switch intent(of: recognizer) {
+            case .zoom: return recognizer.setTranslation(.zero, in: self)
+            // What they move meanwhile isn't lost: it's still in the translation.
+            case .undecided: return
+            case .scroll, nil: break
+            }
         }
         let delta = recognizer.translation(in: self)
         recognizer.setTranslation(.zero, in: self)
@@ -281,6 +298,13 @@ final class RemoteScreenCanvas: UIView, UIKeyInput, UIGestureRecognizerDelegate,
 
     @objc private func pinched(_ recognizer: UIPinchGestureRecognizer) {
         guard recognizer.state == .began || recognizer.state == .changed else { return }
+        switch intent(of: recognizer) {
+        case .scroll:
+            recognizer.scale = 1
+            return
+        case .undecided: return
+        case .zoom, nil: break
+        }
         model?.handle(.pinch(scale: recognizer.scale, at: recognizer.location(in: self)))
         recognizer.scale = 1
     }

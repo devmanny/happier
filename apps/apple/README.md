@@ -396,7 +396,10 @@ without the relay, a Debug copy signed for distribution (macOS ties the permissi
 
 **The viewer.** iPad defaults to touch (tap where you click, hold for a right click, hold and move
 to drag, pinch to zoom and then one finger pans), iPhone to trackpad (one finger moves the pointer,
-tap clicks there); two fingers scroll in both, and Settings › Remote Screen changes the default.
+tap clicks there); two fingers scroll in both, and Settings › Remote Screen changes the default. Dragging
+two fingers always opens or closes them a little, so whichever they do most decides between scrolling and
+zooming, until they're lifted (`RemoteScreenTwoFingers`). In touch mode what's under the fingers scrolls; in
+trackpad mode, the window in use, wherever the pointer was left (`InputInjector.scroll`, `inFocus`).
 An iPad's trackpad or mouse acts where it points, and its keyboard sends Mac key codes (positions,
 not characters, so the Mac's layout decides what a key types). The bar under the picture has sticky
 ⌘ ⌥ ⌃ ⇧ (tap: next key; tap twice: locked), Esc, Tab, arrows, the touch keyboard, **Paste to Mac**

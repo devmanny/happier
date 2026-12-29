@@ -295,8 +295,8 @@ final class RemoteScreenModel {
         switch action {
         case .move(let point):
             session?.send(RemoteScreenPointerMessage.move(point))
-        case .scroll(let dx, let dy, let point):
-            session?.send(RemoteScreenPointerMessage.scroll(dx: dx, dy: dy, at: point))
+        case .scroll(let dx, let dy, let point, let inFocus):
+            session?.send(RemoteScreenPointerMessage.scroll(dx: dx, dy: dy, at: point, inFocus: inFocus))
         case .button(let button, let down, let point, let clicks):
             // Toolbar modifiers apply to the click: taken on the press, kept for its release.
             let modifiers = down ? sticky.consume() : buttonModifiers[button] ?? []
