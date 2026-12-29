@@ -16,6 +16,14 @@ public struct NewSessionDraft: Identifiable, Equatable, Sendable {
         group = nil
     }
 
+    /// From a computer rather than a session: its home folder, to choose another from there.
+    public init?(on machine: Machine) {
+        guard let home = machine.homeDir, !home.isEmpty else { return nil }
+        machineId = machine.id
+        directory = home
+        group = nil
+    }
+
     public init?(grouping dragged: Session, with target: Session) {
         guard let location = NewSessionDraft(inFolderOf: target) else { return nil }
         machineId = location.machineId

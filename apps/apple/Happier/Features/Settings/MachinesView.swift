@@ -96,7 +96,7 @@ private struct MachineRow: View {
 
 /// One machine (`machine/[id]/index.tsx`): what it is, its daemon, the agents it has, and
 /// renaming, stopping the daemon and removing it from the account.
-private struct MachineDetailView: View {
+struct MachineDetailView: View {
     let machineId: String
     @Environment(HappierStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -106,6 +106,8 @@ private struct MachineDetailView: View {
     @State private var working = false
     @State private var tools: ToolsState = .loading
     @State private var screenMachineId: String?
+    @State private var terminalPlace: TerminalPlace?
+    @State private var newSession: NewSessionDraft?
 
     enum ToolsState {
         case loading, loaded(DetectedTools), unsupported, failed(String)
@@ -172,10 +174,48 @@ private struct MachineDetailView: View {
         }
         .task { await loadTools(refresh: false) }
         .remoteScreen(machineId: $screenMachineId)
+        .terminal(at: $terminalPlace)
+        .sheet(item: $newSession) { draft in NewSessionSheet(draft: draft) }
     }
 
     private func content(_ machine: Machine, online: Bool) -> some View {
         Form {
+            // What you come for, first.
+            Section {
+                if machine.canShareScreen {
+                    Button("View Screen", systemImage: "display") {
+                        AppHaptics.light()
+                        screenMachineId = machine.id
+                    }
+                }
+                Button("Terminal", systemImage: "terminal") {
+                    AppHaptics.light()
+                    terminalPlace = .machine(machine.id)
+                }
+                if let draft = NewSessionDraft(on: machine) {
+                    Button("New Session Here", systemImage: "plus.bubble") {
+                        AppHaptics.light()
+                        newSession = draft
+                    }
+                }
+            } footer: {
+                if machine.canShareScreen {
+                    Text("To see and control this Mac, Happier Screen must be on there: Happier → Settings → Remote Screen.")
+                }
+            }
+            .disabled(!online)
+            #if os(macOS)
+            if Self.isThisMac(machine) {
+                Section {
+                    NavigationLink { RemoteScreenSettingsView() } label: {
+                        Label("Who Can Use This Mac", systemImage: "hand.raised")
+                    }
+                } footer: {
+                    Text("Whether your other devices can see and control it, and whether your agents can use it.")
+                }
+            }
+            #endif
+
             Section {
                 LabeledContent("Status") {
                     HStack(spacing: 6) {
@@ -224,18 +264,6 @@ private struct MachineDetailView: View {
                 Text("Daemon")
             }
 
-            if machine.canShareScreen {
-                Section {
-                    Button("View Screen", systemImage: "display") {
-                        AppHaptics.light()
-                        screenMachineId = machine.id
-                    }
-                    .disabled(!online)
-                } footer: {
-                    Text("See and control this Mac. Happier Screen must be on there: Happier → Settings → Remote Screen.")
-                }
-            }
-
             ConversationSearchSection(machineId: machine.id, machineName: machine.name, online: online)
 
             Section {
@@ -267,6 +295,12 @@ private struct MachineDetailView: View {
         }
         .formStyle(.grouped)
     }
+
+    #if os(macOS)
+    private static func isThisMac(_ machine: Machine) -> Bool {
+        machine.host?.lowercased() == ProcessInfo.processInfo.hostName.lowercased()
+    }
+    #endif
 
     private func iconPicker(_ machine: Machine) -> some View {
         let current = store.machineIcon(machine.id, host: machine.host)

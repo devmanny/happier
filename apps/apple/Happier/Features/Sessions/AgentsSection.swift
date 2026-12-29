@@ -1,15 +1,15 @@
 import HappierKit
 import SwiftUI
 
-/// "Agents" atop the session list: one circle per agent in a row that scrolls sideways, like
-/// stories. The ring around each one is the weekly usage of its account, and under its name is
-/// what it is doing or when it last did something. Usage never turns red (Manny, Dec 2026): the
+/// The agents atop the session list: one circle per agent in a row that scrolls sideways, like
+/// stories, and a last one to add another. The ring around each one is the weekly usage of its account
+/// and how far into its week it is; its name is blue while it works. Usage never turns red (Manny, Dec 2026): the
 /// ring keeps its blue however much is used, as every usage ring and bar does; red is for errors.
 /// Tapping one opens its chat the way a session opens (selected in the sidebar, the chat in the
 /// detail; full screen on the iPhone). Agents that wait on you come first; the rest keep the
-/// account's order (`AccountSettings.agentOrder`), which rising never changes: Edit lays them out
-/// in that order as rows with drag handles to reorder them.
-/// The section folds under its title. The list shows it once there are agents.
+/// account's order (`AccountSettings.agentOrder`), which rising never changes: Reorder Agents (the list's
+/// "…" menu, or holding one) lays them out in that order as rows with drag handles. The list shows them once
+/// there are agents.
 struct AgentsSection: View {
     /// The list's sessions (throttled by the list), every state but archived.
     let sessions: [Session]
@@ -21,7 +21,10 @@ struct AgentsSection: View {
     let open: (String) -> Void
     /// "New Session with…": the list presents the new-session sheet for this agent.
     let newSession: (AgentProfile) -> Void
-    /// Edit shows the agents as rows with drag handles. The list holds it: the edit mode only
+    /// Opens an agent to change it, and a new one.
+    let edit: (AgentProfile) -> Void
+    let create: () -> Void
+    /// Reordering shows the agents as rows with drag handles. The list holds it: the edit mode only
     /// reaches the rows set on the whole list.
     @Binding var editing: Bool
     @Environment(HappierStore.self) private var store
@@ -31,7 +34,7 @@ struct AgentsSection: View {
 
     var body: some View {
         let profiles = profiles
-        CollapsibleListSection("Agents", key: "agents", count: profiles.count, drawer: drawer, waiting: waiting(profiles)) {
+        Section {
             if editing {
                 // Rows, to drag into place.
                 ForEach(profiles) { profile in
@@ -44,19 +47,25 @@ struct AgentsSection: View {
                     Task { await store.updateAccountSettings { $0.delta(agentOrder: next) } }
                 }
             } else {
-                AgentStrip(profiles: profiles, sessions: sessions, selection: selection, open: open, newSession: newSession)
+                AgentStrip(profiles: profiles, sessions: sessions, selection: selection, open: open, newSession: newSession, edit: edit, create: create)
             }
-        } accessory: {
-            Button(editing ? "Done" : "Edit") {
-                AppHaptics.light()
-                withAnimation(.smooth(duration: 0.2)) { editing.toggle() }
+        } header: {
+            // The faces need no title; reordering them says what it is and how to end it.
+            if editing {
+                HStack {
+                    Text("Reorder Agents")
+                    Spacer()
+                    Button("Done") {
+                        AppHaptics.light()
+                        withAnimation(.smooth(duration: 0.2)) { editing = false }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .pointerHover()
+                    .textCase(nil)
+                    .accessibilityIdentifier("agents-edit-done")
+                }
             }
-            .font(.subheadline.weight(editing ? .semibold : .regular))
-            .buttonStyle(.borderless)
-            .pointerHover()
-            .textCase(nil)
-            .disabled(store.accountSettings == nil)
-            .accessibilityIdentifier("agents-edit")
         }
         // Readings for agents with none shown yet: one read of one session each, when the section
         // appears or an agent gets a session to read from.
@@ -64,14 +73,6 @@ struct AgentsSection: View {
         // The agents' chats and the threads they answer in are rooms (`AgentRoom`): read once
         // when the agents show; later changes come with the account's.
         .task { await store.refreshRooms() }
-    }
-
-    /// The sessions that need you across every agent: what the folded section still shows.
-    private func waiting(_ profiles: [AgentProfile]) -> Int {
-        let context = store.taskContext, now = store.presenceDate()
-        return profiles.reduce(0) { total, profile in
-            total + AgentRoster.openSessions(of: profile, in: sessions).count { context.needsAttention($0, now: now) }
-        }
     }
 
     /// The session each agent's usage would be read from.
@@ -97,6 +98,8 @@ private struct AgentStrip: View {
     let selection: String?
     let open: (String) -> Void
     let newSession: (AgentProfile) -> Void
+    let edit: (AgentProfile) -> Void
+    let create: () -> Void
     @Environment(HappierStore.self) private var store
     @Environment(\.sessionListOnScreen) private var onScreen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -117,8 +120,9 @@ private struct AgentStrip: View {
                     ForEach(summaries) { summary in
                         AgentBubble(profile: summary.profile, summary: summary,
                                     selected: selection == AgentProfile.selection(id: summary.id),
-                                    open: open, newSession: newSession)
+                                    open: open, newSession: newSession, edit: edit)
                     }
+                    NewAgentBubble(create: create)
                 }
                 // An agent that starts or stops waiting on you slides to its place.
                 .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: summaries.map(\.id))
@@ -132,8 +136,8 @@ private struct AgentStrip: View {
     }
 }
 
-/// One agent's circle: its avatar inside the ring of its account's weekly usage, its name, and
-/// under it "Working", "Error" when its newest turn failed, or how long ago it last did something.
+/// One agent's circle: its avatar inside the ring of its account's weekly usage, and its name: blue while
+/// it works, red when its newest turn failed. When it last did something is in its chat.
 /// Asleep (quiet for a day), it fades. What it waits on you for shows only in where it stands in
 /// the row (first) and in what VoiceOver reads ("3 need you"): the count badge on the circle and
 /// the Approve/Reply button under the name went in Dec 2026, when Manny found neither told him
@@ -144,6 +148,7 @@ private struct AgentBubble: View {
     let selected: Bool
     let open: (String) -> Void
     let newSession: (AgentProfile) -> Void
+    let edit: (AgentProfile) -> Void
     /// A task from the Tasks panel is being dragged over it.
     @State private var dropTargeted = false
 
@@ -169,18 +174,18 @@ private struct AgentBubble: View {
                 .padding(.vertical, 6)
                 Text(profile.name)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(selected ? Color.userBubble : Color.primary)
+                    .foregroundStyle(summary.isWorking ? Color.userBubble : summary.state == .failed ? .red : .primary)
                     .lineLimit(1)
-                activity
-                    .font(.caption2)
-                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background { if selected { Capsule().fill(.fill.secondary) } }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .pointerHover()
         .accessibilityElement(children: .combine)
-        .accessibilityValue(summary.needsYou > 0 ? Text("\(summary.needsYou) need you") : Text(verbatim: ""))
+        .accessibilityValue(state)
         .accessibilityIdentifier("agent-row-\(profile.id)")
         .frame(width: width)
         .opacity(summary.state == .asleep && !selected ? 0.5 : 1)
@@ -191,22 +196,44 @@ private struct AgentBubble: View {
         .taskDrop(onto: profile, targeted: $dropTargeted)
         .contextMenu {
             Button("New Session with \(profile.name)", systemImage: "plus") { newSession(profile) }
+            Button("Edit \(profile.name)…", systemImage: "pencil") {
+                AppHaptics.light()
+                edit(profile)
+            }
         }
     }
 
-    /// "Working" whenever something of its is under way, also while something else of its waits
-    /// on you (Manny, Dec 2026: the time of its last activity said nothing while it worked).
-    @ViewBuilder
-    private var activity: some View {
-        if summary.isWorking {
-            Text("Working").fontWeight(.semibold).foregroundStyle(Color.userBubble)
-        } else if summary.state == .failed {
-            Text("Error").fontWeight(.semibold).foregroundStyle(.red)
-        } else if let last = summary.lastActivity {
-            Text(last, format: .relative(presentation: .numeric, unitsStyle: .narrow)).foregroundStyle(.secondary)
-        } else {
-            Text("No sessions").foregroundStyle(.secondary)
+    private var state: Text {
+        if summary.needsYou > 0 { return Text("\(summary.needsYou) need you") }
+        if summary.isWorking { return Text("Working") }
+        return summary.state == .failed ? Text("Error") : Text(verbatim: "")
+    }
+}
+
+/// The last circle: adds an agent.
+private struct NewAgentBubble: View {
+    let create: () -> Void
+    @ScaledMetric(relativeTo: .caption2) private var width: CGFloat = 66
+
+    var body: some View {
+        Button(action: create) {
+            VStack(spacing: 2) {
+                Image(systemName: "plus")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .overlay { Circle().strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4])) }
+                    .frame(width: 52, height: 52)
+                    .padding(.vertical, 6)
+                Text("New").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.vertical, 1)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .pointerHover()
+        .frame(width: width)
+        .accessibilityLabel(Text("New Agent"))
+        .accessibilityIdentifier("agent-new")
     }
 }
 

@@ -617,6 +617,16 @@ On iPhone and iPad the box at rest is one line, with +, the field and the mic; t
 send come out when you write. The agent's pill and the line it's on stay above it. Reading aloud is one line
 as well, with what it's saying: touching it brings out the rest, and the message being read has an outline.
 
+**The session list** opens with the agents, then the computers in a panel of their own, then the sessions. The
+agents need no title: the ring keeps its two arcs (the week gone by, what's used), the name is blue while the
+agent works and red when it failed, and the last circle adds an agent; holding one starts a session with it or
+edits it. A computer's row has its whole name, in as many lines as it takes, its terminal and its screen; touching
+the name opens its page (name, icon, daemon, who can use it, removing it). A session's row has its logo, its title
+(bold with something unread), where it works and who works there, and one small icon at most (`SessionRowMark`);
+one that started others has a button with how many, which unfolds them beneath. What isn't used every time is in **…**: tasks, putting sessions to
+rest, the filter, grouping by folder, new agent, reordering agents and connecting a computer. A section's counts
+show while it's folded. The light beside the name is the connection.
+
 **On iPad everything that can be touched reacts to the Apple Pencil or a pointer** held over it, with the
 system's highlight, or its lift on glass. `.plain`, `.borderless` and `.glass` buttons and `List` rows don't do
 it by themselves, so each one says so with `pointerHover`, `pointerHoverRow`, `pointerHoverListRow` or
