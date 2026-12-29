@@ -38,6 +38,11 @@ struct SessionListView: View {
     /// A computer's screen or terminal, asked for in the Computers section.
     @State private var screenMachineId: String?
     @State private var terminalPlace: TerminalPlace?
+    /// The computer whose page is open.
+    @State private var machinePage: Machine?
+    @State private var connectingComputer = false
+    /// The agent being changed, or a new one.
+    @State private var editedAgent: AgentProfile?
     /// Resting, stopped and archived sessions open in their own window, at this section.
     @State private var olderSessions: OlderSessionsSection?
     /// The archive, loaded only while a search runs or the filter shows archived sessions.
@@ -183,7 +188,7 @@ struct SessionListView: View {
         let childCount = tree?.childCount ?? 0
         let indent = Self.drawerIndent
         // The same compact row everywhere (iPhone drawer, iPad and Mac sidebar).
-        let content = HStack(spacing: 6) {
+        let content = HStack(spacing: 10) {
             if let onOpen {
                 Button {
                     AppHaptics.selection()
@@ -290,7 +295,8 @@ struct SessionListView: View {
         renaming = session
     }
 
-    /// "2 ›": how many sessions it started; tap to unfold them.
+    /// How many sessions it started, over an arrow: tap to unfold them beneath. Blue while folded, gray open
+    /// (Manny chose it over a stack of logos and over naming them, Dec 2026).
     private func subSessionsButton(_ id: String, count: Int, needsYou: Bool) -> some View {
         let open = expanded.contains(id)
         return Button {
@@ -299,25 +305,25 @@ struct SessionListView: View {
                 if open { expanded.remove(id) } else { expanded.insert(id) }
             }
         } label: {
-            HStack(spacing: 3) {
-                Text(count, format: .number).monospacedDigit()
-                Image(systemName: "chevron.right")
-                    .rotationEffect(.degrees(open ? 90 : 0))
+            VStack(spacing: 1) {
+                Text(count, format: .number).font(.subheadline.weight(.bold)).monospacedDigit()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .heavy))
+                    .rotationEffect(.degrees(open ? 180 : 0))
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .glassEffect(.regular.interactive(), in: Capsule())
-            .contentShape(Capsule())
-            .overlay(alignment: .topLeading) {
+            .foregroundStyle(open ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.userBubble))
+            .frame(minWidth: 40, minHeight: Self.drawerAvatar + 6)
+            .background(open ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(Color.userBubble.opacity(0.18)),
+                        in: .rect(cornerRadius: 12, style: .continuous))
+            .contentShape(.rect)
+            .overlay(alignment: .topTrailing) {
                 // The unread dot of a row, for what needs you inside the folded branch.
                 if needsYou {
                     Circle()
                         .fill(Color.userBubble)
-                        .frame(width: 8, height: 8)
-                        .background(Circle().fill(.background).padding(-1.5))
-                        .offset(x: -1, y: -1)
+                        .frame(width: 10, height: 10)
+                        .background(Circle().fill(.background).padding(-2))
+                        .offset(x: 3, y: -3)
                 }
             }
         }
@@ -326,12 +332,15 @@ struct SessionListView: View {
                             : needsYou ? Text("Show \(count) sub-sessions, some need you") : Text("Show \(count) sub-sessions"))
     }
 
-    static let drawerIndent: CGFloat = 22
-    /// Hairlines just off the background: they order the list without drawing the eye.
-    static let separatorTint = Color.primary.opacity(0.08)
-    static let drawerAvatar: CGFloat = 24
+    #if os(iOS)
+    static let drawerIndent: CGFloat = 30
+    static let drawerAvatar: CGFloat = 36
+    #else
+    static let drawerIndent: CGFloat = 26
+    static let drawerAvatar: CGFloat = 28
+    #endif
     /// The gap between a row's avatar and its text.
-    static let avatarGap: CGFloat = 10
+    static let avatarGap: CGFloat = 12
 
     /// A row's content insets: in the drawer, and in the sidebar (where the list adds its own margins).
     static func rowInsets(drawer: Bool) -> EdgeInsets {
@@ -446,8 +455,7 @@ struct SessionListView: View {
             }
             .buttonStyle(.plain)
             .pointerHoverRow(outset: 6)
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 36 }
-            .listRowSeparatorTint(isDrawer ? Self.separatorTint : nil)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -595,8 +603,7 @@ struct SessionListView: View {
             }
             .buttonStyle(.plain)
             .pointerHoverRow(outset: 6)
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 36 }
-            .listRowSeparatorTint(isDrawer ? Self.separatorTint : nil)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -839,11 +846,8 @@ extension View {
     }
 }
 
-/// Opens the choice of running sessions to put to rest (`RestSessionsSheet`), from the session
-/// list's toolbar; while they're being put to rest it shows how far along it is.
-struct RestAllButton: View {
-    /// Opens the list of sessions to choose from.
-    let choose: () -> Void
+/// "3/8" in the bar while sessions are being put to rest.
+private struct RestingProgress: View {
     @Environment(HappierStore.self) private var store
 
     var body: some View {
@@ -856,17 +860,6 @@ struct RestAllButton: View {
             .foregroundStyle(.secondary)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("Putting sessions to rest, \(progress.done) of \(progress.total)"))
-        } else {
-            // Always in its place, so it's found; with nothing running there's nothing to do.
-            Button {
-                AppHaptics.light()
-                choose()
-            } label: {
-                Label("Put Sessions to Rest", systemImage: "moon.zzz")
-            }
-            .disabled(store.restCandidates.isEmpty)
-            .accessibilityIdentifier("rest-all-sessions")
-            .help(Text("Choose running sessions to put to rest. Each one wakes when you need it."))
         }
     }
 }
@@ -1001,6 +994,96 @@ extension SessionListView {
         }
     }
 
+    /// "…": what isn't used every time you look at the list.
+    private var moreMenu: some View {
+        Menu {
+            Section {
+                // Where the window has its Tasks panel, its own button (beside the conversation) opens it.
+                if !tasksPanelAvailable {
+                    Button("Tasks", systemImage: "checklist") {
+                        AppHaptics.light()
+                        showTasks = true
+                    }
+                }
+                Button("Put Sessions to Rest…", systemImage: "moon.zzz") {
+                    AppHaptics.light()
+                    restChoice = store.restCandidates
+                }
+                .disabled(store.restCandidates.isEmpty || store.restingProgress != nil)
+                .accessibilityIdentifier("rest-all-sessions")
+            }
+            Section {
+                if filterChoice.hasChosenFilter {
+                    Button { switchFilter() } label: {
+                        Label("Use My Filter", systemImage: filter.isDefault ? "line.3.horizontal.decrease" : "checkmark")
+                    }
+                }
+                Menu("Filter", systemImage: "line.3.horizontal.decrease") {
+                    ForEach(SessionListFilter.shortcuts) { shortcut in
+                        Button {
+                            AppHaptics.selection()
+                            changeFilter { $0.choose(shortcut.filter) }
+                        } label: {
+                            if filterChoice.chosen == shortcut.filter {
+                                Label(shortcut.title, systemImage: "checkmark")
+                            } else {
+                                Text(shortcut.title)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Edit Filter…", systemImage: "slider.horizontal.3") { showFilter = true }
+                    Button("Clear Filter", systemImage: "xmark.circle") {
+                        // The usual list, with nothing chosen.
+                        changeFilter { $0.choose(.default) }
+                    }
+                    .disabled(!filterChoice.hasChosenFilter)
+                }
+                Button {
+                    changeGrouping(grouping == .folder ? .status : .folder)
+                } label: {
+                    Label("Group by Folder", systemImage: grouping == .folder ? "checkmark" : "folder")
+                }
+                .accessibilityIdentifier("session-group-by-folder")
+            }
+            Section {
+                Button("New Agent…", systemImage: "person.badge.plus") { createAgent() }
+                if store.agentProfiles.count > 1, store.accountSettings != nil {
+                    Button("Reorder Agents", systemImage: "arrow.up.arrow.down") {
+                        AppHaptics.light()
+                        withAnimation(.smooth(duration: 0.2)) { editingAgents = true }
+                    }
+                    .accessibilityIdentifier("agents-edit")
+                }
+                Button("Connect Computer…", systemImage: "qrcode.viewfinder") {
+                    AppHaptics.light()
+                    connectingComputer = true
+                }
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis")
+                .foregroundStyle(filter.isDefault ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.userBubble))
+        }
+        .menuIndicator(.hidden)
+        .menuOrder(.fixed)
+        .accessibilityValue(filter.isDefault ? Text(verbatim: "") : Text("Filtered"))
+        .accessibilityIdentifier("session-list-more")
+        .help(Text("Tasks, filter, agents and computers"))
+        .popover(isPresented: $showFilter) {
+            SessionFilterView(filter: Binding(get: { filterChoice.chosen }, set: { next in changeFilter { $0.choose(next) } }),
+                              grouping: Binding(get: { grouping }, set: { changeGrouping($0) }),
+                              agents: agentNames)
+                #if os(macOS)
+                .frame(width: 340, height: 520)
+                #endif
+        }
+    }
+
+    private func createAgent() {
+        AppHaptics.light()
+        editedAgent = AgentProfile(name: "", providerId: "claude", account: .init(label: ""))
+    }
+
     private var list: some View {
         List(selection: isDrawer ? .constant(nil) : Binding(get: { selection }, set: { next in
             if next != selection { AppHaptics.selection() }
@@ -1013,10 +1096,11 @@ extension SessionListView {
             }
             if showsAgents {
                 AgentsSection(sessions: listed.sessions ?? store.sessionList, drawer: isDrawer, selection: selection, open: open,
-                              newSession: { newSessionAgent = $0 }, editing: $editingAgents)
+                              newSession: { newSessionAgent = $0 }, edit: { editedAgent = $0 }, create: createAgent, editing: $editingAgents)
             }
             if query.isEmpty {
-                ComputersSection(drawer: isDrawer, screenMachineId: $screenMachineId, terminalPlace: $terminalPlace)
+                ComputersSection(drawer: isDrawer, screenMachineId: $screenMachineId, terminalPlace: $terminalPlace,
+                                 details: { machinePage = $0 }, newSession: { newSessionDraft = $0 })
             }
             if !query.isEmpty {
                 searchResults()
@@ -1045,7 +1129,8 @@ extension SessionListView {
         // The agents' Edit: only their rows can move, so only they show handles.
         .environment(\.editMode, .constant(editingAgents && query.isEmpty ? .active : .inactive))
         #endif
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // A bar, not an inset: the list fades under it.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             // Claude/ChatGPT sidebar footer: the account, and starting a new session; the iPhone
             // drawer, the iPad sidebar and the Mac sidebar alike, so New Session is always in view.
             HStack {
@@ -1071,10 +1156,20 @@ extension SessionListView {
                     AppHaptics.light()
                     if let onOpen { onOpen(NewChat.id) } else { selection = NewChat.id }
                 } label: {
+                    #if os(iOS)
+                    Label("New Session", systemImage: "plus")
+                        .labelStyle(.iconOnly)
+                        .font(.title2.weight(.semibold))
+                        .frame(width: 36, height: 36)
+                    #else
                     Label("New Session", systemImage: "plus").font(.body.weight(.semibold))
+                    #endif
                 }
                 .buttonStyle(.glassProminent)
                 .glassHover()
+                #if os(iOS)
+                .buttonBorderShape(.circle)
+                #endif
                 .controlSize(.large)
                 .keyboardShortcut("n", modifiers: .command)
             }
@@ -1086,6 +1181,9 @@ extension SessionListView {
         }
         .navigationTitle(isDrawer ? "Happier" : "Sessions")
         #if os(iOS)
+        // The name is drawn in the bar, with the connection's light.
+        .toolbar(removing: .title)
+        .navigationBarTitleDisplayMode(.inline)
         // The system field under the title: always there beside the conversation (iPad, iPhone
         // sideways), like the Mac's; in the drawer it comes down with a pull, like Mail's.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: isDrawer ? .automatic : .always), prompt: "Search Sessions")
@@ -1107,9 +1205,29 @@ extension SessionListView {
             await archive.loadAll(from: store)
         }
         .toolbar {
+            #if os(iOS)
+            // The name, with the connection's light beside it: touching them says which relay it is. Not a
+            // `Button`: the bar takes a button's text and draws it itself, without the light.
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 9) {
+                    Text(verbatim: "Happier").font(isDrawer ? .largeTitle.bold() : .title.bold())
+                    ConnectionDot(connection: store.connection)
+                }
+                .fixedSize()
+                .contentShape(Rectangle())
+                .pointerHover()
+                .onTapGesture {
+                    AppHaptics.light()
+                    showRelay = true
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits([.isHeader, .isButton])
+                .accessibilityHint(Text("Shows the relay you're connected to"))
+            }
+            .sharedBackgroundVisibility(.hidden)
+            #else
             ToolbarItem(placement: .navigation) {
                 Button {
-                    AppHaptics.light()
                     showRelay = true
                 } label: {
                     ConnectionDot(connection: store.connection)
@@ -1117,6 +1235,10 @@ extension SessionListView {
                         .contentShape(Rectangle())
                 }
                 .accessibilityHint(Text("Shows the relay you're connected to"))
+            }
+            #endif
+            if store.restingProgress != nil {
+                ToolbarItem(placement: .primaryAction) { RestingProgress() }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -1127,75 +1249,25 @@ extension SessionListView {
                 }
                 .help(Text("Inbox"))
             }
-            // Where the window has its Tasks panel, its own button (beside the conversation) opens it.
-            if !tasksPanelAvailable {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        AppHaptics.light()
-                        showTasks = true
-                    } label: {
-                        Label("Tasks", systemImage: "checklist")
-                    }
-                    .help(Text("Tasks for you and your agents"))
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                RestAllButton { restChoice = store.restCandidates }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                // A tap switches the chosen filter on and off; holding it shows the shortcuts,
-                // "Edit Filter…" and "Clear Filter" (the system menu of a primary-action button).
-                Menu {
-                    ForEach(SessionListFilter.shortcuts) { shortcut in
-                        Button {
-                            AppHaptics.selection()
-                            changeFilter { $0.choose(shortcut.filter) }
-                        } label: {
-                            if filterChoice.chosen == shortcut.filter {
-                                Label(shortcut.title, systemImage: "checkmark")
-                            } else {
-                                Text(shortcut.title)
-                            }
-                        }
-                    }
-                    Divider()
-                    Button {
-                        changeGrouping(grouping == .folder ? .status : .folder)
-                    } label: {
-                        Label("Group by Folder", systemImage: grouping == .folder ? "checkmark" : "folder")
-                    }
-                    .accessibilityIdentifier("session-group-by-folder")
-                    Divider()
-                    Button("Edit Filter…", systemImage: "slider.horizontal.3") { showFilter = true }
-                    Button("Clear Filter", systemImage: "xmark.circle") {
-                        // The usual list, with nothing chosen.
-                        changeFilter { $0.choose(.default) }
-                    }
-                    .disabled(!filterChoice.hasChosenFilter)
-                } label: {
-                    Label {
-                        Text("Filter")
-                    } icon: {
-                        FilterButtonIcon(filled: !filter.isDefault, dot: filterChoice.hasChosenFilter,
-                                         tint: filter.isDefault ? nil : Color.userBubble)
-                    }
-                } primaryAction: {
-                    switchFilter()
-                }
-                .accessibilityValue(filter.isDefault ? Text("Default") : Text("Filtered"))
-                .accessibilityHint(Text("Switches your filter on or off. Touch and hold for more."))
-                .accessibilityIdentifier("session-filter-button")
-                .help(Text("Click to switch your filter on or off; hold for shortcuts and to edit it"))
-                .popover(isPresented: $showFilter) {
-                    SessionFilterView(filter: Binding(get: { filterChoice.chosen }, set: { next in changeFilter { $0.choose(next) } }),
-                                      grouping: Binding(get: { grouping }, set: { changeGrouping($0) }),
-                                      agents: agentNames)
-                        #if os(macOS)
-                        .frame(width: 340, height: 520)
-                        #endif
-                }
-            }
-
+            ToolbarItem(placement: .primaryAction) { moreMenu }
+        }
+        .sheet(item: $machinePage) { machine in
+            NavigationStack { MachineDetailView(machineId: machine.id).sheetCloseButton() }
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 620)
+                #endif
+        }
+        .sheet(isPresented: $connectingComputer, onDismiss: { Task { await store.refreshMachines() } }) {
+            NavigationStack { ConnectComputerView() }
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 360)
+                #endif
+        }
+        .sheet(item: $editedAgent) { profile in
+            NavigationStack { AgentEditor(profile: profile, isNew: !store.agentProfiles.contains { $0.id == profile.id }) }
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 620)
+                #endif
         }
         .sheet(item: $restChoice) { request in
             RestSessionsSheet(request: request)
@@ -1301,8 +1373,9 @@ extension SessionListView {
 }
 
 /// The one-glance session row, the same in every list (drawer, sidebar, the older-sessions window,
-/// pickers), in two lines: the title with the time (or what the agent is up to), then who works in
-/// it and its folder. The agent icon carries the unread dot. Token counts are in Session Info.
+/// pickers), in two lines: the title with the time (or what the agent is up to), then where it works and
+/// who works there. Bold and with a dot when there's something you haven't read; one small icon at most
+/// (`SessionRowMark`). Its model, tokens and tasks are in its ⓘ menu and Session Info.
 struct SessionRow: View, Equatable {
     let session: Session
     @Environment(HappierStore.self) private var store
@@ -1323,127 +1396,84 @@ struct SessionRow: View, Equatable {
     }
 
     private func row(now: Date) -> some View {
-        // A resting session fades; what needs you in it (the unread dot, the task mark) doesn't.
+        // A resting session fades; what you haven't read in it doesn't.
         let fade = session.isResting ? Self.restingOpacity : 1
+        let unread = session.unreadSince != nil
         return HStack(alignment: .center, spacing: SessionListView.avatarGap) {
             SessionAvatar(session: session, size: SessionListView.drawerAvatar)
                 .opacity(fade)
-                .overlay(alignment: .topLeading) {
-                    if session.unreadSince != nil {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.title)
+                    .font(.body.weight(unread ? .semibold : .regular))
+                    .lineLimit(1)
+                place
+            }
+            .opacity(fade)
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 6) {
+                RowTrailing(session: session, now: now)
+                    .frame(minHeight: 16)
+                    .opacity(fade)
+                HStack(spacing: 6) {
+                    mark
+                    if unread {
                         Circle()
                             .fill(Color.userBubble)
-                            .frame(width: 8, height: 8)
-                            .background(Circle().fill(.background).padding(-1.5))
-                            .offset(x: -2, y: -1)
+                            .frame(width: 9, height: 9)
                             .accessibilityLabel(Text("Unread"))
                     }
                 }
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .center, spacing: 4) {
-                    if store.taskContext.hasOpenTask(session.id) {
-                        OpenTaskMark().font(.caption2)
-                    }
-                    Group {
-                        if store.isPinned(session.id) {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(Text("Pinned"))
-                        }
-                        if session.notificationsMuted {
-                            Image(systemName: "bell.slash.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(Text("Notifications muted"))
-                        }
-                        if session.archivedAt != nil {
-                            Image(systemName: "archivebox.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(Text("Archived"))
-                        }
-                        if session.isResting {
-                            RestingMark().font(.caption2)
-                        }
-                        if speaker.autoReadSessionId == session.id {
-                            // New messages of this session are read aloud (moving while it reads).
-                            Image(systemName: "speaker.wave.2.fill")
-                                .font(.caption2)
-                                .foregroundStyle(Color.userBubble)
-                                .symbolEffect(.variableColor.iterative, isActive: speaker.speakingText != nil && onScreen)
-                                .accessibilityLabel(Text("Reading new messages aloud"))
-                        }
-                        if store.accountSettings?.walkieSessionId == session.id {
-                            Image(systemName: WalkieMenuButton.symbol)
-                                .font(.caption2)
-                                .foregroundStyle(Color.userBubble)
-                                .accessibilityLabel(Text("Receives the walkie-talkie"))
-                        }
-                        Text(session.title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                    }
-                    .opacity(fade)
-                    Spacer(minLength: 4)
-                    RowTrailing(session: session, now: now)
-                        .opacity(fade)
-                }
-                HStack(spacing: 6) {
-                    // Left, where it works (its computer and the folder's own name); right, who works
-                    // there: the agent it works as, by the model it runs on.
-                    HStack(spacing: 3) {
-                        MachineMark(session: session)
-                        Text(session.listPlace)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    if let agent = session.agentIdentity?.name {
-                        Text(agent)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                    }
-                    if let model = session.runningModel {
-                        ModelPill(word: model.word)
-                    }
-                }
-                .opacity(fade)
+                .frame(height: 10)
             }
+            .accessibilityValue(session.isResting ? Text("Resting") : Text(verbatim: ""))
+        }
+    }
+
+    /// "▭ precios · Emilio": the folder gives way first.
+    private var place: some View {
+        HStack(spacing: 4) {
+            MachineMark(session: session)
+            Text(session.listPlace)
+            if let agent = session.agentIdentity?.name {
+                Text(verbatim: "· \(agent)").layoutPriority(1)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch SessionRowMark.of(reading: speaker.autoReadSessionId == session.id, walkie: store.accountSettings?.walkieSessionId == session.id,
+                                 archived: session.archivedAt != nil, muted: session.notificationsMuted) {
+        case .reading:
+            // Moving while it reads.
+            Image(systemName: "speaker.wave.2.fill")
+                .foregroundStyle(Color.userBubble)
+                .symbolEffect(.variableColor.iterative, isActive: speaker.speakingText != nil && onScreen)
+                .font(.caption2)
+                .accessibilityLabel(Text("Reading new messages aloud"))
+        case .walkie:
+            Image(systemName: WalkieMenuButton.symbol)
+                .foregroundStyle(Color.userBubble)
+                .font(.caption2)
+                .accessibilityLabel(Text("Receives the walkie-talkie"))
+        case .archived:
+            Image(systemName: "archivebox.fill")
+                .foregroundStyle(.secondary)
+                .font(.caption2)
+                .accessibilityLabel(Text("Archived"))
+        case .muted:
+            Image(systemName: "bell.slash.fill")
+                .foregroundStyle(.secondary)
+                .font(.caption2)
+                .accessibilityLabel(Text("Notifications muted"))
+        case nil:
+            EmptyView()
         }
     }
 
     static let restingOpacity = 0.45
-}
-
-/// A task still open in the session (written, worked or run there): it counts among what needs
-/// you, so it's blue like the unread dot, in the Tasks list's own symbol.
-private struct OpenTaskMark: View {
-    var body: some View {
-        Image(systemName: "checklist")
-            .foregroundStyle(Color.userBubble)
-            .accessibilityLabel(Text("Open task"))
-            .help(Text("Open task"))
-    }
-}
-
-/// The model a session runs on, in one word under the row's time; the same quiet gray on every row.
-private struct ModelPill: View {
-    let word: String
-
-    var body: some View {
-        Text(word)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(.fill.tertiary, in: Capsule())
-            .accessibilityLabel(Text("Model \(word)"))
-    }
 }
 
 /// The right end of the title: an upload in progress, else what the agent is up to, else when the
@@ -1519,7 +1549,7 @@ private struct ConnectionDot: View {
         }
         Circle()
             .fill(color)
-            .frame(width: 8, height: 8)
+            .frame(width: 10, height: 10)
             .accessibilityLabel(Text(label))
             .help(Text(label))
     }
@@ -1594,19 +1624,17 @@ private struct TreeLines: View {
 extension View {
     /// A row of the session list, a session's or an agent's alike, so the two line up: the room
     /// above and below its two lines (inside the row, so tree lines run on into the next one), a
-    /// full touch target, the pointer highlight, the list's insets and, in the drawer, a hairline
-    /// that starts where the text does. `indent` moves a sub-session in, its hairline with it.
+    /// full touch target, the pointer highlight and the list's insets. `indent` moves a sub-session in.
     func sessionListRow(drawer: Bool, indent: CGFloat = 0) -> some View {
         padding(.leading, indent)
             .padding(.vertical, drawer ? 5 : 4)
             // Two compact lines, still a full touch target.
-            .frame(minHeight: 44)
+            .frame(minHeight: drawer ? 52 : 44)
             // Lights up under the Apple Pencil or pointer on iPad, like a system list row.
             .pointerHoverRow()
             .listRowInsets(SessionListView.rowInsets(drawer: drawer))
-            // iOS hairlines between the drawer's rows, past the icon (the sidebar draws none).
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + indent + 36 }
-            .listRowSeparatorTint(drawer ? SessionListView.separatorTint : nil)
+            // Space sets the rows apart, not hairlines.
+            .listRowSeparator(.hidden)
     }
 
     /// A drawer row lifted to be reordered (touch and hold) shows as the drawer's highlight, rounded
@@ -1667,7 +1695,7 @@ private struct SessionListStyle: ViewModifier {
 /// A section of the session list that folds under its title, like a folder in Files or Notes:
 /// tapping the title folds or unfolds it, and folded it shows how many things it keeps (and, for
 /// the agents, how many sessions wait for you). The sidebar (iPad, Mac) adds its own disclosure
-/// chevron; the drawer draws one after the title. Each device remembers how you left it.
+/// chevron; the drawer draws one after a folded title. Each device remembers how you left it.
 struct CollapsibleListSection<Content: View, Accessory: View>: View {
     private let title: Text
     private let count: Int
@@ -1724,13 +1752,12 @@ struct CollapsibleListSection<Content: View, Accessory: View>: View {
                             if let folderSession { MachineMark(session: folderSession) }
                             title.lineLimit(1)
                         }
-                        if drawer {
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.bold))
-                                .rotationEffect(.degrees(collapsed ? 0 : 90))
-                                .accessibilityHidden(true)
-                        }
                         if collapsed {
+                            if drawer {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.bold))
+                                    .accessibilityHidden(true)
+                            }
                             Text(count, format: .number).foregroundStyle(.tertiary)
                             if waiting > 0 {
                                 Text("\(waiting) waiting")
@@ -1749,7 +1776,8 @@ struct CollapsibleListSection<Content: View, Accessory: View>: View {
                 .buttonStyle(.plain)
                 .pointerHover()
                 .accessibilityValue(collapsed ? Text("Collapsed") : Text("Expanded"))
-                if let activity {
+                // Open, its rows say it themselves.
+                if collapsed, let activity {
                     // "Working" fades after two minutes without news, as in the rows.
                     TimelineView(.periodic(from: .now, by: onScreen ? 30 : 3_600)) { context in
                         SectionActivityBadges(activity: activity(context.date))
@@ -1767,7 +1795,7 @@ struct CollapsibleListSection<Content: View, Accessory: View>: View {
         }
     }
 
-    /// Shows by the title, folded or not, how many of its sessions are working and how many need you.
+    /// Shows by the folded title how many of its sessions are working and how many need you.
     func sessionActivity(_ activity: @escaping (Date) -> SessionSidebar.Activity) -> Self {
         var section = self
         section.activity = activity

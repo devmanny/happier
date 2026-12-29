@@ -51,7 +51,7 @@ struct SessionFilterView: View {
                         .accessibilityIdentifier("session-filter-shortcut-\(shortcut.id)")
                     }
                 } footer: {
-                    Text("A tap on the filter button switches between this filter and the usual list.")
+                    Text("Use My Filter, in the … menu, switches between this filter and the usual list.")
                 }
                 Section("Type") {
                     ForEach(SessionListFilter.Kind.allCases) { kind in
