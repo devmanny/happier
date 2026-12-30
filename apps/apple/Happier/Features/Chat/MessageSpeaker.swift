@@ -4,6 +4,7 @@ import HappierKit
 import ActivityKit
 import MediaPlayer
 #endif
+import os
 import SwiftUI
 
 /// Reads a message aloud with the system voices (offline, the voices installed in Settings), one
@@ -47,6 +48,8 @@ final class MessageSpeaker: NSObject {
     /// Auto read stops by itself after 10 minutes in the background with nothing to read.
     @ObservationIgnored private var idle = AutoReadIdle()
     @ObservationIgnored private var idleTask: Task<Void, Never>?
+    /// What a call, Siri or new headphones stopped starts again (`recover`).
+    @ObservationIgnored private var recovery = ReadAloudRecovery()
     /// Set while auto read stops for being idle, so the Live Activity ends saying so.
     #if os(iOS)
     @ObservationIgnored private var activity: Activity<ReadAloudAttributes>?
@@ -55,6 +58,7 @@ final class MessageSpeaker: NSObject {
     #endif
 
     private static let rateKey = "happier.speech.rate"
+    private static let log = Logger(subsystem: "dev.happier.apple", category: "read-aloud")
 
     @ObservationIgnored private var synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var sentences: [String] = []
@@ -82,6 +86,7 @@ final class MessageSpeaker: NSObject {
         synthesizer.delegate = self
         installRemoteCommands()
         AppAudioSession.onRestart = { Task { @MainActor in MessageSpeaker.shared.audioSessionRestarted() } }
+        watchInterruptions()
     }
 
     func isSpeaking(_ markdown: String) -> Bool { speakingText == markdown }
@@ -141,11 +146,9 @@ final class MessageSpeaker: NSObject {
         recordingOwners.remove(ObjectIdentifier(owner))
         guard recordingOwners.isEmpty else { return }
         // The microphone can leave the old synthesizer silent; recreate it before the next reply.
-        synthesizer.delegate = nil
-        synthesizer = AVSpeechSynthesizer()
-        synthesizer.delegate = self
+        renewVoice()
         if autoReadSessionId != nil { mixWithOthers() }
-        setKeepAlive(isInBackground && autoReadSessionId != nil)
+        setKeepAlive(needsSilence)
     }
 
     private func skipRecordingBacklog() {
@@ -200,7 +203,11 @@ final class MessageSpeaker: NSObject {
         isInBackground = background
         let wasAsleep = idle.isAsleep
         noteIdle()
-        setKeepAlive(background && autoReadSessionId != nil && !idle.isAsleep)
+        setKeepAlive(needsSilence)
+        if !background {
+            recover(.becameActive)
+            checkVoice()
+        }
         // Back in front (from the Live Activity too): auto read wakes, keeps the connection again
         // and reads what came in while it slept.
         if wasAsleep, !idle.isAsleep, let sessionId = autoReadSessionId, let store = autoReadStore {
@@ -244,6 +251,8 @@ final class MessageSpeaker: NSObject {
         guard autoReadSessionId == sessionId, !idle.isAsleep, var cursor = autoReadCursor else { return }
         let changes = cursor.take(items, turnActive: turnActive, recording: !recordingOwners.isEmpty)
         autoReadCursor = cursor
+        // What arrives waits behind the one being read: is it still?
+        if !changes.isEmpty { checkVoice() }
         defer {
             if !changes.isEmpty { refreshActivity() }
             noteIdle()
@@ -672,12 +681,94 @@ final class MessageSpeaker: NSObject {
         #if os(iOS)
         noteForOthers("raise")
         #endif
-        if keepAlive != nil {
-            setKeepAlive(false)
-            setKeepAlive(true)
-        }
+        if keepAlive != nil { renewSilence() }
         letAppSleep()
         if speakingText != nil, !isPaused { speakSentence(from: position) }
+    }
+
+    // MARK: After a call
+
+    /// Calls, Siri, alarms, media services reset and headphones that come or go (`ReadAloudRecovery`).
+    private func watchInterruptions() {
+        #if os(iOS)
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            Task { @MainActor in MessageSpeaker.shared.recover(type == .began ? .interruptionBegan : .interruptionEnded) }
+        }
+        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { _ in
+            Task { @MainActor in MessageSpeaker.shared.recover(.servicesReset) }
+        }
+        // Posted by any engine (the microphone's too). Handled later, never where it's posted: letting go of
+        // the engine there can deadlock.
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { note in
+            guard let engine = note.object as? AVAudioEngine else { return }
+            let stopped = ObjectIdentifier(engine)
+            Task { @MainActor in
+                let speaker = MessageSpeaker.shared
+                guard speaker.keepAlive.map(ObjectIdentifier.init) == stopped else { return }
+                speaker.recover(.silenceStopped)
+            }
+        }
+        #endif
+    }
+
+    /// Starts again what `event` stopped. A take has its own (`endRecording`).
+    private func recover(_ event: ReadAloudRecovery.Event) {
+        let action = recovery.handle(event)
+        guard action != .none, recordingOwners.isEmpty else { return }
+        if action == .restart {
+            // Where it was: a new voice starts counting from zero.
+            let reached = position
+            renewVoice()
+            if speakingText != nil {
+                reportStopped(event)
+                restartOnResume = isPaused
+                if !isPaused {
+                    takeAudio()
+                    speakSentence(from: reached)
+                }
+            } else if autoReadSessionId != nil {
+                mixWithOthers()
+            }
+        }
+        if needsSilence { renewSilence() }
+    }
+
+    /// A voice that stopped without a word keeps everything after it waiting. Looked at when there's more to
+    /// read and on coming back to the app.
+    private func checkVoice() {
+        guard let stopped = currentUtterance, !isPaused, !synthesizer.isSpeaking else { return }
+        Task {
+            // One that has just ended is on its way to `finished`, and a voice used for the first time takes
+            // a second or two to load, silent meanwhile.
+            try? await Task.sleep(for: .seconds(4))
+            guard currentUtterance == stopped, !isPaused, !synthesizer.isSpeaking else { return }
+            recover(.voiceFoundStopped)
+        }
+    }
+
+    /// A synthesizer whose sound was taken from it can stay silent for good.
+    private func renewVoice() {
+        synthesizer.delegate = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        synthesizer = AVSpeechSynthesizer()
+        synthesizer.delegate = self
+        previewUtterance = nil
+    }
+
+    /// For `happier diagnostics pull`: a message was cut short, by what, and how many were waiting.
+    private func reportStopped(_ event: ReadAloudRecovery.Event) {
+        Self.log.notice("reading aloud stopped and starts again: \(event.rawValue, privacy: .public)")
+        #if os(iOS)
+        guard let store = autoReadStore else { return }
+        let report: JSONValue = ["kind": "readAloudStopped", "after": .string(event.rawValue),
+                                 "waiting": .number(Double(queue.waiting)), "inBackground": .bool(isInBackground)]
+        guard let data = try? JSONEncoder().encode(report) else { return }
+        Task { await store.saveDeviceDiagnostic(data, kind: .diagnostic, origin: MetricKitReports.origin()) }
+        #endif
     }
 
     /// While the session restarts nothing plays, and in the background iOS would suspend the app.
@@ -709,6 +800,14 @@ final class MessageSpeaker: NSObject {
         #endif
     }
 
+    /// Whether auto read is waiting in the background, where only sound keeps the app running.
+    private var needsSilence: Bool { isInBackground && autoReadSessionId != nil && !idle.isAsleep }
+
+    private func renewSilence() {
+        setKeepAlive(false)
+        setKeepAlive(true)
+    }
+
     /// Silent audio while waiting in the background: iOS keeps an app running only while it plays.
     private func setKeepAlive(_ on: Bool) {
         #if os(iOS)
@@ -733,6 +832,8 @@ final class MessageSpeaker: NSObject {
             player.play()
             keepAlive = engine
         } catch {
+            // iOS will suspend the app: nothing more is read until it comes back to the front.
+            Self.log.error("auto read can't stay awake in the background: \(String(describing: error), privacy: .public)")
             keepAlive = nil
         }
         #endif

@@ -33,7 +33,7 @@ import Testing
     }
 
     @Test func aFinishedTurnStillShowsAllItSaidOnTheWay() {
-        let items = [user("q"), text("plan", thinking: true), text("narration"), tool("1"), tool("2"), text("answer"), user("q2"), text("short")]
+        let items = [user("q"), text(" ", thinking: true), text("narration"), tool("1"), tool("2"), text("answer"), user("q2"), text("short")]
         #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "text:narration", "work2", "text:answer", "user:q2", "text:short"])
         // Finishing takes nothing away from what was in view while it ran.
         let running = ChatRow.rows(from: Array(items.prefix(5)), working: true)
@@ -42,6 +42,15 @@ import Testing
         // What it did after its answer comes after it.
         #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), text("answer"), tool("2")], working: false)) == ["user:q", "work1", "text:answer", "work1"])
         #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), tool("2")], working: false)) == ["user:q", "work2"])
+    }
+
+    /// A thought with words is part of how it got there; one the agent kept to itself is only a step.
+    @Test func aThoughtWithWordsIsNeverFolded() {
+        let items = [user("q"), text(" ", thinking: true), tool("1"), text("plan", thinking: true), tool("2"), text("answer")]
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work2", "text:plan", "work1", "text:answer"])
+        #expect(shape(ChatRow.rows(from: Array(items.prefix(5)), working: true)) == ["user:q", "work2", "text:plan", "work1…"])
+        // While it reports on another session with nothing to say to the user, it goes with the report.
+        #expect(shape(ChatRow.rows(from: [notice("n1"), text("plan", thinking: true), said("a", "<fyi>\nNoted.")], working: false)) == ["updates3"])
     }
 
     @Test func nothingYouSaidIsLost() {
@@ -105,8 +114,8 @@ import Testing
     }
 
     @Test func findsWhatIsFolded() {
-        let rows = ChatRow.rows(from: [user("q"), text("plan", thinking: true), text("narration"), text("answer"), notice("n1"), said("a", "<fyi>\nNoted.")], working: false)
-        #expect(ChatRow.rowId(showing: "plan", in: rows) == "work:plan")
+        let rows = ChatRow.rows(from: [user("q"), tool("1"), text("narration"), text("answer"), notice("n1"), said("a", "<fyi>\nNoted.")], working: false)
+        #expect(ChatRow.rowId(showing: "i-1", in: rows) == "work:i-1")
         #expect(ChatRow.rowId(showing: "narration", in: rows) == "narration")
         #expect(ChatRow.rowId(showing: "answer", in: rows) == "answer")
         #expect(ChatRow.rowId(showing: "a", in: rows) == rows.last?.id)

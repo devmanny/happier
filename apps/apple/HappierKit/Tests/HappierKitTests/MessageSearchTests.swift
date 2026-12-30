@@ -106,7 +106,7 @@ private func user(_ id: String, _ text: String, seq: Int, at createdAt: Date) ->
         let created = Date(timeIntervalSince1970: 1)
         let items: [ChatItem] = [
             user("u1", "question", seq: 3, at: created),
-            .agentText(AgentText(id: "m4:0", seq: 4, text: "thinking", isThinking: true, createdAt: created)),
+            .agentText(AgentText(id: "m4:0", seq: 4, text: "", isThinking: true, createdAt: created)),
             .agentText(AgentText(id: "m5:0", seq: 5, text: "answer", isThinking: false, createdAt: created)),
             .agentText(AgentText(id: "m5:1", seq: 5, text: "more", isThinking: false, createdAt: created)),
             user("u7", "next question", seq: 7, at: created),

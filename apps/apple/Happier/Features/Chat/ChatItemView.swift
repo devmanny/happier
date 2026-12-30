@@ -348,7 +348,9 @@ private struct ThinkingRow: View {
     /// A thought without text (the model kept it to itself) has nothing to open, so it has no chevron.
     @State private var folded = false
 
-    private var hasText: Bool { !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Claude's summaries end in blank lines.
+    private var text: String { message.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasText: Bool { !text.isEmpty }
     private var expanded: Bool { hasText && !folded }
 
     var body: some View {
@@ -368,7 +370,7 @@ private struct ThinkingRow: View {
                     caption
                 }
                 if expanded {
-                    Text(message.text)
+                    Text(text)
                         .font(.subheadline)
                         .italic()
                         .foregroundStyle(.secondary)
