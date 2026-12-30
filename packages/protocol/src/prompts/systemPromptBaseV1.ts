@@ -48,7 +48,7 @@ export const HAPPIER_BASE_SYSTEM_PROMPT_FYI_V1 = trimIdent(`
 
   <fyi>
 
-  The app shows that message dimmed, without the mark, and does not read it aloud. Never mark an answer to something the user wrote, a result they are waiting for, a problem, or anything you need from them, and never add options to a marked message. When in doubt, do not mark it.
+  The app shows that message dimmed, without the mark, and does not read it aloud. Never mark an answer to something the user wrote, what a person sent them (a chat message, an email) even if it asks for nothing or was already answered, a result they are waiting for, a problem, or anything you need from them, and never add options to a marked message. When in doubt, do not mark it.
 `);
 
 export const HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1 = trimIdent(`
