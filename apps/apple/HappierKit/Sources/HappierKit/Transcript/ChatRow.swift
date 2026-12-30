@@ -1,8 +1,8 @@
 import Foundation
 
-/// A rendered transcript row. All the agent says shows, while it works and once it's done, with the steps
-/// between its messages (thinking, tools, events) folded into one `.work` line each: how it got there is always
-/// in sight (Manny, 29 Dec 2026, after a day of finished turns folded into one line). What other sessions
+/// A rendered transcript row. All the agent says shows, while it works and once it's done, its thinking
+/// included, with the steps between (tools, events, thoughts it keeps to itself) folded into one `.work` line
+/// each: how it got there is always in sight (Manny, 29 Dec 2026, asked for twice). What other sessions
 /// reported, when the agent had nothing to say about it, is one `.updates` line. Inside an expanded `.work`,
 /// consecutive tools collapse into `.tools`.
 public enum ChatRow: Identifiable, Sendable, Equatable {
@@ -106,10 +106,10 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             rows.append(.work(steps: run, id: "work:\(run[0].id)", inProgress: inProgress))
             run = []
         }
-        let lastMessage = turn.lastIndex(where: \.isMessage)
+        let lastMessage = turn.lastIndex { $0.isMessage || $0.isThoughtInWords }
         for index in turn.indices {
             let item = turn[index]
-            if item.isMessage {
+            if item.isMessage || item.isThoughtInWords {
                 fold(inProgress: false)
                 rows.append(.item(item))
             } else if item.staysVisible {
@@ -176,6 +176,11 @@ private extension ChatItem {
             || event.kind == "fork"
         default: false
         }
+    }
+
+    /// Thinking the agent shared, not one it only says it had.
+    var isThoughtInWords: Bool {
+        if case .agentText(let text) = self { text.isThinking && text.text.contains { !$0.isWhitespace } } else { false }
     }
 
     var isSentFile: Bool { if case .toolCall(let tool) = self { tool.sentFiles != nil } else { false } }
