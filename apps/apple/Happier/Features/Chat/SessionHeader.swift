@@ -83,6 +83,8 @@ private struct SessionComputerMenu: View, Equatable {
     let showsTitle: Bool
     let perform: (SessionDetailsMenu.Action) -> Void
     let open: (SessionHeading.Parent) -> Void
+    /// The title didn't fit: the menu says it whole.
+    @State private var titleIsCut = false
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.heading == rhs.heading && lhs.computer == rhs.computer && lhs.icon == rhs.icon && lhs.icons == rhs.icons
@@ -92,8 +94,8 @@ private struct SessionComputerMenu: View, Equatable {
     var body: some View {
         if showsTitle || icon != nil {
             #if os(iOS)
-            HeaderIsland(heading: showsTitle ? heading : nil, icon: icon, isOnline: computer?.isOnline) {
-                MenuButton(sections: sections, label: label, value: value)
+            HeaderIsland(heading: showsTitle ? heading : nil, icon: icon, isOnline: computer?.isOnline, titleIsCut: $titleIsCut) {
+                MenuButton(title: showsTitle && titleIsCut ? heading.title : "", sections: sections, label: label, value: value)
             }
             #else
             if let icon {
@@ -212,6 +214,7 @@ private struct HeaderIsland<Button: View>: View {
     let heading: SessionHeading?
     let icon: MachineIcon?
     let isOnline: Bool?
+    @Binding var titleIsCut: Bool
     /// What's touched, over all of it.
     @ViewBuilder let button: Button
 
@@ -237,7 +240,11 @@ private struct HeaderIsland<Button: View>: View {
             }
             if let heading {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: heading.title).font(.subheadline.weight(.semibold))
+                    let title = Text(verbatim: heading.title).font(.subheadline.weight(.semibold))
+                    ViewThatFits(in: .horizontal) {
+                        title.onAppear { titleIsCut = false }
+                        title.onAppear { titleIsCut = true }
+                    }
                     if !heading.subtitle.isEmpty {
                         // Cut in the middle, a path still says its folder.
                         Text(verbatim: heading.subtitle).font(.caption2).foregroundStyle(.secondary)
@@ -272,6 +279,8 @@ private struct HeaderIsland<Button: View>: View {
 /// A bar takes a SwiftUI menu apart, wherever it is inside its item, and draws a button of its own with only the
 /// image of its label (seen with Mac Catalyst 27). This one, clear and over what it's for, it leaves alone.
 private struct MenuButton: UIViewRepresentable {
+    /// Heads the menu.
+    let title: String
     let sections: [HeaderMenu.Section]
     let label: String
     let value: String
@@ -287,7 +296,7 @@ private struct MenuButton: UIViewRepresentable {
     }
 
     func updateUIView(_ button: UIButton, context: Context) {
-        button.menu = UIMenu(children: sections.map { section in
+        button.menu = UIMenu(title: title, children: sections.map { section in
             UIMenu(title: section.title, options: .displayInline, children: section.entries.map { entry in
                 UIAction(title: entry.title, subtitle: entry.detail, image: UIImage(systemName: entry.symbol),
                          attributes: entry.isEnabled ? [] : .disabled) { _ in entry.perform() }

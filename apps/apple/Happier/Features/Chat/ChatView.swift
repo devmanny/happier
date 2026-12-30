@@ -893,17 +893,16 @@ private struct SessionToolbar: ViewModifier {
     @State private var showBrowser = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
-    @Environment(\.inSessionWindow) private var inSessionWindow
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Environment(BrowserModel.self) private var browser
 
-    /// A back button sits left of the title: the conversation was pushed over the session list
-    /// (iPhone, a narrow iPad window). A window of its own has none.
-    private var hasBackButton: Bool {
+    /// The iPhone, or a small iPad window, a conversation's own too: with three buttons its title had no room
+    /// left at all (Manny, Dec 2026).
+    private var isNarrow: Bool {
         #if os(iOS)
-        horizontalSizeClass == .compact && !inSessionWindow
+        horizontalSizeClass == .compact
         #else
         false
         #endif
@@ -916,9 +915,9 @@ private struct SessionToolbar: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        // The title matters most: at most three buttons beside it, and beside a back button only ⓘ, with
+        // The title matters most: at most three buttons beside it, and in a narrow bar only ⓘ, with
         // everything else (`SessionToolbarLayout`).
-        let slots = SessionToolbarLayout.slots(hasBackButton: hasBackButton)
+        let slots = SessionToolbarLayout.slots(isNarrow: isNarrow)
         content
             #if os(macOS)
             // Search keeps its shortcut now that it lives in the ⓘ menu.
@@ -930,10 +929,10 @@ private struct SessionToolbar: ViewModifier {
                     .accessibilityHidden(true)
             }
             #endif
-            .environment(\.headerIsIslands, hasBackButton)
+            .environment(\.headerIsIslands, isNarrow)
             .toolbar {
                 #if os(iOS)
-                if hasBackButton {
+                if isNarrow {
                     // In the title's place, which the bar fits between its buttons. Not one more item: when those
                     // don't fit by a point, the bar puts them all away in a "…", ≡ included.
                     ToolbarItem(placement: .principal) { SessionComputerButton(details: details, showsTitle: true, perform: perform) }
@@ -948,9 +947,9 @@ private struct SessionToolbar: ViewModifier {
                 if slots.contains(.readAloud) {
                     ToolbarItem(placement: .primaryAction) { AutoReadButton(sessionId: sessionId, color: details.folderColor?.color ?? .userBubble) }
                 }
-                SessionUsageToolbar(sessionId: sessionId, hasBackButton: hasBackButton)
+                SessionUsageToolbar(sessionId: sessionId, isNarrow: isNarrow)
                 ToolbarItem(placement: .primaryAction) {
-                    SessionDetailsMenu(details: details, readAloudInMenu: !slots.contains(.readAloud), usageInMenu: hasBackButton, perform: perform).equatable()
+                    SessionDetailsMenu(details: details, readAloudInMenu: !slots.contains(.readAloud), usageInMenu: isNarrow, perform: perform).equatable()
                 }
             }
             .modifier(RenameSessionAlert(session: $renaming))
@@ -1054,20 +1053,20 @@ private struct SessionToolbar: ViewModifier {
 
 private struct SessionUsageToolbar: ToolbarContent {
     let sessionId: String
-    let hasBackButton: Bool
+    let isNarrow: Bool
     @Environment(HappierStore.self) private var store
 
     var body: some ToolbarContent {
         let usage = SessionUsage(sessionId, in: store)
-        if let usage, usage.slots(hasBackButton: hasBackButton).contains(.usage) {
+        if let usage, usage.slots(isNarrow: isNarrow).contains(.usage) {
             ToolbarItem(placement: .primaryAction) { SessionUsageButton(usage: usage) }
         }
     }
 }
 
 private extension SessionUsage {
-    func slots(hasBackButton: Bool) -> [SessionToolbarLayout.Slot] {
-        SessionToolbarLayout.slots(hasBackButton: hasBackButton, usage: [contextFraction, weeklyFraction])
+    func slots(isNarrow: Bool) -> [SessionToolbarLayout.Slot] {
+        SessionToolbarLayout.slots(isNarrow: isNarrow, usage: [contextFraction, weeklyFraction])
     }
 }
 

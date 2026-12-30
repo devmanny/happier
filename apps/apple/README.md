@@ -620,7 +620,7 @@ Thinking is never read aloud. What other sessions report, with the replies that 
 "3 updates from your sessions · 1 failed" (`UpdatesRow`). Days are separated; the time of each message shows
 while dragging the conversation to the left (`MessageTimes`), and on a Mac or with a pointer in the message's
 menu. Search, a pinned message or a search result open the line that holds what they're looking for.
-Beside a back button the bar only has ⓘ: the usage rings come out when a limit reaches 80%
+A narrow bar (the iPhone, a small iPad window) only has ⓘ: the usage rings come out when a limit reaches 80%
 (`SessionToolbarLayout`), and are otherwise in the menu, whose less used entries are under **More**.
 The box always shows the model, its effort and the permissions: a box that kept them until you wrote was taken
 back too. The agent's pill and the line it's on stay above it. Reading aloud is one line
@@ -631,12 +631,13 @@ it had reached (`ReadAloudRecovery`), and what stopped it is saved for `happier 
 
 **The top of the conversation** says which computer it runs on, with the icon picked for it and a light (green while
 it's on, none until it's known: `SessionComputer`). Touching it opens that computer's terminal or screen, or the
-move to another one. On the iPhone it's an island with the title and the folder, between ≡ and ⓘ, with no bar
-behind: what scrolls under it fades away (`HeaderFade`). A sub-session's opens its parent from there. The island is
+move to another one. In a narrow bar it's an island with the title and the folder, with no bar behind: what
+scrolls under it fades away (`HeaderFade`). A sub-session's opens its parent from there, and a title that was cut
+heads its menu whole. The island is
 the bar's title (`.principal`), so the bar itself fits it between the buttons: as one more item of its own width,
 a long title put every button away in a "…" on the phones with wider margins. It draws its own glass so that the
-icon keeps its place whatever margin the system's would add. On iPad and Mac the icon goes beside the bar's own
-title.
+icon keeps its place whatever margin the system's would add. In a wide window and on the Mac the icon goes beside
+the bar's own title.
 
 **The session list** opens with the agents, then the computers in a panel of their own, then the sessions. The
 agents need no title: the ring keeps its two arcs (the week gone by, what's used), the name is blue while the
