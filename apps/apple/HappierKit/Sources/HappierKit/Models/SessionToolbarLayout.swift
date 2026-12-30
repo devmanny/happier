@@ -24,4 +24,13 @@ public enum SessionToolbarLayout {
     public static func readAloudInMenu(hasBackButton: Bool) -> Bool {
         !slots(hasBackButton: hasBackButton).contains(.readAloud)
     }
+
+    /// A bar button on the iPhone, the space at each end of the bar, and between two of its islands.
+    static let buttonSize = 44.0, margin = 16.0, gap = 12.0
+
+    /// The most the title's island can take of a bar this wide, between the button at its left and the
+    /// `trailingButtons` at its right: a bar gives an item all the width it asks for, over its neighbours.
+    public static func titleWidth(bar: Double, trailingButtons: Int) -> Double {
+        max(0, bar - 2 * margin - 2 * gap - buttonSize * Double(1 + trailingButtons))
+    }
 }

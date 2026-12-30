@@ -86,17 +86,9 @@ private struct SessionChatHost: View, Equatable {
 private struct ConversationFacts: Equatable {
     var exists: Bool
     var working: Bool
-    var title: String
-    var displayPath: String
-    /// The session it's listed under, while that one is in the list.
-    var parent: Parent?
+    var heading: SessionHeading
     var folderColor: AccountSettings.FolderColor?
     var agentId: String?
-
-    struct Parent: Equatable {
-        var id: String
-        var title: String
-    }
 }
 
 /// Reads the session (cheap to redraw) and hands the conversation only what it shows of it.
@@ -117,13 +109,7 @@ private struct ChatConversationView: View {
         let facts = ConversationFacts(
             exists: session != nil,
             working: session?.status(at: store.presenceDate()) == .working,
-            title: session?.title ?? "",
-            displayPath: session?.displayPath ?? "",
-            parent: session?.parentSessionId.flatMap { id in
-                // As the inbox counts it (`Inbox.waitingOnYou`): a parent archived or gone isn't one.
-                guard id != sessionId, let parent = store.sessions[id], parent.isUserFacing else { return nil }
-                return ConversationFacts.Parent(id: id, title: parent.title)
-            },
+            heading: store.heading(of: session),
             folderColor: store.folderColor(of: session),
             agentId: session?.agentId)
         ChatConversationContent(sessionId: sessionId, facts: facts, showActivity: $showActivity, scrollPosition: $scrollPosition,
@@ -149,6 +135,7 @@ private struct ChatConversationContent: View, Equatable {
     let sessionId: String
     let facts: ConversationFacts
     @Environment(HappierStore.self) private var store
+    @Environment(\.headerIsIslands) private var headerIsIslands
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.sessionId == rhs.sessionId && lhs.facts == rhs.facts
@@ -327,6 +314,7 @@ private struct ChatConversationContent: View, Equatable {
                 scrollToBottom()
             }
         }
+        .modifier(HeaderFade())
         // Scrolled up into the history: a button back to the newest message.
         .overlay(alignment: .bottom) {
             if showsJump {
@@ -446,17 +434,16 @@ private struct ChatConversationContent: View, Equatable {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .navigationTitle(facts.title)
-        // A sub-session says whose it is, and its title opens that session (Manny's ask, Dec 2026).
-        .navigationSubtitle(facts.parent.map { "Sub-session of \($0.title)" } ?? facts.displayPath)
+        .navigationTitle(facts.heading.title)
+        // A sub-session's title opens the session it belongs to (Manny's ask, Dec 2026).
+        .navigationSubtitle(facts.heading.subtitle)
         .background {
             // Only there: an empty title menu still shows its chevron. Held by a view of its own so
-            // the conversation keeps its state when the session gains or loses its parent.
-            if let parent = facts.parent {
+            // the conversation keeps its state when the session gains or loses its parent. In islands
+            // the title isn't the bar's, and its own menu has it (`SessionComputerButton`).
+            if let parent = facts.heading.parent, !headerIsIslands {
                 Color.clear.toolbarTitleMenu {
-                    Button("Open \u{201C}\(parent.title)\u{201D}", systemImage: "arrow.up.backward") {
-                        Task { await store.handle(PushTap(sessionId: parent.id, permission: nil)) }
-                    }
+                    Button(parent.openTitle, systemImage: SessionHeading.Parent.openSymbol) { store.open(parent) }
                 }
             }
         }
@@ -892,7 +879,9 @@ private struct SessionToolbar: ViewModifier {
     @State private var showOidoListen = false
     @State private var screenMachineId: String?
     @State private var terminalPlace: TerminalPlace?
-    @State private var movingToMachine = false
+    @State private var moving: Move?
+    /// How wide the bar is, for the title's island.
+    @State private var barWidth: CGFloat = 0
     @Binding var showActivity: Bool
     @Binding var finding: Bool
     @Binding var jumpTo: String?
@@ -919,6 +908,12 @@ private struct SessionToolbar: ViewModifier {
         #endif
     }
 
+    /// "Move Session", with a computer already chosen or not.
+    private struct Move: Identifiable {
+        let machineId: String?
+        var id: String { machineId ?? "" }
+    }
+
     func body(content: Content) -> some View {
         // The title matters most: at most three buttons beside it, and beside a back button only ⓘ, with
         // everything else (`SessionToolbarLayout`).
@@ -934,7 +929,23 @@ private struct SessionToolbar: ViewModifier {
                     .accessibilityHidden(true)
             }
             #endif
+            .environment(\.headerIsIslands, hasBackButton)
+            .toolbar(removing: hasBackButton ? .title : nil)
+            .onGeometryChange(for: CGFloat.self) { [hasBackButton] in hasBackButton ? $0.size.width : 0 } action: { barWidth = $0 }
             .toolbar {
+                #if os(iOS)
+                ToolbarSpacer(.fixed, placement: .topBarLeading)
+                ToolbarItem(placement: .topBarLeading) {
+                    if hasBackButton {
+                        SessionTitleIsland(details: details, barWidth: barWidth, perform: perform)
+                    } else {
+                        SessionComputerButton(details: details, perform: perform)
+                    }
+                }
+                .sharedBackgroundVisibility(.hidden)
+                #else
+                ToolbarItem(placement: .navigation) { SessionComputerButton(details: details, perform: perform) }
+                #endif
                 if slots.contains(.readAloud) {
                     ToolbarItem(placement: .primaryAction) { AutoReadButton(sessionId: sessionId, color: details.folderColor?.color ?? .userBubble) }
                 }
@@ -946,8 +957,8 @@ private struct SessionToolbar: ViewModifier {
             .modifier(RenameSessionAlert(session: $renaming))
             .remoteScreen(machineId: $screenMachineId)
             .terminal(at: $terminalPlace)
-            .sheet(isPresented: $movingToMachine) {
-                MoveSessionSheet(sessionId: sessionId)
+            .sheet(item: $moving) { move in
+                MoveSessionSheet(sessionId: sessionId, to: move.machineId)
             }
             .sheet(isPresented: $showOidoListen) {
                 OidoListenSheet(sessionId: sessionId)
@@ -1014,7 +1025,7 @@ private struct SessionToolbar: ViewModifier {
         case .browser: openBrowser()
         case .viewScreen: AppHaptics.light(); screenMachineId = details.screenMachineId
         case .terminal: AppHaptics.light(); terminalPlace = .session(sessionId)
-        case .moveToMachine: AppHaptics.light(); movingToMachine = true
+        case .moveToMachine(let machineId): AppHaptics.light(); moving = Move(machineId: machineId)
         case .folderColor(let color):
             AppHaptics.light()
             if let path = store.sessions[sessionId]?.path { store.setFolderColor(color, forPath: path) }
@@ -1049,11 +1060,33 @@ private struct SessionUsageToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         let usage = SessionUsage(sessionId, in: store)
-        if let usage, SessionToolbarLayout.slots(hasBackButton: hasBackButton, usage: [usage.contextFraction, usage.weeklyFraction]).contains(.usage) {
+        if let usage, usage.slots(hasBackButton: hasBackButton).contains(.usage) {
             ToolbarItem(placement: .primaryAction) { SessionUsageButton(usage: usage) }
         }
     }
 }
+
+private extension SessionUsage {
+    func slots(hasBackButton: Bool) -> [SessionToolbarLayout.Slot] {
+        SessionToolbarLayout.slots(hasBackButton: hasBackButton, usage: [contextFraction, weeklyFraction])
+    }
+}
+
+#if os(iOS)
+/// The title between ≡ and the buttons at the right, which are one more when the usage comes out. A view of its
+/// own: it follows the usage without redrawing the bar.
+private struct SessionTitleIsland: View {
+    let details: SessionDetailsMenu.Details
+    let barWidth: CGFloat
+    let perform: (SessionDetailsMenu.Action) -> Void
+    @Environment(HappierStore.self) private var store
+
+    var body: some View {
+        let slots = SessionUsage(details.sessionId, in: store)?.slots(hasBackButton: true) ?? SessionToolbarLayout.slots(hasBackButton: true)
+        SessionComputerButton(details: details, titleWidth: SessionToolbarLayout.titleWidth(bar: barWidth, trailingButtons: slots.count), perform: perform)
+    }
+}
+#endif
 
 /// Which side of the conversation an item sits on, for grouping and bubble tails.
 private enum Side: Equatable {
@@ -1224,7 +1257,7 @@ private struct FindBar: View {
 
 /// The ⓘ menu, grouped by navigation, session actions, then stop/archive. Compared by its
 /// displayed values so unrelated session updates don't rebuild it while it is open.
-private struct SessionDetailsMenu: View, Equatable {
+struct SessionDetailsMenu: View, Equatable {
     struct Pin: Equatable {
         let itemId: String
         let title: String
@@ -1257,7 +1290,7 @@ private struct SessionDetailsMenu: View, Equatable {
     }
 
     enum Action {
-        case info, usage, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, toggleWalkie, listenWithOido, viewScreen, terminal, moveToMachine
+        case info, usage, search, openInWindow, browser, rename, moveToTopLevel, background, jump(String), stopAgent, stopSession, archive, unarchive, delete, sessionTasks, toggleNotifications, toggleReadAloud, toggleWalkie, listenWithOido, viewScreen, terminal, moveToMachine(String?)
         case folderColor(AccountSettings.FolderColor?)
     }
 
@@ -1337,7 +1370,7 @@ private struct SessionDetailsMenu: View, Equatable {
                                 FolderColorMenu(path: path, current: details.folderColor) { perform(.folderColor($0)) }
                             }
                             if details.movable {
-                                Button("Move to Another Machine…", systemImage: "laptopcomputer.and.arrow.down") { perform(.moveToMachine) }
+                                Button("Move to Another Machine…", systemImage: "laptopcomputer.and.arrow.down") { perform(.moveToMachine(nil)) }
                             }
                             if details.nested {
                                 Button { perform(.moveToTopLevel) } label: {

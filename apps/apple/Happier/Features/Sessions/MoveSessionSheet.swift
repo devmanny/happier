@@ -18,6 +18,12 @@ struct MoveSessionSheet: View {
     @State private var folderIsThere: Bool?
     @State private var choosingFolder = false
 
+    /// `machineId`: the computer chosen on the way here; it can still be changed.
+    init(sessionId: String, to machineId: String? = nil) {
+        self.sessionId = sessionId
+        _machineId = State(initialValue: machineId)
+    }
+
     private var session: Session? { store.sessions[sessionId] }
     private var source: Machine? { store.machines.first { $0.id == session?.machineId } }
     private var others: [Machine] { store.machines.filter { $0.id != session?.machineId } }

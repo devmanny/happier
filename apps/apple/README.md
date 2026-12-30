@@ -448,7 +448,8 @@ displays scaled down to that width).
 
 ## Moving a session to another machine
 
-A conversation's ⓘ menu offers **Move to Another Machine…** for Claude and OpenCode sessions when the
+A conversation's ⓘ menu offers **Move to Another Machine…**, and its computer's menu each machine by name
+(it only opens the same sheet with that one chosen), for Claude and OpenCode sessions when the
 relay turns `sessions.handoff` on. It is the official app's handoff: the session keeps its id, and the
 machine it is on coordinates the move (`daemon.sessionHandoff.start`), so the app only asks once and
 then looks at that operation (`actionOperation.*.v1`). Closing the app or losing the relay doesn't
@@ -627,6 +628,14 @@ as well, with what it's saying: touching it brings out the rest, and the message
 call, Siri or headphones that come and go stop the voice without it ever saying so; it starts again from the word
 it had reached (`ReadAloudRecovery`), and what stopped it is saved for `happier diagnostics pull`
 (`readAloudStopped`).
+
+**The top of the conversation** says which computer it runs on, with the icon picked for it and a light (green while
+it's on, none until it's known: `SessionComputer`). Touching it opens that computer's terminal or screen, or the
+move to another one. On the iPhone it's an island with the title and the folder, between ≡ and ⓘ, with no bar
+behind: what scrolls under it fades away (`HeaderFade`). A sub-session's opens its parent from there. The island is
+as wide as its title up to what the buttons leave (`SessionToolbarLayout.titleWidth`), and draws its own glass so
+that the icon keeps its place whatever margin the system's would add. On iPad and Mac the icon goes beside the
+bar's own title.
 
 **The session list** opens with the agents, then the computers in a panel of their own, then the sessions. The
 agents need no title: the ring keeps its two arcs (the week gone by, what's used), the name is blue while the
