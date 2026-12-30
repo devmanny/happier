@@ -435,15 +435,18 @@ private struct ChatConversationContent: View, Equatable {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle(facts.heading.title)
-        // A sub-session's title opens the session it belongs to (Manny's ask, Dec 2026).
-        .navigationSubtitle(facts.heading.subtitle)
         .background {
-            // Only there: an empty title menu still shows its chevron. Held by a view of its own so
-            // the conversation keeps its state when the session gains or loses its parent. In islands
-            // the title isn't the bar's, and its own menu has it (`SessionComputerButton`).
-            if let parent = facts.heading.parent, !headerIsIslands {
-                Color.clear.toolbarTitleMenu {
-                    Button(parent.openTitle, systemImage: SessionHeading.Parent.openSymbol) { store.open(parent) }
+            // Held by views of their own so the conversation keeps its state when the window or the session's
+            // parent changes. In islands the title has both (`SessionComputerButton`), and the iPhone's bar would
+            // draw the subtitle again under it.
+            if !headerIsIslands {
+                Color.clear.navigationSubtitle(facts.heading.subtitle)
+                // A sub-session's title opens the session it belongs to (Manny's ask, Dec 2026). Only there: an
+                // empty title menu still shows its chevron.
+                if let parent = facts.heading.parent {
+                    Color.clear.toolbarTitleMenu {
+                        Button(parent.openTitle, systemImage: SessionHeading.Parent.openSymbol) { store.open(parent) }
+                    }
                 }
             }
         }
