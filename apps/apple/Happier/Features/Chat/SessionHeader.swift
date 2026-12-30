@@ -41,12 +41,12 @@ extension EnvironmentValues {
 }
 
 /// The computer the conversation runs on, at the top of it: its icon, whether it's on, and a menu with that
-/// computer and the ones the session could move to (Manny's ask, Dec 2026). With `titleWidth`, an island with the
+/// computer and the ones the session could move to (Manny's ask, Dec 2026). With `showsTitle`, an island with the
 /// session's title beside the icon, as a chat app puts who you're talking to; without it, the icon alone, next to
 /// the title the bar already has.
 struct SessionComputerButton: View {
     let details: SessionDetailsMenu.Details
-    var titleWidth: CGFloat?
+    var showsTitle = false
     let perform: (SessionDetailsMenu.Action) -> Void
     @Environment(HappierStore.self) private var store
     /// "Online" is a heartbeat within the last minute, so it changes with time alone. Not a `TimelineView`: around
@@ -59,7 +59,7 @@ struct SessionComputerButton: View {
             SessionComputerMenu(heading: store.heading(of: session), computer: computer, icon: store.machineIcon(of: session),
                                 icons: (computer?.destinations ?? []).map { store.machineIcon($0.id, host: $0.host) },
                                 hasTerminal: details.hasTerminal, hasScreen: details.screenMachineId != nil,
-                                titleWidth: titleWidth, perform: perform, open: store.open)
+                                showsTitle: showsTitle, perform: perform, open: store.open)
                 .equatable()
                 .task {
                     while !Task.isCancelled {
@@ -80,19 +80,19 @@ private struct SessionComputerMenu: View, Equatable {
     let icons: [MachineIcon]
     let hasTerminal: Bool
     let hasScreen: Bool
-    let titleWidth: CGFloat?
+    let showsTitle: Bool
     let perform: (SessionDetailsMenu.Action) -> Void
     let open: (SessionHeading.Parent) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.heading == rhs.heading && lhs.computer == rhs.computer && lhs.icon == rhs.icon && lhs.icons == rhs.icons
-            && lhs.hasTerminal == rhs.hasTerminal && lhs.hasScreen == rhs.hasScreen && lhs.titleWidth == rhs.titleWidth
+            && lhs.hasTerminal == rhs.hasTerminal && lhs.hasScreen == rhs.hasScreen && lhs.showsTitle == rhs.showsTitle
     }
 
     var body: some View {
-        if titleWidth != nil || icon != nil {
+        if showsTitle || icon != nil {
             #if os(iOS)
-            HeaderIsland(heading: titleWidth == nil ? nil : heading, icon: icon, isOnline: computer?.isOnline, width: titleWidth ?? 0) {
+            HeaderIsland(heading: showsTitle ? heading : nil, icon: icon, isOnline: computer?.isOnline) {
                 MenuButton(sections: sections, label: label, value: value)
             }
             #else
@@ -126,7 +126,7 @@ private struct SessionComputerMenu: View, Equatable {
     }
 
     private var label: String {
-        titleWidth == nil ? String(localized: "Computer") : [heading.title, heading.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
+        showsTitle ? [heading.title, heading.subtitle].filter { !$0.isEmpty }.joined(separator: ", ") : String(localized: "Computer")
     }
 
     private var value: String { [computer?.name, status].compactMap { $0 }.joined(separator: " · ") }
@@ -138,7 +138,7 @@ private struct SessionComputerMenu: View, Equatable {
     private var sections: [HeaderMenu.Section] {
         var sections: [HeaderMenu.Section] = []
         // Where the title is this button, it's how a sub-session leads to its parent.
-        if titleWidth != nil, let parent = heading.parent {
+        if showsTitle, let parent = heading.parent {
             sections.append(.init(title: "", entries: [.init(title: parent.openTitle, symbol: SessionHeading.Parent.openSymbol) { open(parent) }]))
         }
         guard let computer else { return sections }
@@ -212,7 +212,6 @@ private struct HeaderIsland<Button: View>: View {
     let heading: SessionHeading?
     let icon: MachineIcon?
     let isOnline: Bool?
-    let width: CGFloat
     /// What's touched, over all of it.
     @ViewBuilder let button: Button
 
@@ -237,17 +236,15 @@ private struct HeaderIsland<Button: View>: View {
                     }
             }
             if let heading {
-                AtMost(width: width - leading - (icon == nil ? 0 : Self.disc + Self.spacing) - Self.trailing) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: heading.title).font(.subheadline.weight(.semibold))
-                        if !heading.subtitle.isEmpty {
-                            // Cut in the middle, a path still says its folder.
-                            Text(verbatim: heading.subtitle).font(.caption2).foregroundStyle(.secondary)
-                                .truncationMode(heading.parent == nil ? .middle : .tail)
-                        }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: heading.title).font(.subheadline.weight(.semibold))
+                    if !heading.subtitle.isEmpty {
+                        // Cut in the middle, a path still says its folder.
+                        Text(verbatim: heading.subtitle).font(.caption2).foregroundStyle(.secondary)
+                            .truncationMode(heading.parent == nil ? .middle : .tail)
                     }
-                    .lineLimit(1)
                 }
+                .lineLimit(1)
             }
         }
         // The bar's height is fixed, as its own title's is: larger text shows holding it (`MenuButton`).
@@ -267,6 +264,8 @@ private struct HeaderIsland<Button: View>: View {
             }
         }
         .glassHover()
+        // As the bar's title it asks for all the room there is, and the bar gives it what its buttons leave.
+        .frame(maxWidth: heading == nil ? nil : .infinity, alignment: .leading)
     }
 }
 
@@ -297,20 +296,6 @@ private struct MenuButton: UIViewRepresentable {
         button.accessibilityLabel = label
         button.accessibilityValue = value
         button.largeContentTitle = label
-    }
-}
-
-/// As wide as it needs, up to `width`: a bar asks its items for their ideal size and gives them that.
-private struct AtMost: Layout {
-    let width: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let ideal = subviews.first?.sizeThatFits(.unspecified) ?? .zero
-        return CGSize(width: min(ideal.width, max(width, 0)), height: ideal.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 #endif

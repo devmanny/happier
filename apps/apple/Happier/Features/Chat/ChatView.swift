@@ -880,8 +880,6 @@ private struct SessionToolbar: ViewModifier {
     @State private var screenMachineId: String?
     @State private var terminalPlace: TerminalPlace?
     @State private var moving: Move?
-    /// How wide the bar is, for the title's island.
-    @State private var barWidth: CGFloat = 0
     @Binding var showActivity: Bool
     @Binding var finding: Bool
     @Binding var jumpTo: String?
@@ -930,19 +928,17 @@ private struct SessionToolbar: ViewModifier {
             }
             #endif
             .environment(\.headerIsIslands, hasBackButton)
-            .toolbar(removing: hasBackButton ? .title : nil)
-            .onGeometryChange(for: CGFloat.self) { [hasBackButton] in hasBackButton ? $0.size.width : 0 } action: { barWidth = $0 }
             .toolbar {
                 #if os(iOS)
-                ToolbarSpacer(.fixed, placement: .topBarLeading)
-                ToolbarItem(placement: .topBarLeading) {
-                    if hasBackButton {
-                        SessionTitleIsland(details: details, barWidth: barWidth, perform: perform)
-                    } else {
-                        SessionComputerButton(details: details, perform: perform)
-                    }
+                if hasBackButton {
+                    // In the title's place, which the bar fits between its buttons. Not one more item: when those
+                    // don't fit by a point, the bar puts them all away in a "…", ≡ included.
+                    ToolbarItem(placement: .principal) { SessionComputerButton(details: details, showsTitle: true, perform: perform) }
+                } else {
+                    ToolbarSpacer(.fixed, placement: .topBarLeading)
+                    ToolbarItem(placement: .topBarLeading) { SessionComputerButton(details: details, perform: perform) }
+                        .sharedBackgroundVisibility(.hidden)
                 }
-                .sharedBackgroundVisibility(.hidden)
                 #else
                 ToolbarItem(placement: .navigation) { SessionComputerButton(details: details, perform: perform) }
                 #endif
@@ -1071,22 +1067,6 @@ private extension SessionUsage {
         SessionToolbarLayout.slots(hasBackButton: hasBackButton, usage: [contextFraction, weeklyFraction])
     }
 }
-
-#if os(iOS)
-/// The title between ≡ and the buttons at the right, which are one more when the usage comes out. A view of its
-/// own: it follows the usage without redrawing the bar.
-private struct SessionTitleIsland: View {
-    let details: SessionDetailsMenu.Details
-    let barWidth: CGFloat
-    let perform: (SessionDetailsMenu.Action) -> Void
-    @Environment(HappierStore.self) private var store
-
-    var body: some View {
-        let slots = SessionUsage(details.sessionId, in: store)?.slots(hasBackButton: true) ?? SessionToolbarLayout.slots(hasBackButton: true)
-        SessionComputerButton(details: details, titleWidth: SessionToolbarLayout.titleWidth(bar: barWidth, trailingButtons: slots.count), perform: perform)
-    }
-}
-#endif
 
 /// Which side of the conversation an item sits on, for grouping and bubble tails.
 private enum Side: Equatable {

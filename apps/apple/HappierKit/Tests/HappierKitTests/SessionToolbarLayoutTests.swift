@@ -26,20 +26,4 @@ struct SessionToolbarLayoutTests {
             #expect(SessionToolbarLayout.readAloudInMenu(hasBackButton: hasBackButton) == !bar.contains(.readAloud))
         }
     }
-
-    /// The title's island never reaches the buttons on its sides, down to the narrowest iPhone, and gives
-    /// up room when one more button comes out.
-    @Test(arguments: [320.0, 375, 402, 440], [1, 2])
-    func theTitleFitsBetweenTheButtons(bar: Double, trailing: Int) {
-        let title = SessionToolbarLayout.titleWidth(bar: bar, trailingButtons: trailing)
-        let buttons = SessionToolbarLayout.buttonSize * Double(1 + trailing)
-        #expect(title + buttons + 2 * SessionToolbarLayout.margin + 2 * SessionToolbarLayout.gap <= bar)
-        #expect(title >= 120)
-        #expect(SessionToolbarLayout.titleWidth(bar: bar, trailingButtons: trailing + 1) < title)
-    }
-
-    /// Before the bar has a size there is no room, not a negative one.
-    @Test func aBarWithoutSizeHasNoRoom() {
-        #expect(SessionToolbarLayout.titleWidth(bar: 0, trailingButtons: 1) == 0)
-    }
 }

@@ -633,9 +633,10 @@ it had reached (`ReadAloudRecovery`), and what stopped it is saved for `happier 
 it's on, none until it's known: `SessionComputer`). Touching it opens that computer's terminal or screen, or the
 move to another one. On the iPhone it's an island with the title and the folder, between ≡ and ⓘ, with no bar
 behind: what scrolls under it fades away (`HeaderFade`). A sub-session's opens its parent from there. The island is
-as wide as its title up to what the buttons leave (`SessionToolbarLayout.titleWidth`), and draws its own glass so
-that the icon keeps its place whatever margin the system's would add. On iPad and Mac the icon goes beside the
-bar's own title.
+the bar's title (`.principal`), so the bar itself fits it between the buttons: as one more item of its own width,
+a long title put every button away in a "…" on the phones with wider margins. It draws its own glass so that the
+icon keeps its place whatever margin the system's would add. On iPad and Mac the icon goes beside the bar's own
+title.
 
 **The session list** opens with the agents, then the computers in a panel of their own, then the sessions. The
 agents need no title: the ring keeps its two arcs (the week gone by, what's used), the name is blue while the
