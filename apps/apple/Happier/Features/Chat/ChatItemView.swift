@@ -175,12 +175,15 @@ private struct AgentBubble: View {
         let summary = showsSummary ? MessageSummaries.shared.summaries[itemId] : nil
         // Only for the record: there to be seen, but it doesn't call for attention.
         let isFYI = FYIMark.isOn(text)
-        let isReading = MessageSpeaker.shared.isReading(text)
+        let isReading = MessageSpeaker.shared.isReading(text) || summary.map { MessageSpeaker.shared.isReading($0) } ?? false
+        // What's read can be the message or its TL;DR; the light goes on whichever is shown.
+        let sentenceRead = isReading && MessageSpeaker.shared.isReading(summary ?? text) ? MessageSpeaker.shared.sentenceIndex : nil
         VStack(alignment: .leading, spacing: 6) {
             if !content.isEmpty {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         MarkdownText(segments: summary.map { MarkdownSegments.cached($0) } ?? content)
+                            .environment(\.sentenceRead, sentenceRead)
                             .opacity(isFYI ? 0.6 : 1)
                         if isFYI {
                             Label("FYI", systemImage: "speaker.slash")

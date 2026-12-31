@@ -7,6 +7,9 @@ import SwiftUI
 /// too). Block splitting is owned by `MarkdownSegments`.
 struct MarkdownText: View {
     let segments: [MarkdownSegments.Segment]
+    /// The number of its first sentence in the message (`SpokenText.sentences`): a quote's aren't the first.
+    private var firstSentence = 0
+    @Environment(\.sentenceRead) private var sentenceRead
     /// Off unless the message's "Select Text" is on (the Mac selected by default, unasked).
     @Environment(\.messageTextSelectable) private var selectable
     @Environment(\.runCommand) private var runCommand
@@ -15,25 +18,29 @@ struct MarkdownText: View {
         segments = MarkdownSegments.cached(source)
     }
 
-    init(segments: [MarkdownSegments.Segment]) {
+    init(segments: [MarkdownSegments.Segment], firstSentence: Int = 0) {
         self.segments = segments
+        self.firstSentence = firstSentence
     }
 
     var body: some View {
+        // Only while the message is read aloud (`ReadingLight`).
+        let numbers = sentenceRead == nil ? [] : SpokenText.numbers(of: segments, from: firstSentence)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                let first = index < numbers.count ? numbers[index].lowerBound : 0
                 switch segment {
                 case .prose(let text):
-                    ProseView(text: text)
+                    ProseView(text: text, firstSentence: first)
                 case .code(let code, let language):
-                    CodeBlockView(code: code, language: language)
+                    CodeBlockView(code: code, language: language).litWhenRead()
                 case .command(let command):
-                    CodeBlockView(code: command, run: runCommand.map { run in { run(command) } })
+                    CodeBlockView(code: command, run: runCommand.map { run in { run(command) } }).litWhenRead()
                 case .table(let table):
-                    MarkdownTableView(table: table)
+                    MarkdownTableView(table: table, firstSentence: first)
                 case .quote(let inner):
                     // A bar down the side and the quoted Markdown, a step quieter than the text around it.
-                    MarkdownText(segments: inner)
+                    MarkdownText(segments: inner, firstSentence: first)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 12)
                         .overlay(alignment: .leading) {
@@ -44,7 +51,7 @@ struct MarkdownText: View {
                 case .options(let items):
                     ForEach(items, id: \.self) { Text("• \($0)") }
                 case .sessions(let ids):
-                    SessionReferenceStack(ids: ids, inBubble: true)
+                    SessionReferenceStack(ids: ids, inBubble: true).litWhenRead()
                 }
             }
         }
@@ -75,6 +82,8 @@ struct MarkdownText: View {
 /// with an inner shadow on the edge where more columns continue underneath.
 private struct MarkdownTableView: View {
     let table: MarkdownTable
+    let firstSentence: Int
+    @Environment(\.sentenceRead) private var sentenceRead
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.messageTextSelectable) private var selectable
     @State private var offset: CGFloat = 0
@@ -126,11 +135,15 @@ private struct MarkdownTableView: View {
     }
 
     private func grid(_ widths: [CGFloat]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+        // Read row by row, each value after its header: both keep their light.
+        let rows = sentenceRead == nil ? [] : SpokenText.numbers(of: table, from: firstSentence)
+        let whole = (rows.first?.lowerBound ?? 0)..<(rows.last?.upperBound ?? 0)
+        return Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
             GridRow {
                 ForEach(table.headers.indices, id: \.self) { column in
                     cell(table.headers[column], column: column, width: widths[column])
                         .fontWeight(.bold)
+                        .litWhenRead(whole)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = max(headerHeight, $0) }
                 }
             }
@@ -142,6 +155,8 @@ private struct MarkdownTableView: View {
                 GridRow {
                     ForEach(table.headers.indices, id: \.self) { column in
                         cell(column < table.rows[row].count ? table.rows[row][column] : "", column: column, width: widths[column])
+                            .litWhenRead(row < rows.count ? rows[row] : 0..<0)
+                            .reportsReading(column == 0 && row < rows.count ? rows[row] : 0..<0)
                     }
                 }
             }
@@ -216,40 +231,64 @@ private struct MarkdownTableView: View {
 /// indent, rules as a line, and runs of plain lines as one styled text (`MarkdownProse`).
 private struct ProseView: View {
     let text: String
+    let firstSentence: Int
     @Environment(\.messageTextSelectable) private var selectable
+    @Environment(\.sentenceRead) private var sentenceRead
 
     enum Block {
         case text(String)
-        case line(MarkdownProse.Line)
+        case line(MarkdownProse.Line, written: String)
+
+        /// As the agent wrote it, with its marker: what's read aloud comes from there.
+        var written: String {
+            switch self {
+            case .text(let text): text
+            case .line(_, let written): written
+            }
+        }
     }
 
     var body: some View {
         let blocks = Self.blocks(text)
+        let numbers = sentenceRead == nil ? [] : SpokenText.numbers(ofProse: blocks.map(\.written), from: firstSentence)
         if blocks.count == 1, case .text(let text) = blocks[0] {
-            plain(text)
+            plain(text, of: blocks[0], numbers.first)
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                    let sentences = index < numbers.count ? numbers[index] : nil
                     switch block {
-                    case .text(let text): plain(text)
-                    case .line(let line): self.line(line)
+                    case .text(let text): plain(text, of: block, sentences)
+                    case .line(let line, _): self.line(line, of: block, sentences)
                     }
                 }
             }
         }
     }
 
-    private func plain(_ text: String) -> some View {
-        MarkdownText.inline(MarkdownText.attributed(text))
+    private func plain(_ text: String, of block: Block, _ sentences: Range<Int>?) -> some View {
+        words(text, of: block, sentences)
             .textSelectable(selectable)
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// The text, or while it's read aloud, with the light on its sentence.
     @ViewBuilder
-    private func line(_ line: MarkdownProse.Line) -> some View {
+    private func words(_ text: String, of block: Block, _ sentences: Range<Int>?) -> some View {
+        let shown = MarkdownText.attributed(text)
+        if let sentenceRead, let sentences, !selectable {
+            TextBeingRead(text: shown, marks: SpokenText.marks(prose: block.written, shown: String(shown.characters), from: sentences.lowerBound),
+                          sentence: sentenceRead)
+        } else {
+            MarkdownText.inline(shown)
+        }
+    }
+
+    @ViewBuilder
+    private func line(_ line: MarkdownProse.Line, of block: Block, _ sentences: Range<Int>?) -> some View {
         switch line {
         case .heading(let level, let text):
-            MarkdownText.inline(MarkdownText.attributed(text))
+            words(text, of: block, sentences)
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
                 .textSelectable(selectable)
                 .fixedSize(horizontal: false, vertical: true)
@@ -257,8 +296,8 @@ private struct ProseView: View {
                 .accessibilityAddTraits(.isHeader)
         case .bullet(let indent, let marker, let text):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(marker).monospacedDigit().foregroundStyle(.secondary)
-                plain(text)
+                Text(marker).monospacedDigit().foregroundStyle(.secondary).litWhenRead(sentences ?? 0..<0)
+                plain(text, of: block, sentences)
             }
             .padding(.leading, CGFloat(indent) * 16)
         case .task(let indent, let done, let text):
@@ -266,13 +305,14 @@ private struct ProseView: View {
                 Image(systemName: done ? "checkmark.square.fill" : "square")
                     .foregroundStyle(done ? Color.green : Color.secondary)
                     .accessibilityLabel(done ? Text("Done") : Text("Not done"))
-                plain(text).foregroundStyle(done ? .secondary : .primary)
+                    .litWhenRead(sentences ?? 0..<0)
+                plain(text, of: block, sentences).foregroundStyle(done ? .secondary : .primary)
             }
             .padding(.leading, CGFloat(indent) * 16)
         case .rule:
             Divider().padding(.vertical, 4)
         case .text(let text):
-            plain(text)
+            plain(text, of: block, sentences)
         }
     }
 
@@ -286,8 +326,8 @@ private struct ProseView: View {
                 if !joined.isEmpty { blocks.append(.text(joined)) }
                 run = []
             }
-            for line in MarkdownProse.lines(text) {
-                if case .text(let plain) = line { run.append(plain) } else { flush(); blocks.append(.line(line)) }
+            for (line, written) in zip(MarkdownProse.lines(text), text.split(separator: "\n", omittingEmptySubsequences: false)) {
+                if case .text(let plain) = line { run.append(plain) } else { flush(); blocks.append(.line(line, written: String(written))) }
             }
             flush()
             return blocks

@@ -656,6 +656,14 @@ call, Siri or headphones that come and go stop the voice without it ever saying 
 it had reached (`ReadAloudRecovery`), and what stopped it is saved for `happier diagnostics pull`
 (`readAloudStopped`).
 
+While a message of a conversation is read aloud, the sentence being said keeps its light and the rest of the message goes dimmer
+(`ReadingLight.swift`; Manny chose it over a marker). It goes by sentences, the same ones the player shows and its
+buttons skip, so it doesn't flicker word by word. `SpokenText.marks` finds each one in the text as shown, also where
+it's said differently (a link, a code); a table is lit row by row, and code, which isn't read, stays dim. The
+conversation follows the voice but moves only when the sentence is out of sight (`ChatScroll.target`). Whoever
+scrolls somewhere else is left there until what's read is in sight again, and who was at the end goes back to it when
+everything was read (`followReading`).
+
 **The top of the conversation** says which computer it runs on, with the icon picked for it and a light (green while
 it's on, none until it's known: `SessionComputer`). Touching it opens that computer's terminal or screen, or the
 move to another one. In a narrow bar it's an island with the title and the folder, with no bar behind: what
