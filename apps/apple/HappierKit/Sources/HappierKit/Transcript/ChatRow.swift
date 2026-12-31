@@ -31,7 +31,7 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
     }
 
     /// The conversation's rows. `working` means the latest turn is still running, so its latest steps are in
-    /// progress. `hidingThinking` (ⓘ › Hide Thinking) folds the thinking with the steps around it.
+    /// progress. `hidingThinking` (`AccountSettings.ThinkingDisplay`) folds the thinking with the steps around it.
     public static func rows(from items: [ChatItem], working: Bool, hidingThinking: Bool = false) -> [ChatRow] {
         // What the user or another session said, and the agent's turn after it.
         var blocks: [(said: ChatItem?, turn: ArraySlice<ChatItem>)] = []

@@ -89,6 +89,7 @@ private struct ConversationFacts: Equatable {
     var heading: SessionHeading
     var folderColor: AccountSettings.FolderColor?
     var agentId: String?
+    var thinking: AccountSettings.ThinkingDisplay
 }
 
 /// Reads the session (cheap to redraw) and hands the conversation only what it shows of it.
@@ -102,6 +103,9 @@ private struct ChatConversationView: View {
     @Environment(HappierStore.self) private var store
     /// Bumped only when "working" flips with time alone.
     @State private var statusClock = 0
+    /// The account's choice as this device last knew it: its settings take a moment to arrive, and a conversation
+    /// shouldn't open one way and change under the reader.
+    @AppStorage("happier.chat.thinkingDisplay") private var lastThinking = AccountSettings.ThinkingDisplay.open
 
     var body: some View {
         let _ = statusClock
@@ -111,10 +115,14 @@ private struct ChatConversationView: View {
             working: session?.status(at: store.presenceDate()) == .working,
             heading: store.heading(of: session),
             folderColor: store.folderColor(of: session),
-            agentId: session?.agentId)
+            agentId: session?.agentId,
+            thinking: store.accountSettings?.thinkingDisplay ?? lastThinking)
         ChatConversationContent(sessionId: sessionId, facts: facts, showActivity: $showActivity, scrollPosition: $scrollPosition,
                                 pinnedToEnd: $pinnedToEnd, finding: $finding, jumpTo: $jumpTo)
             .equatable()
+            .onChange(of: store.accountSettings?.thinkingDisplay, initial: true) { _, chosen in
+                if let chosen, chosen != lastThinking { lastThinking = chosen }
+            }
             .task(id: sessionId) {
                 // "Working" ends by itself once the session stops signalling: check every 15 s and
                 // redraw only if it flipped.
@@ -183,9 +191,8 @@ private struct ChatConversationContent: View, Equatable {
     @State private var choosingDestination = false
     /// An Edit from Here waiting for the user to say what happens to the files.
     @State private var pendingEdit: FileRestoreQuestion?
-    @AppStorage(ThinkingMenuButton.hiddenKey) private var hidesThinking = false
-    /// `hidesThinking` as drawn: it changes once the reader's place is noted (`applyThinking`).
-    @State private var thinkingHidden = UserDefaults.standard.bool(forKey: ThinkingMenuButton.hiddenKey)
+    /// `facts.thinking` as drawn: it changes once the reader's place is noted (`applyThinking`).
+    @State private var drawnThinking: AccountSettings.ThinkingDisplay?
 
     private var queue: [PendingMessage] { store.pendingQueues[sessionId] ?? [] }
 
@@ -205,9 +212,11 @@ private struct ChatConversationContent: View, Equatable {
         return all
     }
 
+    private var thinking: AccountSettings.ThinkingDisplay { drawnThinking ?? facts.thinking }
+
     /// The conversation's rows, with the thinking in sight or put away.
     private func chatRows(working: Bool) -> [ChatRow] {
-        ChatRow.rows(from: items, working: working, hidingThinking: thinkingHidden)
+        ChatRow.rows(from: items, working: working, hidingThinking: thinking == .hidden)
     }
 
     var body: some View {
@@ -303,7 +312,8 @@ private struct ChatConversationContent: View, Equatable {
                 scrollPosition.scrollTo(id: Self.bottomAnchor, anchor: .bottom)
             }
         }
-        .onChange(of: hidesThinking) { applyThinking() }
+        .environment(\.thinkingDisplay, thinking)
+        .onChange(of: facts.thinking, initial: true) { applyThinking() }
         .onScrollPhaseChange { old, new, context in
             // Only the user's own drags pin or unpin; programmatic scrolls don't.
             if new == .interacting { pinnedToEnd = false }
@@ -740,18 +750,22 @@ private struct ChatConversationContent: View, Equatable {
         if jumpHighlightId == target { withAnimation(.easeOut(duration: 0.6)) { jumpHighlightId = nil } }
     }
 
-    /// Hides or shows the thinking without losing the reader's place: the first message in view stays at the same
+    /// Opens, folds or hides the thinking without losing the reader's place: the first message in view stays at the same
     /// height on screen, whatever is folded or unfolded above it. A conversation at its end follows it, as always.
     private func applyThinking() {
+        guard drawnThinking != nil else {
+            drawnThinking = facts.thinking
+            return
+        }
         let before = ChatWindow.visible(chatRows(working: facts.working), limit: windowLimit, keeping: windowStart)
         let visible = Set(scrollState.visibleIds)
         // `scrollTo(y:)` counts from under the header.
         let offset = scrollState.geometry.map { $0.offsetY + $0.topInset }
-        thinkingHidden = hidesThinking
+        drawnThinking = facts.thinking
         guard !pinnedToEnd, let offset else { return }
 
         // The same stretch of history stays drawn, in more rows or fewer.
-        let all = ChatRow.rows(from: items, working: facts.working, hidingThinking: hidesThinking)
+        let all = ChatRow.rows(from: items, working: facts.working, hidingThinking: facts.thinking == .hidden)
         guard let start = before.first?.firstItemId.flatMap({ ChatRow.rowId(showing: $0, in: all) }),
               let first = all.firstIndex(where: { $0.id == start }) else { return }
         windowStart = start
@@ -1346,7 +1360,7 @@ struct SessionDetailsMenu: View, Equatable {
                 if readAloudInMenu {
                     ReadAloudMenuButton(sessionId: details.sessionId) { perform(.toggleReadAloud) }
                 }
-                ThinkingMenuButton()
+                ThinkingPicker().pickerStyle(.menu)
                 if !details.pins.isEmpty {
                     Menu("Pinned Messages", systemImage: "pin") {
                         ForEach(details.pins, id: \.itemId) { pin in
@@ -1483,16 +1497,21 @@ private struct ReadAloudMenuButton: View {
     }
 }
 
-/// Puts the agents' thinking away, or back in sight, in every conversation on this device. It's in sight until
-/// someone puts it away.
-struct ThinkingMenuButton: View {
-    static let hiddenKey = "happier.chat.hidesThinking"
-    @AppStorage(hiddenKey) private var hidden = false
+/// How the agents' thinking shows, for every conversation and device of the account: in Settings, and in the
+/// conversation's menu for whoever wants it out of the way right there.
+struct ThinkingPicker: View {
+    @Environment(HappierStore.self) private var store
 
     var body: some View {
-        Button(hidden ? "Show Thinking" : "Hide Thinking", systemImage: "brain") {
-            AppHaptics.selection()
-            hidden.toggle()
+        if let settings = store.accountSettings {
+            Picker("Thinking", systemImage: "brain", selection: Binding(get: { settings.thinkingDisplay }, set: { display in
+                AppHaptics.selection()
+                Task { await store.updateAccountSettings { $0.delta(thinkingDisplay: display) } }
+            })) {
+                Text("Open").tag(AccountSettings.ThinkingDisplay.open)
+                Text("One Line").tag(AccountSettings.ThinkingDisplay.collapsed)
+                Text("Hidden").tag(AccountSettings.ThinkingDisplay.hidden)
+            }
         }
     }
 }

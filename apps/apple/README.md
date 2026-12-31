@@ -616,9 +616,10 @@ between in a small glass capsule each (`WorkRow`, `ChatRow.rows`): a terminal an
 agent is doing while they run. One touch opens them all, each in words (`ToolRendering.words`: the phrase Claude
 writes for every command, or the verb and the file), with how long they took and which failed; one more on a step
 shows what it ran and what came back. A thought without its words says nothing and isn't counted. A finished turn folded into one line and its answer was tried for a day and taken back, and so
-was folding its thinking: how the agent got there must be in sight. Whoever finds the thinking in the way puts it
-away with ⓘ › **Hide Thinking**, for every conversation on that device: it goes with the steps around it, where it
-still opens, until **Show Thinking** (`ThinkingMenuButton`). Claude Code only hands over its
+was folding its thinking: how the agent got there must be in sight. Whoever finds the thinking in the way chooses in
+Settings › **Thinking**, or in ⓘ, which is the same picker (`ThinkingPicker`). The choice is the account's
+(`AccountSettings.thinkingDisplay`), for every conversation and device: open, a line each that opens, or hidden, which
+puts it with the steps around it, where it still opens. Claude Code only hands over its
 thinking in words with `"showThinkingSummaries": true` in its `settings.json`; without it, it comes empty.
 Thinking is never read aloud. What other sessions report, with the replies that are only for the record (`<fyi>`), is one
 capsule too, with how many there were and what failed or needs you (`UpdatesRow`). Until the agent's turn ends they wait in

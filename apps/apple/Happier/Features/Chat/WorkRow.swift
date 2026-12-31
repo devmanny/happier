@@ -45,7 +45,7 @@ struct WorkRow: View {
                     switch step {
                     case .toolCall(let tool): ToolCallCard(tool: tool, sessionId: sessionId)
                     case .agentText(let thought):
-                        // Put away with ⓘ › Hide Thinking: here it's read without one more touch.
+                        // Put away in Settings: here it's read without one more touch.
                         Text(thought.text.trimmingCharacters(in: .whitespacesAndNewlines))
                             .font(.subheadline)
                             .italic()
