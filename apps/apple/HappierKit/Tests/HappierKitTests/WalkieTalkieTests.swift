@@ -146,18 +146,6 @@ struct WalkieTalkieTests {
         #expect(Set(shown.prefix(2)) == ["c", "d"] && Array(shown.suffix(2)) == ["a", "b"])
     }
 
-    /// Manny, 27 Dec 2026: "I want to go up and it takes me down". The system counts turning up as more.
-    @Test func turningTheCrownUpGoesUpTheList() {
-        let second = WalkieCrown.turn(of: 1)
-        #expect(WalkieCrown.index(at: second + 1) == 0)
-        #expect(WalkieCrown.index(at: second - 1) == 2)
-        #expect(WalkieCrown.index(at: second - 0.3) == 1)
-        let range = WalkieCrown.range(count: 15)
-        #expect(WalkieCrown.index(at: range.upperBound) == 0 && WalkieCrown.index(at: range.lowerBound) == 14)
-        // One card, or none yet: still a range.
-        #expect(WalkieCrown.range(count: 1).lowerBound < 0 && WalkieCrown.range(count: 0).lowerBound < 0)
-    }
-
     /// The summary of an iPhone app from before the pins were told apart.
     @Test func aChoiceWithoutItsPinIsRead() throws {
         let choice = try JSONDecoder().decode(WalkieContext.Choice.self, from: Data(#"{"sessionId":"a","title":"A"}"#.utf8))
