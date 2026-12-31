@@ -17,6 +17,8 @@ struct KeyboardView: View {
     private static let margin: CGFloat = 8
     /// The same in every state, so the app above never moves.
     static let height = margin + top + gap + main + gap + low + margin
+    /// On a wide iPad the keys stay together, within reach, instead of stretching across it.
+    private static let widest: CGFloat = 560
 
     private static let mainShape = RoundedRectangle(cornerRadius: 17, style: .continuous)
 
@@ -28,18 +30,19 @@ struct KeyboardView: View {
                         .font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
                         .minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(height: Self.top + Self.gap + Self.main)
+                .frame(maxHeight: Self.top + Self.gap + Self.main)
             } else {
-                firstFloor.frame(height: Self.top)
-                mainFloor.frame(height: Self.main)
+                firstFloor.frame(maxHeight: Self.top)
+                mainFloor.frame(maxHeight: Self.main)
             }
-            lowFloor.frame(height: Self.low)
+            lowFloor.frame(maxHeight: Self.low)
                 .opacity(model.trackpad ? 0.25 : 1)
         }
         .padding(Self.margin)
-        // The width comes from UIKit's layout: a GeometryReader has no size of its own, and the
-        // iPad's floating keyboard, which sizes itself, collapsed to it.
-        .frame(width: model.width)
+        .frame(maxWidth: Self.widest)
+        // Whatever room the system gives: the floors get lower in less of it, and never past it.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .clipped()
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.28), value: model.face)
         .animation(.easeOut(duration: 0.15), value: model.trackpad)
     }
@@ -91,7 +94,7 @@ struct KeyboardView: View {
                 .lineLimit(1)
                 .truncationMode(.head)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HeardVoice(model: model).frame(height: 19)
+            HeardVoice(model: model).frame(maxHeight: 19)
         }
     }
 
@@ -110,7 +113,7 @@ struct KeyboardView: View {
                 change("Shorter", "Make it shorter")
                 change("In English", "Write it in English")
             }
-            .frame(minWidth: model.width - 2 * Self.margin)
+            .frame(minWidth: min(model.width, Self.widest) - 2 * Self.margin)
             .frame(maxHeight: .infinity)
         }
         .scrollIndicators(.hidden)
@@ -127,7 +130,7 @@ struct KeyboardView: View {
                 .fixedSize()
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
-                .frame(height: 38)
+                .frame(maxHeight: 38)
                 .glassKey(Capsule(), leads ? .contrast : .plain)
         }
         .buttonStyle(KeyPress())
@@ -283,6 +286,8 @@ private struct SpaceKey: View {
         Text("space")
             .font(.system(size: 14.5, weight: .medium))
             .foregroundStyle(.primary.opacity(0.75))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .glassKey()
             .brightness(touching && !model.trackpad ? 0.07 : 0)
