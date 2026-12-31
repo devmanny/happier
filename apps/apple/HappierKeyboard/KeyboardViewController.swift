@@ -34,6 +34,12 @@ final class KeyboardViewController: UIInputViewController {
         view.addSubview(host.view)
         view.clipsToBounds = true
         host.didMove(toParent: self)
+        // An iPhone gives a keyboard the height of its own, taller, unless it sizes itself: an empty strip
+        // on top. Not on an iPad: sizing itself, the floating one spilled over.
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            (view as? UIInputView)?.allowsSelfSizing = true
+            height.isActive = true
+        }
     }
 
     override func updateViewConstraints() {
