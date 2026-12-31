@@ -15,8 +15,31 @@ public enum DictationKeyboard {
 
     /// Posted by the app whenever `Status` changes.
     public static let statusNotification = "com.devmanny.happier.keyboard.status"
+    /// Posted by the app with each new voice level while a take listens.
+    public static let levelNotification = "com.devmanny.happier.keyboard.level"
     /// Posted by the keyboard after writing a `Command`.
     public static let commandNotification = "com.devmanny.happier.keyboard.command"
+
+    /// What a take is for besides words to type.
+    public enum TakeKind: String, Codable, Sendable {
+        /// Said to the AI: what message to write ("tell him I'll be late"), or what to change in the
+        /// one in the field ("simpler"). A Mac writes it, in the user's style, and that is typed.
+        case ask
+        /// The field's text written again, or changed by a key ("Shorter"): nothing is said.
+        case rewrite
+    }
+
+    /// The text in the field a Mac changes.
+    public struct Draft: Codable, Equatable, Sendable {
+        public var text: String
+        /// What it was before, oldest first; the first is what was dictated or asked for.
+        public var earlier: [String]
+
+        public init(text: String, earlier: [String] = []) {
+            self.text = text
+            self.earlier = earlier
+        }
+    }
 
     /// What the app is doing for the keyboard.
     public struct Status: Codable, Equatable, Sendable {
@@ -30,13 +53,20 @@ public enum DictationKeyboard {
             case recording
             /// No more audio; the last words are being transcribed.
             case finishing
+            /// A Mac is writing the message the take asked for.
+            case writing
         }
 
         public var phase: Phase
         /// Bumped by every take: the keyboard edits only the text of the take it's on.
         public var take: Int
-        /// The take's whole text so far.
+        /// What the take is for; nil is a dictation, typed as it's heard.
+        public var kind: TakeKind?
+        /// The take's whole text so far. Said to the AI, it's what's being heard until it's `final`,
+        /// and then the message (empty when none was written).
         public var text: String
+        /// What was said to the AI for the message in `text`.
+        public var asked: String?
         /// The take is over: `text` won't change any more.
         public var final: Bool
         /// The microphone stays on until then.
@@ -48,11 +78,13 @@ public enum DictationKeyboard {
         /// The last command the app acted on.
         public var command: UUID?
 
-        public init(phase: Phase = .off, take: Int = 0, text: String = "", final: Bool = false, standbyUntil: Date? = nil,
+        public init(phase: Phase = .off, take: Int = 0, kind: TakeKind? = nil, text: String = "", asked: String? = nil, final: Bool = false, standbyUntil: Date? = nil,
                     heartbeat: Date = .distantPast, error: String? = nil, command: UUID? = nil) {
             self.phase = phase
             self.take = take
+            self.kind = kind
             self.text = text
+            self.asked = asked
             self.final = final
             self.standbyUntil = standbyUntil
             self.heartbeat = heartbeat
@@ -75,12 +107,21 @@ public enum DictationKeyboard {
             guard phase == .starting || phase == .recording || phase == .finishing else { return false }
             return now.timeIntervalSince(heartbeat) < Self.heartbeatLifetime
         }
+
+        /// Whether the message of the last take is being written, in a live app.
+        public func isWriting(at now: Date = .now) -> Bool {
+            phase == .writing && now.timeIntervalSince(heartbeat) < Self.heartbeatLifetime
+        }
     }
 
     /// What the keyboard asks.
     public struct Command: Codable, Equatable, Sendable {
         public enum Action: String, Codable, Sendable {
             case start
+            /// Start a take said to the AI (`TakeKind.ask`), about the `draft` if there's one.
+            case ask
+            /// Have the `draft` written again, with the `change` if there's one (`TakeKind.rewrite`).
+            case rewrite
             /// Stop listening and type the last words.
             case finish
             /// Stop listening and drop the take's last words.
@@ -95,11 +136,15 @@ public enum DictationKeyboard {
 
         public var id: UUID
         public var action: Action
+        public var draft: Draft?
+        public var change: String?
         public var sent: Date
 
-        public init(id: UUID = UUID(), action: Action, sent: Date = .now) {
+        public init(id: UUID = UUID(), action: Action, draft: Draft? = nil, change: String? = nil, sent: Date = .now) {
             self.id = id
             self.action = action
+            self.draft = draft
+            self.change = change
             self.sent = sent
         }
 
@@ -126,6 +171,7 @@ public enum DictationKeyboard {
 
         private var statusFile: URL { directory.appending(path: "status.json") }
         private var commandFile: URL { directory.appending(path: "command.json") }
+        private var levelFile: URL { directory.appending(path: "level") }
 
         public func readStatus() -> Status? { read(statusFile) }
         public func readCommand() -> Command? { read(commandFile) }
@@ -134,6 +180,18 @@ public enum DictationKeyboard {
         public func publish(_ status: Status) {
             write(status, to: statusFile)
             DictationKeyboard.post(DictationKeyboard.statusNotification)
+        }
+
+        /// How loud the voice is now (0…1), for the keyboard's moving dots. Apart from the status:
+        /// it changes a dozen times a second, and nothing is typed from it.
+        public func publish(level: Float) {
+            try? withUnsafeBytes(of: level.bitPattern.littleEndian) { Data($0) }.write(to: levelFile, options: .atomic)
+            DictationKeyboard.post(DictationKeyboard.levelNotification)
+        }
+
+        public func readLevel() -> Float? {
+            guard let data = try? Data(contentsOf: levelFile), data.count == 4 else { return nil }
+            return Float(bitPattern: UInt32(littleEndian: data.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }))
         }
 
         /// Writes a command and wakes the app.
@@ -190,11 +248,14 @@ public enum DictationKeyboard {
 /// Codable: a keyboard reloaded mid-take picks up where the last one was.
 public struct KeyboardTextSync: Codable, Equatable, Sendable {
     public struct Edit: Equatable, Sendable {
+        /// Characters to move the cursor forward first (it was left inside the text to replace).
+        public var forward: Int
         /// Characters to delete before the cursor.
         public var delete: Int
         public var insert: String
 
-        public init(delete: Int, insert: String) {
+        public init(forward: Int = 0, delete: Int, insert: String) {
+            self.forward = forward
             self.delete = delete
             self.insert = insert
         }
@@ -208,6 +269,8 @@ public struct KeyboardTextSync: Codable, Equatable, Sendable {
     public private(set) var typed = ""
     /// The space put before the take's text, when it followed a word.
     private var separator: String?
+    /// What this take has typed so far, without the separator.
+    var typedText: String { String(typed.dropFirst((separator ?? "").count)) }
     /// The text before the cursor stopped ending with what was typed (the cursor moved, or the
     /// user edited): the user is fixing the text, and nothing more of the take is typed.
     public private(set) var stopped = false
@@ -297,6 +360,77 @@ public struct KeyboardTextSync: Codable, Equatable, Sendable {
     }
 }
 
+/// The text this keyboard put in the field, dictated or written by the AI, while it's there to change.
+public struct KeyboardDraft: Codable, Equatable, Sendable {
+    /// What the field had on each side when the text went in.
+    private let before: String
+    private let after: String
+    /// Every version, oldest first; the last is the one in the field.
+    public private(set) var versions: [String]
+    /// What was said to the AI for the first version; nil when that one was dictated.
+    private let asked: String?
+    /// The version in the field was written by the AI.
+    public private(set) var isWritten: Bool
+
+    init(before: String, after: String, text: String, asked: String? = nil, isWritten: Bool = false) {
+        self.before = before
+        self.after = after
+        self.asked = asked
+        self.isWritten = isWritten
+        versions = [text]
+    }
+
+    public var canUndo: Bool { versions.count > 1 }
+    var earlier: [String] { (asked.map { [$0] } ?? []) + versions.dropLast() }
+
+    /// The text as it is in the field now, the user's own edits included, and how far it goes past
+    /// the cursor; nil when it's no longer there.
+    func found(before now: String?, after ahead: String?) -> (text: String, forward: Int)? {
+        guard let last = versions.last else { return nil }
+        guard let now else { return (last, 0) }
+        // The cursor was left inside the text: the rest of it is ahead.
+        var rest = ""
+        if let ahead, ahead.count > after.count, ahead.hasSuffix(after) { rest = String(ahead.dropLast(after.count)) }
+        let whole = now + rest
+        if now.hasPrefix(before) {
+            let text = String(whole.dropFirst(before.count).drop { $0.isWhitespace })
+            if text.isEmpty { return nil }
+            return Self.isEnd(text, of: last) ? (last, rest.count) : (text, rest.count)
+        }
+        return whole.hasSuffix(last) || Self.isEnd(whole, of: last) ? (last, rest.count) : nil
+    }
+
+    /// Whether `text` is what a field reports of `whole` when it doesn't report all of it: its last
+    /// lines, or the end of a long text. Any other end of it is what the user left.
+    private static func isEnd(_ text: String, of whole: String) -> Bool {
+        guard !text.isEmpty, text.count < whole.count, whole.hasSuffix(text) else { return false }
+        return text.count >= 100 || whole.dropLast(text.count).last?.isNewline == true
+    }
+
+    /// The edit that puts a new version in place of the text in the field.
+    mutating func write(_ text: String, before now: String?, after ahead: String?) -> KeyboardTextSync.Edit? {
+        guard let place = found(before: now, after: ahead) else { return nil }
+        // Edited by hand since: that's the version to come back to.
+        versions[versions.count - 1] = place.text
+        versions.append(text)
+        isWritten = true
+        return Self.edit(from: place, to: text)
+    }
+
+    /// The edit that brings back the version before the one in the field.
+    mutating func undo(before now: String?, after ahead: String?) -> KeyboardTextSync.Edit? {
+        guard canUndo, let place = found(before: now, after: ahead) else { return nil }
+        versions.removeLast()
+        isWritten = canUndo || asked != nil
+        return Self.edit(from: place, to: versions[versions.count - 1])
+    }
+
+    private static func edit(from place: (text: String, forward: Int), to text: String) -> KeyboardTextSync.Edit {
+        let common = KeyboardTextSync.commonPrefixCount(place.text, text)
+        return .init(forward: place.forward, delete: place.text.count - common, insert: String(text.dropFirst(common)))
+    }
+}
+
 /// Which takes the keyboard types, and how far it got in the one going on. Kept across keyboard
 /// reloads (iOS makes a new keyboard for each app, and the app was opened in between to start the
 /// microphone): every take from the first one the keyboard saw is typed once.
@@ -306,17 +440,40 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
     public private(set) var sync = KeyboardTextSync()
     /// The last take the user edited mid-way (it stopped typing; the keyboard ends it).
     public private(set) var userTookOver: Int?
+    /// The text in the field the AI can change: from here on, what's said is said to it.
+    public private(set) var draft: KeyboardDraft? {
+        didSet { if draft?.versions.first != oldValue?.versions.first { draftField = nil } }
+    }
+    /// The field the draft is in, once seen there.
+    private var draftField: UUID?
+    /// The field around the cursor when the take going on typed its first words.
+    private var openedBefore: String?
+    private var openedAfter: String?
 
     public init() {}
 
-    /// The edit that types `status`'s take into the field; nil when the take isn't one to type.
-    public mutating func edit(for status: DictationKeyboard.Status, before: String?) -> KeyboardTextSync.Edit? {
+    /// The edit that types `status`'s take into the field; nil when the take isn't one to type, or
+    /// was said to the AI and isn't written yet. `returnTypesALine`: the field's return key starts a
+    /// new line; where it sends or searches, a written message goes on one line.
+    public mutating func edit(for status: DictationKeyboard.Status, before: String?, after: String? = nil,
+                              returnTypesALine: Bool = true) -> KeyboardTextSync.Edit? {
         guard let typedThrough else {
             self.typedThrough = status.final ? status.take : status.take - 1
-            return status.final ? nil : edit(for: status, before: before)
+            return status.final ? nil : edit(for: status, before: before, after: after, returnTypesALine: returnTypesALine)
         }
         guard status.take > typedThrough else { return nil }
-        let edit = sync.edit(take: status.take, text: Self.withoutClosingPeriod(Self.withoutOpeningPunctuation(status.text)), before: before)
+        if status.kind != nil {
+            guard status.final else { return nil }
+            self.typedThrough = status.take
+            let text = returnTypesALine ? status.text : Self.onOneLine(status.text)
+            return text.isEmpty ? nil : write(text, for: status, before: before, after: after)
+        }
+        if sync.take != status.take {
+            openedBefore = before
+            openedAfter = after
+        }
+        let text = Self.withoutClosingPeriod(Self.withoutOpeningPunctuation(status.text))
+        let edit = sync.edit(take: status.take, text: text, before: before)
         if sync.stopped {
             userTookOver = status.take
             leave(take: status.take)
@@ -324,9 +481,47 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
         }
         if status.final {
             self.typedThrough = status.take
-            sync.reset()
+            keepDictated()
         }
         return edit
+    }
+
+    private mutating func write(_ text: String, for status: DictationKeyboard.Status, before: String?, after: String?) -> KeyboardTextSync.Edit? {
+        if var changed = draft, let edit = changed.write(text, before: before, after: after) {
+            draft = changed
+            return edit
+        }
+        draft = KeyboardDraft(before: before ?? "", after: after ?? "", text: text, asked: status.asked, isWritten: true)
+        var fresh = KeyboardTextSync()
+        return fresh.edit(take: status.take, text: text, before: before)
+    }
+
+    /// The take's words stay in the field: the AI can work on them from here.
+    private mutating func keepDictated() {
+        let words = sync.typedText
+        if !words.isEmpty { draft = KeyboardDraft(before: openedBefore ?? "", after: openedAfter ?? "", text: words) }
+        sync.reset()
+    }
+
+    /// The draft as it is in the field now, for a Mac to change; nil when there's none.
+    public func draftInField(before: String?, after: String?) -> DictationKeyboard.Draft? {
+        guard let draft, let place = draft.found(before: before, after: after) else { return nil }
+        return .init(text: place.text, earlier: draft.earlier)
+    }
+
+    /// The edit that brings back the version before the one in the field.
+    public mutating func undo(before: String?, after: String?) -> KeyboardTextSync.Edit? {
+        draft?.undo(before: before, after: after)
+    }
+
+    /// Lets go of a draft that's no longer in the field: sent, deleted, or left in another field
+    /// (`field`), where undoing would bring one conversation's words into another. A field's identity
+    /// can change when it's come back to, so the same text there is still the draft.
+    public mutating func checkDraft(before: String?, after: String?, hasText: Bool, field: UUID? = nil) {
+        guard let draft else { return }
+        guard hasText, let place = draft.found(before: before, after: after) else { return self.draft = nil }
+        if let draftField, field != draftField, place.text != draft.versions.last { return self.draft = nil }
+        draftField = field
     }
 
     /// The field emptied under `take`'s words: the message went out with them. Nothing more of the
@@ -335,6 +530,7 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
     public mutating func messageSent(take: Int) -> Bool {
         guard !hasLeft(take: take), sync.take == take, !sync.typed.isEmpty, !sync.stopped else { return false }
         leave(take: take)
+        draft = nil
         return true
     }
 
@@ -342,7 +538,7 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
     /// typed, even if it's still being transcribed when the keyboard comes back.
     public mutating func leave(take: Int) {
         typedThrough = max(typedThrough ?? take, take)
-        sync.reset()
+        keepDictated()
     }
 
     /// Whether `take` is one the keyboard has stopped typing (left, edited, or over): still
@@ -350,6 +546,29 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
     public func hasLeft(take: Int) -> Bool {
         guard let typedThrough else { return false }
         return take <= typedThrough
+    }
+
+    /// The lines joined into one, with a comma where a line didn't close with a mark.
+    static func onOneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .reduce("") { joined, line in
+                guard let last = joined.last else { return line }
+                return joined + (last.isPunctuation ? " " : ", ") + line
+            }
+    }
+
+    /// The end of what's being heard, in whole words and up to `limit` characters: what was just
+    /// said is what shows you're being heard right.
+    public static func latestWords(of text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        var shown = ""
+        for word in text.split(whereSeparator: \.isWhitespace).reversed() {
+            guard shown.count + word.count + 1 <= limit else { break }
+            shown = shown.isEmpty ? String(word) : word + " " + shown
+        }
+        return "…" + shown
     }
 
     /// Whisper closes every take with a period, also when you stop mid-sentence to keep typing or
@@ -373,6 +592,17 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
 /// field's width. Long paragraphs land near, not exactly on, the column above or below.
 public enum KeyboardCursor {
     public enum Direction: Sendable { case up, down }
+
+    /// How many characters a held delete takes at once: the last word, with the space and the marks
+    /// that follow it. A line break goes by itself.
+    public static func lastWordLength(in text: String) -> Int {
+        guard let last = text.last else { return 0 }
+        if last.isNewline { return 1 }
+        let isWord: (Character) -> Bool = { $0.isLetter || $0.isNumber }
+        let tail = text.reversed().prefix { !$0.isNewline }
+        let marks = tail.prefix { !isWord($0) }.count
+        return marks + tail.dropFirst(marks).prefix(while: isWord).count
+    }
 
     /// The character offset that moves the cursor one line `direction`, from the text `before`
     /// and `after` it; to the start or end when there's no line that way.
@@ -411,13 +641,19 @@ public struct KeyboardAutoStart: Codable, Equatable, Sendable {
     public static let window: TimeInterval = 120
 
     public private(set) var requested: Date?
+    /// What the tap asked for.
+    public private(set) var action: DictationKeyboard.Command.Action?
+    public private(set) var change: String?
     /// A take left recording that has to end first; another take listening settles the request.
     public private(set) var waitingOut: Int?
 
     public init() {}
 
-    public mutating func opened(at date: Date = .now, waitingOut take: Int? = nil) {
+    public mutating func opened(at date: Date = .now, for action: DictationKeyboard.Command.Action = .start, change: String? = nil,
+                                waitingOut take: Int? = nil) {
         requested = date
+        self.action = action
+        self.change = change
         waitingOut = take
     }
 
