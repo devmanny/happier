@@ -250,7 +250,6 @@ extension ChatRow {
             case .item(let item): messageSeq(item).map { [$0] } ?? []
             case .work(let steps, _, _): steps.compactMap(messageSeq)
             case .updates(let items, _): items.compactMap(messageSeq)
-            case .tools: []
             }
             if seqs.contains(seq) { return row.id }
             if let before = seqs.filter({ $0 < seq }).max(), before > (closest?.seq ?? Int.min) { closest = (row.id, before) }

@@ -72,53 +72,39 @@ struct ToolCallCard: View {
 
     // MARK: Minimal row
 
+    /// What it did, in words; touching it shows what it ran and what came back.
     private var minimalRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 AppHaptics.light()
                 withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 6) {
-                    // While it runs, the Happier mark in place of the tool's icon (Core Animation:
-                    // a sweep of light here redrew the whole conversation every frame).
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(ToolRendering.words(tool))
+                        .font(.subheadline)
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(expanded ? nil : 2)
+                    Spacer(minLength: 4)
+                    // While it runs, the Happier mark (Core Animation: a sweep of light here redrew the whole
+                    // conversation every frame).
                     if tool.state == .running {
                         HappierSpinner(size: HappierSpinner.mini)
-                    } else {
-                        Image(systemName: ToolPresentation.icon(for: tool))
-                            .font(.caption2)
-                            .frame(width: 14)
-                    }
-                    Text(ToolPresentation.name(for: tool))
-                        .font(.caption.weight(.medium))
-                    if let summary = ToolPresentation.summary(tool) {
-                        Text(summary)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    DisclosureChevron(expanded: expanded)
-                    Spacer(minLength: 4)
-                    if tool.state == .error {
-                        Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.red)
+                    } else if tool.state == .error {
+                        Text("Failed").font(.caption).foregroundStyle(.red)
                     }
                 }
-                .foregroundStyle(.secondary)
                 .accessibilityValue(tool.state == .running ? Text("Running") : Text(""))
-                .padding(.vertical, 3)
-                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable)
             .accessibilityHint(expanded ? "Hides details" : "Shows details")
 
             if expanded {
-                details
-                    .padding(.leading, 24)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                details.transition(.opacity)
             }
         }
-        .padding(.trailing, 40)
     }
 
     // MARK: Approval card
@@ -196,70 +182,6 @@ struct ToolCallCard: View {
         if let result = tool.result {
             CodeBlock(title: tool.state == .error ? "Error" : "Output", text: result.flattenedText)
         }
-    }
-}
-
-/// Consecutive tool calls collapsed into one line ("5 tools"); tap to list them.
-struct ToolGroupRow: View {
-    let tools: [ToolCall]
-    let sessionId: String
-    @State private var expanded = false
-
-    private var running: Bool { tools.contains { $0.state == .running } }
-    private var failed: Bool { tools.contains { $0.state == .error } }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Button {
-                AppHaptics.light()
-                withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    if running {
-                        HappierSpinner(size: HappierSpinner.mini)
-                    } else {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.caption2)
-                            .frame(width: 14)
-                    }
-                    Text("\(tools.count) tools")
-                        .font(.caption.weight(.medium))
-                    if !expanded, let last = tools.last {
-                        Text([ToolPresentation.name(for: last), ToolPresentation.summary(last)].compactMap { $0 }.joined(separator: " "))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    DisclosureChevron(expanded: expanded)
-                    Spacer(minLength: 4)
-                    if failed, !running {
-                        Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.red)
-                    }
-                }
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 3)
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.pressable)
-            .accessibilityLabel("\(tools.count) tool calls")
-            .accessibilityHint(expanded ? "Hides the list" : "Shows each tool")
-
-            if expanded {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(tools, id: \.itemId) { tool in
-                        ToolCallCard(tool: tool, sessionId: sessionId)
-                    }
-                }
-                .padding(.leading, 14)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(.quaternary).frame(width: 1).padding(.leading, 10)
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .padding(.trailing, 40)
     }
 }
 

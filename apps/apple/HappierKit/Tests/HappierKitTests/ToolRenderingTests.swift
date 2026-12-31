@@ -33,6 +33,24 @@ import Testing
         #expect(read.structuredResult?["file"]?["content"] == "line")
     }
 
+    // MARK: In words
+
+    @Test func aStepSaysWhatItDid() {
+        // Claude writes a phrase for each command; it says more than the command.
+        #expect(ToolRendering.words(tool("Bash", ["command": "xcodebuild -scheme A", "description": "Build the app"])) == "Build the app")
+        #expect(ToolRendering.words(tool("Agent", ["description": "Review the plan", "prompt": "Long"])) == "Review the plan")
+        // Without one, what it did and to what.
+        #expect(ToolRendering.words(tool("Bash", ["command": "\n git status\ngit diff"])) == "git status")
+        #expect(ToolRendering.words(tool("CodexBash", ["command": ["bash", "-lc", "ls -la"]])).contains("ls -la"))
+        #expect(ToolRendering.words(tool("Read", ["file_path": "/Users/a/photo.jpg"])) == "Read photo.jpg")
+        #expect(ToolRendering.words(tool("Edit", ["file_path": "/a/Chat.swift", "old_string": "a", "new_string": "b"])) == "Edit Chat.swift")
+        #expect(ToolRendering.words(tool("Write", ["file_path": "/a/Chat.swift", "content": "b"])) == "Write Chat.swift")
+        #expect(ToolRendering.words(tool("Grep", ["pattern": "WorkRow", "path": "/a"])) == "Search WorkRow")
+        #expect(ToolRendering.words(tool("WebFetch", ["url": "https://developer.apple.com/x/y", "prompt": "p"])) == "Open developer.apple.com")
+        // A connector's own "description" is what it was given to write, not what it does.
+        #expect(ToolRendering.words(tool("mcp__calendar__create_event", ["description": "Bring the receipts"])) == "Calendar: Create Event")
+    }
+
     // MARK: Canonical names
 
     @Test func namesFollowTheCLIsCanonicalNameThenTheRawName() {

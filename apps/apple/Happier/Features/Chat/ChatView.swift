@@ -192,11 +192,12 @@ private struct ChatConversationContent: View, Equatable {
     /// Transcript items plus server-queued messages, in one list. A sent message keeps the same id
     /// (`UserText.stableId`) whether it's optimistic, queued or committed, so SwiftUI updates it in
     /// place instead of removing one bubble and inserting another. A branch's earlier conversation
-    /// comes first (`HappierStore.conversationItems`).
+    /// comes first (`HappierStore.conversationItems`). What other sessions sent waits under the header instead
+    /// (`QueuedNotices`).
     private var items: [ChatItem] {
         var all = store.conversationItems(sessionId)
         let present = Set(all.compactMap { item -> String? in if case .userText(let user) = item { user.localId } else { nil } })
-        for message in queue where !present.contains(message.localId) {
+        for message in queue where !present.contains(message.localId) && !message.isFromSession {
             all.append(.userText(UserText(id: UserText.stableId(localId: message.localId), text: message.text,
                                           createdAt: message.createdAt, localId: message.localId, isPending: true,
                                           files: message.files, sessionMessageOrigin: message.sessionMessageOrigin)))
@@ -399,6 +400,12 @@ private struct ChatConversationContent: View, Equatable {
         }
     }
         .safeAreaInset(edge: .top, spacing: 0) {
+            let waiting = queue.filter(\.isFromSession)
+            VStack(spacing: 0) {
+            if !waiting.isEmpty {
+                QueuedNotices(messages: waiting, sessionId: sessionId, working: facts.working)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if finding {
                 let matches = TranscriptSearch.matches(in: items, query: findQuery)
                 FindBar(query: $findQuery, matches: matches, currentId: $findCurrentId,
@@ -413,6 +420,8 @@ private struct ChatConversationContent: View, Equatable {
                 .padding(.vertical, 6)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
+            }
+            .animation(.smooth(duration: 0.25), value: waiting.map(\.id))
         }
         .onChange(of: findCurrentId) { _, id in if let id { reveal(id) } }
         .onChange(of: jumpTo) { _, id in
@@ -598,8 +607,6 @@ private struct ChatConversationContent: View, Equatable {
                     sessionId: origin(of: row), showing: revealed)
         case .updates(let items, _):
             UpdatesRow(items: items, sessionId: origin(of: row), showing: revealed)
-        case .tools(let tools, _):
-            ToolGroupRow(tools: tools, sessionId: origin(of: row))
         }
     }
 
@@ -1118,7 +1125,7 @@ private enum Side: Equatable {
     init(_ row: ChatRow) {
         switch row {
         case .item(.userText(let message)): self = message.sessionNotice == nil && message.sessionMessageOrigin == nil ? .user : .center
-        case .item(.agentText), .item(.toolCall), .work, .tools: self = .agent
+        case .item(.agentText), .item(.toolCall), .work: self = .agent
         case .item(.event), .updates: self = .center
         }
     }

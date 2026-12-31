@@ -75,6 +75,9 @@ public struct PendingMessage: Identifiable, Sendable, Equatable {
         return SessionNotice.parse(text)
     }
 
+    /// Another session sent it, or tells of one: it waits under the header, not among what you wrote.
+    public var isFromSession: Bool { sessionMessageOrigin != nil || sessionNotice != nil }
+
     /// The id the relay gives the copy of a message it sends again as new, from a tap or from a
     /// runner's recovery (`derivePendingSendAsNewLocalId` in `pendingMessageService.ts`). The relay
     /// hides the original (`resent_as_new`) and the copy is what arrives, so this is how the device

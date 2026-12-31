@@ -1,18 +1,15 @@
 import Foundation
 
 /// A rendered transcript row. All the agent says shows, while it works and once it's done, its thinking
-/// included, with the steps between (tools, events, thoughts it keeps to itself) folded into one `.work` line
-/// each: how it got there is in sight (Manny, 29 Dec 2026, asked for twice) unless the reader puts the thinking
+/// included, with the steps between (tools, events) folded into one `.work` line each; a thought it kept to itself
+/// says nothing, so it's no step: how it got there is in sight (Manny, 29 Dec 2026, asked for twice) unless the reader puts the thinking
 /// away, which is up to them (`hidingThinking`). What other sessions
-/// reported, when the agent had nothing to say about it, is one `.updates` line. Inside an expanded `.work`,
-/// consecutive tools collapse into `.tools`.
+/// reported, when the agent had nothing to say about it, is one `.updates` line.
 public enum ChatRow: Identifiable, Sendable, Equatable {
     case item(ChatItem)
-    /// Folded steps between two messages. Identified by its first step so expansion survives the
+    /// Folded steps between two messages; while in progress, the thought it's having too. Identified by its first step so expansion survives the
     /// run growing.
     case work(steps: [ChatItem], id: String, inProgress: Bool)
-    /// Consecutive tool calls (only inside an expanded `.work`).
-    case tools([ToolCall], id: String)
     /// What other sessions reported, one after another, with what the agent did about each when it had nothing to
     /// say to the user. Identified by the first one.
     case updates([ChatItem], id: String)
@@ -21,7 +18,7 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
         switch self {
         case .item(let item): item.id
         case .work(_, let id, _): id
-        case .tools(_, let id), .updates(_, let id): id
+        case .updates(_, let id): id
         }
     }
 
@@ -29,7 +26,6 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
         switch self {
         case .item(let item): item.createdAt
         case .work(let steps, _, _): steps.first?.createdAt ?? .distantPast
-        case .tools(let tools, _): tools.last?.createdAt ?? .distantPast
         case .updates(let items, _): items.last?.createdAt ?? .distantPast
         }
     }
@@ -83,7 +79,7 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             }
             // Nothing to tell the user: what it looked at goes with the report.
             let shown = block.turn.filter { $0.staysVisible || $0.isSentFile }
-            gather([said] + block.turn.filter { !($0.staysVisible || $0.isSentFile) })
+            gather([said] + block.turn.filter { !($0.staysVisible || $0.isSentFile || $0.isWordlessThought) })
             rows += shown.map(ChatRow.item)
         }
         return rows
@@ -104,9 +100,10 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
         var rows: [ChatRow] = []
         var run: [ChatItem] = []
         func fold(inProgress: Bool) {
-            guard !run.isEmpty else { return }
-            rows.append(.work(steps: run, id: "work:\(run[0].id)", inProgress: inProgress))
-            run = []
+            defer { run = [] }
+            let steps = inProgress ? run : run.filter { !$0.isWordlessThought }
+            guard !steps.isEmpty else { return }
+            rows.append(.work(steps: steps, id: "work:\(run[0].id)", inProgress: inProgress))
         }
         let lastMessage = turn.lastIndex(where: isSaid)
         for index in turn.indices {
@@ -132,7 +129,6 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
         switch self {
         case .item(let item): item.id
         case .work(let steps, _, _): steps.first?.id
-        case .tools(let tools, _): tools.first?.itemId
         case .updates(let items, _): items.first?.id
         }
     }
@@ -143,37 +139,21 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             switch row {
             case .item(let item): item.id == itemId
             case .work(let items, _, _), .updates(let items, _): items.contains { $0.id == itemId }
-            case .tools(let tools, _): tools.contains { $0.itemId == itemId }
             }
         }?.id
-    }
-
-    /// Steps of an expanded `.work`, with runs of two or more tools collapsed into `.tools`.
-    public static func groupTools(_ steps: [ChatItem]) -> [ChatRow] {
-        var rows: [ChatRow] = []
-        var run: [ToolCall] = []
-        func flush() {
-            if run.count >= 2 {
-                rows.append(.tools(run, id: "tools:\(run[0].itemId)"))
-            } else {
-                rows += run.map { .item(.toolCall($0)) }
-            }
-            run = []
-        }
-        for step in steps {
-            if case .toolCall(let tool) = step, !tool.isQuestion { run.append(tool) } else {
-                flush()
-                rows.append(.item(step))
-            }
-        }
-        flush()
-        return rows
     }
 
     /// Seconds the agent worked: from the user's message to the end of the turn.
     public static func workDuration(steps: [ChatItem], startedAt: Date?, endedAt: Date?) -> TimeInterval {
         guard let start = startedAt ?? steps.first?.createdAt, let end = endedAt ?? steps.last?.createdAt else { return 0 }
         return max(0, end.timeIntervalSince(start))
+    }
+}
+
+public extension ChatItem {
+    /// Thinking the agent only says it had, without its words.
+    var isWordlessThought: Bool {
+        if case .agentText(let text) = self { text.isThinking && !text.text.contains { !$0.isWhitespace } } else { false }
     }
 }
 
@@ -192,7 +172,7 @@ private extension ChatItem {
 
     /// Thinking the agent shared, not one it only says it had.
     var isThoughtInWords: Bool {
-        if case .agentText(let text) = self { text.isThinking && text.text.contains { !$0.isWhitespace } } else { false }
+        if case .agentText(let text) = self { text.isThinking && !isWordlessThought } else { false }
     }
 
     var isSentFile: Bool { if case .toolCall(let tool) = self { tool.sentFiles != nil } else { false } }
@@ -203,7 +183,7 @@ private extension ChatItem {
         return isSentFile
     }
 
-    /// Something another session said, already in the conversation (one still in line keeps its own row, with
+    /// Something another session said, already in the conversation (one still in line waits outside it, with
     /// what can be done with it).
     var isUpdate: Bool {
         guard case .userText(let said) = self, !said.isPending else { return false }

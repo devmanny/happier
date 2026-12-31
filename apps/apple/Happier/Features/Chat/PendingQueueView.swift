@@ -9,6 +9,8 @@ struct PendingBubble: View {
     let message: PendingMessage
     let sessionId: String
     let working: Bool
+    /// Another session's message opens with all it says (`QueuedNotices`).
+    var startsExpanded = false
     @Environment(HappierStore.self) private var store
     /// The conversation's bubble color (its project folder's), as for sent messages.
     @Environment(\.userBubbleColor) private var bubbleColor
@@ -30,12 +32,12 @@ struct PendingBubble: View {
             if let origin = message.sessionMessageOrigin {
                 SessionActivityRow(messageText: message.text, origin: origin, itemId: UserText.stableId(localId: message.localId),
                                    sessionId: sessionId, date: message.createdAt, transportStatus: statusLabel,
-                                   transportStatusIsBlocked: isBlocked) {
+                                   transportStatusIsBlocked: isBlocked, startsExpanded: startsExpanded) {
                     activityActions(prefix: "session-message")
                 }
             } else if let notice = message.sessionNotice {
                 SessionActivityRow(notice: notice, itemId: UserText.stableId(localId: message.localId), sessionId: sessionId, date: message.createdAt,
-                                   transportStatus: statusLabel, transportStatusIsBlocked: isBlocked) {
+                                   transportStatus: statusLabel, transportStatusIsBlocked: isBlocked, startsExpanded: startsExpanded) {
                     activityActions(prefix: "session-notice")
                 }
             } else {
@@ -212,12 +214,7 @@ struct PendingBubble: View {
         editing = true
     }
 
-    private var isBlocked: Bool {
-        switch message.state {
-        case .blocked, .uncertain: true
-        default: false
-        }
-    }
+    private var isBlocked: Bool { message.isStuck }
 
     private var sendNowLabel: LocalizedStringKey { working ? "Send Now (Interrupt)" : "Send Now" }
     private var sendNowTitle: LocalizedStringKey { working ? "Send now (interrupt)?" : "Send now?" }
@@ -246,6 +243,16 @@ struct PendingBubble: View {
         case "payload_too_large": String(localized: "message too large")
         case terminalNotReady: String(localized: "the agent’s terminal didn’t start")
         default: reason.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+}
+
+extension PendingMessage {
+    /// Its turn won't come by itself: it needs a retry, or to be sent again.
+    var isStuck: Bool {
+        switch state {
+        case .blocked, .uncertain: true
+        default: false
         }
     }
 }

@@ -1,8 +1,8 @@
 import HappierKit
 import SwiftUI
 
-/// What other sessions reported, one after another, in one line ("3 updates from your sessions · 1 failed");
-/// tap to see each, and what the agent did about it.
+/// What other sessions reported, one after another, in a capsule with how many there were and what went wrong;
+/// touching it shows each, and what the agent did about it.
 struct UpdatesRow: View {
     let items: [ChatItem]
     let sessionId: String
@@ -12,42 +12,22 @@ struct UpdatesRow: View {
 
     var body: some View {
         let updates = SessionUpdates(items)
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                AppHaptics.light()
-                withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bubble.left.and.bubble.right").font(.caption)
-                    Text(headline(updates)).lineLimit(1)
-                    if updates.failed > 0 { Text("· \(updates.failed) failed").foregroundStyle(.red).fixedSize() }
-                    if updates.waiting > 0 { Text(updates.waiting == 1 ? "· 1 needs you" : "· \(updates.waiting) need you").foregroundStyle(.orange).fixedSize() }
-                    DisclosureChevron(expanded: expanded)
-                    Spacer(minLength: 0)
-                }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 3)
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
+        GlassFold(expanded: $expanded) {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.bubble.right").font(.caption)
+                Text(updates.count, format: .number).monospacedDigit()
+                if updates.failed > 0 { Text("\(updates.failed) failed").foregroundStyle(.red).fixedSize() }
+                if updates.waiting > 0 { Text(updates.waiting == 1 ? "1 needs you" : "\(updates.waiting) need you").foregroundStyle(.orange).fixedSize() }
             }
-            .buttonStyle(.pressable)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(headline(updates))
             .accessibilityHint(expanded ? "Hides the updates" : "Shows each update")
             .accessibilityIdentifier("session-updates")
-
-            if expanded {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(ChatRow.groupTools(items)) { row in
-                        switch row {
-                        case .item(let item): ChatItemView(item: item, sessionId: sessionId, tail: false)
-                        case .tools(let tools, _): ToolGroupRow(tools: tools, sessionId: sessionId)
-                        case .work, .updates: EmptyView()
-                        }
-                    }
-                }
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 1).padding(.leading, 2) }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+        } content: {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(items) { ChatItemView(item: $0, sessionId: sessionId, tail: false) }
             }
         }
         .onChange(of: showing, initial: true) { _, id in
