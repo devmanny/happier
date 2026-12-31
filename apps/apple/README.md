@@ -614,7 +614,7 @@ Not yet: live voice conversations, artifacts, file diffs.
 **The conversation shows all the agent says and thinks**, while it works and once it's done, with the steps in
 between in a small glass capsule each (`WorkRow`, `ChatRow.rows`): a terminal and how many there were, or what the
 agent is doing while they run. One touch opens them all, each in words (`ToolRendering.words`: the phrase Claude
-writes for every command, or the verb and the file), with how long they took and which failed; one more on a step
+writes for every command, or the verb and the file) with an icon for what it does (`ToolRendering.icon`), with how long they took and which failed; one more on a step
 shows what it ran and what came back. A thought without its words says nothing and isn't counted. A finished turn folded into one line and its answer was tried for a day and taken back, and so
 was folding its thinking: how the agent got there must be in sight. Whoever finds the thinking in the way chooses in
 Settings › **Thinking**, or in ⓘ, which is the same picker (`ThinkingPicker`). The choice is the account's
