@@ -42,6 +42,17 @@ public enum ChatScroll {
         return pinned && !settling && abs(geometry.distanceFromEnd) > 1
     }
 
+    /// Where to scroll (`ScrollPosition.scrollTo(y:)`) for the sentence being read aloud, from `top` to `bottom` of the
+    /// content, to be in sight; nil when it already is.
+    public static func target(showing top: Double, to bottom: Double, in geometry: Geometry) -> Double? {
+        let start = geometry.offsetY + geometry.topInset
+        guard top < start || bottom > start + geometry.containerHeight else { return nil }
+        // Near the top, a line or two of what was just read above it: what follows fits for the longest time.
+        let lead = min(90, geometry.containerHeight * 0.15)
+        let target = min(max(top - lead, 0), max(geometry.contentHeight - geometry.containerHeight, 0))
+        return abs(target - start) > 1 ? target : nil
+    }
+
     /// The "jump to latest" button: shown once the reader is clearly above the end (a third of a
     /// screen), not for a small nudge.
     public static func showsJumpToLatest(_ geometry: Geometry) -> Bool {

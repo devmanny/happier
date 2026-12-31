@@ -12,13 +12,109 @@ public enum SpokenText {
     /// The same text to be read aloud, without its links' addresses or codes, in sentences: the steps
     /// "back" and "forward" move between. Every line is its own step too (a heading, a list item).
     public static func sentences(markdown: String) -> [String] {
-        from(segments: MarkdownSegments.parse(markdown), clean: { sayable(plain($0)) }).split(separator: "\n").flatMap { line -> [String] in
-            let line = String(line)
-            let tokenizer = NLTokenizer(unit: .sentence)
-            tokenizer.string = line
-            return tokenizer.tokens(for: line.startIndex..<line.endIndex)
-                .map { line[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
+        sentences(MarkdownSegments.parse(markdown))
+    }
+
+    private static func sentences(_ segments: [MarkdownSegments.Segment]) -> [String] {
+        segments.flatMap { segment -> [String] in
+            switch segment {
+            case .prose(let text): text.split(separator: "\n").flatMap { sentences(line: String($0)) }
+            case .table(let table): table.rows.flatMap { sentences(row: $0, of: table) }
+            case .quote(let inner): sentences(inner)
+            case .code, .command, .options, .sessions: []
+            }
+        }
+    }
+
+    /// Remembered: while a message is read aloud, each sentence draws it again (`marks`).
+    private static func sentences(line: String) -> [String] {
+        lineSentences.value(for: line) { sentences(said: sayable(plain($0))) }
+    }
+
+    private static let lineSentences = TextCache<[String]>(limit: 1_000)
+
+    private static func sentences(row: [String], of table: MarkdownTable) -> [String] {
+        spokenRow(row, of: table, clean: { sayable(plain($0)) }).map(sentences(said:)) ?? []
+    }
+
+    private static func sentences(said text: String) -> [String] {
+        sentenceRanges(in: text).map { String(text[$0]) }
+    }
+
+    private static func sentenceRanges(in text: String) -> [Range<String.Index>] {
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        return tokenizer.tokens(for: text.startIndex..<text.endIndex).compactMap { trimmed($0, in: text) }
+    }
+
+    /// Without the white space around it; nil when there's nothing else.
+    private static func trimmed(_ range: Range<String.Index>, in text: String) -> Range<String.Index>? {
+        guard let first = text[range].firstIndex(where: { !$0.isWhitespace }), let last = text[range].lastIndex(where: { !$0.isWhitespace }) else { return nil }
+        return first..<text.index(after: last)
+    }
+
+    /// A sentence read aloud, where it is in the text as shown.
+    public struct Mark: Equatable, Sendable {
+        /// Its place in `sentences(markdown:)`.
+        public let sentence: Int
+        public let range: Range<String.Index>
+    }
+
+    /// The sentences each segment is read in, by their number in `sentences(markdown:)`; none when it isn't read.
+    public static func numbers(of segments: [MarkdownSegments.Segment], from first: Int = 0) -> [Range<Int>] {
+        ranges(segments.map { sentences([$0]).count }, from: first)
+    }
+
+    /// The same, for each row of a table.
+    public static func numbers(of table: MarkdownTable, from first: Int = 0) -> [Range<Int>] {
+        ranges(table.rows.map { sentences(row: $0, of: table).count }, from: first)
+    }
+
+    /// The same, for each of these stretches of prose, as written.
+    public static func numbers(ofProse prose: [String], from first: Int = 0) -> [Range<Int>] {
+        ranges(prose.map { sentences([.prose($0)]).count }, from: first)
+    }
+
+    private static func ranges(_ counts: [Int], from first: Int) -> [Range<Int>] {
+        counts.reduce(into: []) { ranges, count in
+            let start = ranges.last?.upperBound ?? first
+            ranges.append(start..<start + count)
+        }
+    }
+
+    /// Where each sentence of `prose` is in `shown`, the same lines without their Markdown.
+    public static func marks(prose: String, shown: String, from first: Int = 0) -> [Mark] {
+        let written = prose.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lines = shown.split(separator: "\n", omittingEmptySubsequences: false)
+        guard written.count == lines.count else { return marks(sentences([.prose(prose)]), in: shown, shown.startIndex..<shown.endIndex, from: first) }
+        return zip(zip(written, lines), numbers(ofProse: written, from: first)).flatMap { pair, numbers in
+            marks(sentences(line: pair.0), in: shown, pair.1.startIndex..<pair.1.endIndex, from: numbers.lowerBound)
+        }
+    }
+
+    /// The text shown splits in the same sentences, even where one is said differently (a link, a code). When it
+    /// doesn't, each is where its words are, and one that isn't has what's left between its neighbours.
+    private static func marks(_ said: [String], in shown: String, _ line: Range<String.Index>, from first: Int) -> [Mark] {
+        guard !said.isEmpty else { return [] }
+        let text = String(shown[line])
+        func place(_ range: Range<String.Index>) -> Range<String.Index> {
+            let start = shown.index(line.lowerBound, offsetBy: text.distance(from: text.startIndex, to: range.lowerBound))
+            return start..<shown.index(start, offsetBy: text.distance(from: range.lowerBound, to: range.upperBound))
+        }
+        let tokens = sentenceRanges(in: text)
+        if tokens.count == said.count { return zip(tokens, said.indices).map { Mark(sentence: first + $1, range: place($0)) } }
+
+        var found: [Range<String.Index>?] = []
+        var from = text.startIndex
+        for sentence in said {
+            let range = text.range(of: sentence, range: from..<text.endIndex)
+            found.append(range)
+            from = range?.upperBound ?? from
+        }
+        return said.indices.compactMap { index in
+            let start = found[..<index].reversed().lazy.compactMap { $0 }.first?.upperBound ?? text.startIndex
+            let end = found[index...].lazy.compactMap { $0 }.first?.lowerBound ?? text.endIndex
+            return (found[index] ?? trimmed(start..<end, in: text)).map { Mark(sentence: first + index, range: place($0)) }
         }
     }
 
@@ -44,13 +140,7 @@ public enum SpokenText {
                 let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map { clean(String($0)) }
                 parts.append(contentsOf: lines.filter { !$0.isEmpty })
             case .table(let table):
-                for row in table.rows {
-                    let pairs = zip(table.headers, row).compactMap { header, cell -> String? in
-                        let value = clean(cell)
-                        return value.isEmpty ? nil : "\(clean(header)): \(value)."
-                    }
-                    if !pairs.isEmpty { parts.append(pairs.joined(separator: " ")) }
-                }
+                parts.append(contentsOf: table.rows.compactMap { spokenRow($0, of: table, clean: clean) })
             case .quote(let inner):
                 let text = from(segments: inner, clean: clean)
                 if !text.isEmpty { parts.append(text) }
@@ -59,6 +149,15 @@ public enum SpokenText {
             }
         }
         return parts.joined(separator: "\n")
+    }
+
+    /// A table's row in "Header: value." pairs; nil when it has nothing to say.
+    private static func spokenRow(_ row: [String], of table: MarkdownTable, clean: (String) -> String) -> String? {
+        let pairs = zip(table.headers, row).compactMap { header, cell -> String? in
+            let value = clean(cell)
+            return value.isEmpty ? nil : "\(clean(header)): \(value)."
+        }
+        return pairs.isEmpty ? nil : pairs.joined(separator: " ")
     }
 
     /// One line of inline Markdown as plain text (headings, list markers, emphasis, code, links).

@@ -19,12 +19,19 @@ enum PencilLinks {
     /// The same text with each link's words marked with its URL. Joined by interpolation into a key
     /// that is no literal, so nothing reaches the string catalog.
     static func text(_ text: AttributedString) -> Text {
-        let pieces = pieces(text)
-        var joined = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: pieces.count)
-        for piece in pieces {
+        joined(marked(text))
+    }
+
+    static func marked(_ text: AttributedString) -> [Text] {
+        pieces(text).map { piece in
             let words = Text(piece.text)
-            joined.appendInterpolation(piece.link.map { words.customAttribute(Link(url: $0)) } ?? words)
+            return piece.link.map { words.customAttribute(Link(url: $0)) } ?? words
         }
+    }
+
+    static func joined(_ pieces: [Text]) -> Text {
+        var joined = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: pieces.count)
+        for piece in pieces { joined.appendInterpolation(piece) }
         return Text(LocalizedStringKey(stringInterpolation: joined))
     }
 }
@@ -34,12 +41,23 @@ extension MarkdownText {
     @ViewBuilder static func inline(_ text: AttributedString) -> some View {
         #if os(iOS)
         if text.runs.contains(where: { $0.link != nil }) {
-            PencilLinks.text(text).modifier(PencilLinkTaps())
+            PencilLinks.text(text).opensLinksForPencil()
         } else {
             Text(text)
         }
         #else
         Text(text)
+        #endif
+    }
+}
+
+extension View {
+    /// The links of this text (`PencilLinks.text`) open for an Apple Pencil tap too.
+    func opensLinksForPencil() -> some View {
+        #if os(iOS)
+        modifier(PencilLinkTaps())
+        #else
+        self
         #endif
     }
 }

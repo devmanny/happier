@@ -168,6 +168,8 @@ private struct ChatConversationContent: View, Equatable {
     /// Where the scroll is, written every frame: kept out of the view's state so scrolling
     /// doesn't redraw the conversation. Only what's shown from it is state (`showsJump`).
     @State private var scrollState = ChatScrollState()
+    @State private var readingPlace = ReadingPlace()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsJump = false
     /// Rows last seen on screen, and when a blank viewport was last put right.
     @State private var lastBlankRepair = Date.distantPast
@@ -258,7 +260,11 @@ private struct ChatConversationContent: View, Equatable {
                     .id(Self.bottomAnchor)
             }
             .scrollTargetLayout()
+            .coordinateSpace(.named(ReadingPlace.content))
         }
+        .environment(\.readingPlace, readingPlace)
+        .onAppear { readingPlace.moved = { followReading($0) } }
+        .onChange(of: MessageSpeaker.shared.speakingText == nil) { _, ended in if ended { readingEnded() } }
         // Margins, not padding: the initial bottom positioning aligns the scroll target layout's
         // frame with the viewport, so padding around it became a horizontal offset that ate the
         // left margin until the first scroll.
@@ -291,7 +297,7 @@ private struct ChatConversationContent: View, Equatable {
             // composer moved the end: a pinned chat goes back to it.
             guard ChatScroll.shouldFollow(pinned: pinnedToEnd, geometry: new), !scrollState.followScheduled else { return }
             scrollState.followScheduled = true
-            scrollToBottom(animated: false)
+            scrollToBottom(animated: false, onlyIfPinned: true)
         }
         .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { visible in
             // A lazy stack can settle on a stretch it hasn't drawn yet (a jump while rows were
@@ -316,7 +322,11 @@ private struct ChatConversationContent: View, Equatable {
         .onChange(of: facts.thinking, initial: true) { applyThinking() }
         .onScrollPhaseChange { old, new, context in
             // Only the user's own drags pin or unpin; programmatic scrolls don't.
-            if new == .interacting { pinnedToEnd = false }
+            scrollState.userScrolls = new == .interacting || new == .decelerating
+            if new == .interacting {
+                pinnedToEnd = false
+                scrollState.letGoOfReading()
+            }
             if new == .idle, old == .interacting || old == .decelerating {
                 pinnedToEnd = ChatScroll.isPinned(afterUserScrollTo: Self.chatGeometry(context.geometry))
             }
@@ -331,6 +341,7 @@ private struct ChatConversationContent: View, Equatable {
             if case .userText(let message)? = items.last, message.isPending,
                !queue.contains(where: { $0.localId == message.localId }) {
                 pinnedToEnd = true
+                scrollState.letGoOfReading()
                 scrollToBottom()
             }
         }
@@ -341,6 +352,7 @@ private struct ChatConversationContent: View, Equatable {
                 Button {
                     AppHaptics.light()
                     pinnedToEnd = true
+                    scrollState.letGoOfReading()
                     scrollToBottom()
                 } label: {
                     Image(systemName: "arrow.down")
@@ -657,6 +669,7 @@ private struct ChatConversationContent: View, Equatable {
     /// Goes to an item of the conversation, opening the line it's folded in.
     private func reveal(_ itemId: String) {
         pinnedToEnd = false
+        scrollState.letGoOfReading()
         let rows = chatRows(working: facts.working)
         guard let row = ChatRow.rowId(showing: itemId, in: rows) else { return }
         revealed = itemId
@@ -734,6 +747,7 @@ private struct ChatConversationContent: View, Equatable {
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
         pinnedToEnd = false
+        scrollState.letGoOfReading()
         revealed = items.first { item in
             switch item {
             case .userText(let said): said.seq == request.seq
@@ -796,10 +810,45 @@ private struct ChatConversationContent: View, Equatable {
                                                              limit: windowLimit, keeping: windowStart).first?.id
     }
 
-    private func scrollToBottom(animated: Bool = true) {
+    /// The sentence being read aloud goes on: the conversation follows it, moving only when it's out of sight. Whoever
+    /// scrolls somewhere else is left there until what's read is in sight again.
+    private func followReading(_ spot: ReadingPlace.Spot) {
+        let speaker = MessageSpeaker.shared
+        let sentence = ChatScrollState.SentenceRead(message: speaker.speakingText, number: spot.sentence)
+        // The same one, moved by what changed above it.
+        guard sentence != scrollState.sentenceRead else { return }
+        // A reading that starts takes along who asked for it or who is at the end, not a reader up in the history.
+        if scrollState.sentenceRead == nil { scrollState.followsReading = pinnedToEnd || speaker.queue.current?.picked == true }
+        scrollState.sentenceRead = sentence
+        guard !finding, selected == nil, !scrollState.userScrolls, let geometry = scrollState.geometry else { return }
+        guard let target = ChatScroll.target(showing: spot.top, to: spot.bottom, in: geometry) else {
+            scrollState.followsReading = true
+            return
+        }
+        guard scrollState.followsReading else { return }
+        if pinnedToEnd {
+            pinnedToEnd = false
+            scrollState.returnsToEnd = true
+        }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.5)) { scrollPosition.scrollTo(y: target) }
+    }
+
+    /// Everything was read: who was at the end goes back to it. Not when it was stopped halfway.
+    private func readingEnded() {
+        if scrollState.returnsToEnd, let last = scrollState.sentenceRead, let message = last.message,
+           last.number == SpokenText.sentences(markdown: message).count - 1 {
+            pinnedToEnd = true
+            scrollToBottom()
+        }
+        scrollState.returnsToEnd = false
+        scrollState.sentenceRead = nil
+    }
+
+    private func scrollToBottom(animated: Bool = true, onlyIfPinned: Bool = false) {
         Task { @MainActor in
             await Task.yield()
             defer { scrollState.followScheduled = false }
+            if onlyIfPinned, !pinnedToEnd { return }
             // A chat that fits on screen already rests on its end (bottom-anchored); an id-anchored
             // scroll would push the last message under the composer.
             if scrollState.geometry?.fitsOnScreen == true { return }
@@ -1464,6 +1513,24 @@ final class ChatScrollState {
     /// frame of a scroll.
     var rowHeights: [String: CGFloat] = [:]
     var followScheduled = false
+    /// A finger on it, or still gliding from one.
+    var userScrolls = false
+
+    struct SentenceRead: Equatable {
+        let message: String?
+        let number: Int
+    }
+
+    /// The last sentence read aloud here (`followReading`).
+    var sentenceRead: SentenceRead?
+    var followsReading = false
+    /// The reading took the conversation away from its end.
+    var returnsToEnd = false
+
+    func letGoOfReading() {
+        followsReading = false
+        returnsToEnd = false
+    }
 }
 
 /// One conversation of the account receives the walkie-talkie; choosing another moves it there.
