@@ -46,12 +46,15 @@ struct WorkRow: View {
                     case .toolCall(let tool): ToolCallCard(tool: tool, sessionId: sessionId)
                     case .agentText(let thought):
                         // Put away in Settings: here it's read without one more touch.
-                        Text(thought.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                            .font(.subheadline)
-                            .italic()
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .padding(.vertical, 3)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            StepIcon(systemName: "brain")
+                            Text(thought.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                                .font(.subheadline)
+                                .italic()
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 3)
                     default: ChatItemView(item: step, sessionId: sessionId, tail: false)
                     }
                 }

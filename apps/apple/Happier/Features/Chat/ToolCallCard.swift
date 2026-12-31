@@ -80,6 +80,7 @@ struct ToolCallCard: View {
                 withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    StepIcon(systemName: ToolRendering.icon(tool))
                     Text(ToolRendering.words(tool))
                         .font(.subheadline)
                         .foregroundStyle(.primary.opacity(0.85))
@@ -117,7 +118,7 @@ struct ToolCallCard: View {
                     withAnimation(.smooth) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: ToolPresentation.icon(for: tool))
+                        Image(systemName: ToolRendering.icon(tool))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(width: 22)
@@ -465,36 +466,21 @@ private struct QuestionForm: View {
     }
 }
 
-enum ToolPresentation {
-    /// By the tool's canonical name (`ToolRendering`), so every agent's shell reads as Terminal.
-    static func icon(for tool: ToolCall) -> String {
-        let name = ToolRendering.canonicalName(tool)
-        return name.hasPrefix("mcp__") ? "puzzlepiece.extension" : icon(name)
+/// What a step did, in front of its words; every one as wide, so the words line up.
+struct StepIcon: View {
+    let systemName: String
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(width: 20)
+            .accessibilityHidden(true)
     }
+}
 
+enum ToolPresentation {
     static func name(for tool: ToolCall) -> String {
         ToolRendering.mcpTitle(tool.name) ?? name(ToolRendering.canonicalName(tool))
-    }
-
-    static func icon(_ name: String) -> String {
-        switch name.lowercased() {
-        case "patch", "diff": "pencil"
-        case "delete": "trash"
-        case "codesearch": "magnifyingglass"
-        case "subagent": "person.2"
-        case "reasoning": "brain"
-        case "todoread": "checklist"
-        case "bash", "shell", "exec", "terminal", "execute": "terminal"
-        case "read", "view", "notebookread": "doc.text"
-        case "edit", "multiedit", "write", "file-edit", "notebookedit", "apply_patch": "pencil"
-        case "grep", "glob", "search", "ls", "find": "magnifyingglass"
-        case "webfetch", "websearch", "fetch": "globe"
-        case "task", "agent": "person.2"
-        case "todowrite", "todo": "checklist"
-        case "askuserquestion", "ask_user_question": "questionmark.bubble"
-        case "exitplanmode", "exit_plan_mode": "list.bullet.clipboard"
-        default: "wrench.and.screwdriver"
-        }
     }
 
     static func name(_ name: String) -> String {
