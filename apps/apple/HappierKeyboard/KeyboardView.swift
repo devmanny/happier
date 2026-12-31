@@ -2,244 +2,266 @@ import HappierKit
 import SwiftUI
 import UIKit
 
+/// Three low floors: a little screen (or, once there's text, quick changes to it), the main key, and
+/// the keys you still need. The main key follows the text: dictate or ask the AI while there's none,
+/// and only the AI once there is. Nothing here sends a message: that's the app's own key, or return.
 struct KeyboardView: View {
     let model: KeyboardModel
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let top: CGFloat = 46
+    private static let main: CGFloat = 44
+    fileprivate static let low: CGFloat = 40
+    private static let gap: CGFloat = 7
+    private static let margin: CGFloat = 8
+    /// The same in every state, so the app above never moves.
+    static let height = margin + top + gap + main + gap + low + margin
+
+    private static let mainShape = RoundedRectangle(cornerRadius: 17, style: .continuous)
 
     var body: some View {
+        VStack(spacing: Self.gap) {
+            if model.face == .noAccess {
+                SunkenScreen {
+                    Text("Turn on Allow Full Access in Settings › General › Keyboard › Keyboards › Happier, so the keyboard can type what the app hears.")
+                        .font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+                        .minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: Self.top + Self.gap + Self.main)
+            } else {
+                firstFloor.frame(height: Self.top)
+                mainFloor.frame(height: Self.main)
+            }
+            lowFloor.frame(height: Self.low)
+                .opacity(model.trackpad ? 0.25 : 1)
+        }
+        .padding(Self.margin)
         // The width comes from UIKit's layout: a GeometryReader has no size of its own, and the
-        // floating keyboard, which sizes itself, collapsed to it.
-        keys(width: model.width)
+        // iPad's floating keyboard, which sizes itself, collapsed to it.
+        .frame(width: model.width)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.28), value: model.face)
+        .animation(.easeOut(duration: 0.15), value: model.trackpad)
     }
 
-    /// The layout for a keyboard `width` points wide: the iPad's floating keyboard is about 320,
-    /// narrower than a phone's, so the space bar and the side keys shrink to fit.
-    private func keys(width: CGFloat) -> some View {
-        let layout = Self.layout(width: width)
-        return VStack(spacing: 6) {
-            // One height whatever it says, nothing included: the keys mustn't move under the finger
-            // when a take starts or as its words arrive.
-            ZStack { Color.clear; caption }
-                .frame(height: 36)
+    // MARK: The first floor
+
+    @ViewBuilder private var firstFloor: some View {
+        if let notice = model.notice {
+            SunkenScreen {
+                Text(notice).font(.system(size: 13, weight: .medium)).foregroundStyle(.red)
+                    .lineLimit(2).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onTapGesture(perform: model.dismissNotice)
+            .transition(.opacity)
+        } else {
+            switch model.face {
+            case .noAccess:
+                EmptyView()
+            case .start:
+                SunkenScreen {
+                    HStack(spacing: 12) {
+                        hint(model.microphoneOn ? "Tap and talk" : "Happier opens once to turn on the mic")
+                        if model.microphoneOn { VoiceDots(mode: .still) }
+                    }
+                }
+                .transition(.opacity)
+            case .dictating:
+                SunkenScreen { HeardVoice(model: model) }.transition(.opacity)
+            case .asking:
+                SunkenScreen { asked }.transition(.opacity)
+            case .writing:
+                SunkenScreen { VoiceDots(mode: .writing) }
+                    .accessibilityElement()
+                    .accessibilityLabel(Text("Writing your message"))
+                    .transition(.opacity)
+            case .dictated, .written:
+                changes.transition(.opacity)
+            }
+        }
+    }
+
+    /// What the AI is being told: it doesn't go in the field, so here is where you see you're heard.
+    private var asked: some View {
+        VStack(spacing: 3) {
+            let heard = model.status?.text ?? ""
+            Text(heard.isEmpty ? String(localized: model.hasDraft ? "Say what to change" : "Say what to tell them") : heard)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(heard.isEmpty ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HeardVoice(model: model).frame(height: 19)
+        }
+    }
+
+    private func hint(_ text: LocalizedStringKey) -> some View {
+        Text(text).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+            .lineLimit(1).minimumScaleFactor(0.75).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Changes one tap away. Rewrite leads while the text is still as it was dictated.
+    private var changes: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: Self.gap) {
+                change("Rewrite", nil, leads: model.face == .dictated)
+                change("Simpler", "Make it simpler")
+                change("Shorter", "Make it shorter")
+                change("In English", "Write it in English")
+            }
+            .frame(minWidth: model.width - 2 * Self.margin)
+            .frame(maxHeight: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        // To the keyboard's edges, so nothing is cut short of them.
+        .contentMargins(.horizontal, Self.margin, for: .scrollContent)
+        .padding(.horizontal, -Self.margin)
+    }
+
+    private func change(_ title: LocalizedStringKey, _ change: String?, leads: Bool = false) -> some View {
+        Button { model.rewrite(change) } label: {
+            Text(title)
+                .font(.system(size: 14.5, weight: leads ? .semibold : .medium))
+                .foregroundStyle(leads ? (scheme == .dark ? Color.black : .white) : .primary)
+                .fixedSize()
                 .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .glassKey(Capsule(), leads ? .contrast : .plain)
+        }
+        .buttonStyle(KeyPress())
+    }
 
-            // The mic in the middle; Write on its left; delete over return on the right, centered on
-            // the mic; space under the mic.
-            Grid(horizontalSpacing: Self.spacing, verticalSpacing: 10) {
-                GridRow {
-                    VStack(spacing: 8) {
-                        if model.needsGlobe, let controller = model.globeTarget {
-                            GlobeKey(controller: controller).frame(height: 44)
-                        }
-                        if model.hasFullAccess {
-                            WriteKey(listening: model.listeningToMessage,
-                                     working: model.writing || (model.waiting && model.tapped == .message),
-                                     action: model.messageTapped)
-                                // As tall as delete and return together, or as one key under the globe.
-                                .frame(height: model.needsGlobe ? 44 : 96)
-                                .disabled(model.writing || (model.listening && !model.listeningToMessage))
-                        }
+    // MARK: The main floor
+
+    @ViewBuilder private var mainFloor: some View {
+        HStack(spacing: Self.gap) {
+            switch model.face {
+            case .noAccess:
+                EmptyView()
+            case .start:
+                mainKey("Dictate", .accent, action: model.dictate) { symbol("mic.fill") }
+                mainKey("AI", .plain, action: model.ask) { HappierMarkIcon() }
+                    .accessibilityLabel(Text("Tell the AI what to write"))
+            case .dictating, .asking:
+                mainKey("Done", .accent, action: model.done) { symbol("checkmark", weight: .bold) }
+            case .writing:
+                Text("Writing it your way").font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .glassKey(Self.mainShape)
+                    .opacity(0.65)
+            case .dictated, .written:
+                if model.canUndo {
+                    Button(action: model.undo) {
+                        symbol("arrow.uturn.backward").frame(width: 52).frame(maxHeight: .infinity).glassKey(Self.mainShape)
                     }
-                    .frame(width: layout.side)
+                    .buttonStyle(KeyPress())
+                    .accessibilityLabel(Text("Undo"))
+                }
+                mainKey("Tell it what to change", .accent, action: model.ask) { symbol("mic.fill") }
+            }
+        }
+        .transition(.opacity)
+    }
 
-                    if model.hasFullAccess {
-                        MicButton(listening: model.listening && !model.listeningToMessage,
-                                  waiting: model.waiting && model.tapped == nil, action: model.micTapped)
-                            .disabled(model.writing || model.listeningToMessage)
-                            .opacity(model.writing || model.listeningToMessage ? 0.35 : 1)
+    private func symbol(_ name: String, weight: Font.Weight = .medium) -> some View {
+        Image(systemName: name).font(.system(size: 17, weight: weight))
+    }
+
+    private func mainKey(_ title: LocalizedStringKey, _ material: KeyMaterial, action: @escaping () -> Void,
+                         @ViewBuilder icon: () -> some View) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                if model.waiting { ProgressView().tint(material == .accent ? .white : nil).controlSize(.small) } else { icon() }
+                Text(title).font(.system(size: 16.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(material == .accent ? Color.white : .primary)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .glassKey(Self.mainShape, material)
+        }
+        .buttonStyle(KeyPress())
+        .disabled(model.waiting)
+    }
+
+    // MARK: The low floor
+
+    private var lowFloor: some View {
+        HStack(spacing: Self.gap) {
+            if model.needsGlobe, let controller = model.globeTarget {
+                Color.clear.frame(width: 44).glassKey().overlay { GlobeKey(controller: controller) }
+            }
+            if model.microphoneOn, model.face != .dictating, model.face != .asking {
+                roundKey("mic.slash", "Turn off microphone", action: model.turnMicrophoneOff)
+            }
+            SpaceKey(model: model)
+            DeleteKey(model: model)
+            Button(action: model.newline) {
+                Group {
+                    if let title = model.returnTitle {
+                        Text(title).font(.system(size: 14.5, weight: .medium)).fixedSize().padding(.horizontal, 14)
                     } else {
-                        Text("Turn on Allow Full Access in Settings › General › Keyboard › Keyboards › Happier, so the keyboard can type what the app hears.")
-                            .font(.footnote)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 240)
+                        Image(systemName: "return").font(.system(size: 16, weight: .medium)).frame(width: 44)
                     }
-
-                    VStack(spacing: 8) {
-                        RepeatingKey(systemImage: "delete.left", accessibility: "Delete", action: model.deleteBackward)
-                            .frame(height: 44)
-                        Key(title: model.returnTitle, action: model.newline)
-                            .frame(height: 44)
-                    }
-                    .frame(width: layout.side)
                 }
-                GridRow {
-                    if model.microphoneOn, !model.listening, !model.writing {
-                        Key(systemImage: "mic.slash", accessibility: "Turn off microphone", action: model.turnMicrophoneOff)
-                            .frame(width: layout.side, height: 44)
-                    } else {
-                        Color.clear.frame(width: layout.side, height: 1)
-                    }
-                    SpaceKey(model: model)
-                        .frame(width: layout.space, height: 44)
-                    Color.clear.frame(width: layout.side, height: 1)
-                }
+                .frame(maxHeight: .infinity)
+                .glassKey()
             }
-            .frame(maxWidth: .infinity)
-            .opacity(model.trackpad ? 0.25 : 1)
-            .animation(.easeOut(duration: 0.15), value: model.trackpad)
-        }
-        .padding(.top, 4)
-        .padding(.bottom, 8)
-    }
-
-    private static let spacing: CGFloat = 14
-    private static let micWidth: CGFloat = 84
-
-    /// The side columns (84 at most, never under 56) and the space bar (190 at most, at least as
-    /// wide as the mic) for a keyboard `width` points wide, margins included.
-    static func layout(width: CGFloat) -> (side: CGFloat, space: CGFloat) {
-        let available = max(width - 16, 0) - 2 * spacing
-        let side = min(84, max(56, (available - micWidth) / 2))
-        let space = min(190, max(micWidth, available - 2 * side))
-        return (side, space)
-    }
-
-    /// Only what needs saying: why the microphone can't start, or what the first tap does. The
-    /// words being heard go straight into the text field (shown here too, they piled up and
-    /// didn't follow deletes). A message's don't: here is where you see it's hearing you.
-    @ViewBuilder private var caption: some View {
-        let status = model.status
-        if model.writing {
-            Text("Writing your message…").font(.footnote).foregroundStyle(.secondary)
-        } else if model.listeningToMessage {
-            // About what fits on two lines.
-            let heard = KeyboardTyping.latestWords(of: status?.text ?? "", limit: Int(model.width / 3.7))
-            Text(heard.isEmpty ? String(localized: "Say what to tell them. Tap again and it's written for you.") : heard)
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-        } else if let error = status?.error, !model.listening {
-            Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
-        } else if model.hasFullAccess, !model.microphoneOn, !model.listening {
-            Text("The first time, Happier opens to turn on the microphone. Come back with ◀ and it starts listening.")
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
-                .minimumScaleFactor(0.8)
+            .buttonStyle(KeyPress())
+            .accessibilityLabel(Text(model.returnTitle ?? String(localized: "return")))
         }
     }
-}
 
-private struct MicButton: View {
-    let listening: Bool
-    let waiting: Bool
-    let action: () -> Void
-
-    var body: some View {
+    private func roundKey(_ symbol: String, _ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(listening ? Color.red : Color.accentColor)
-                    .frame(width: 84, height: 84)
-                    .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-                if waiting {
-                    ProgressView().tint(.white)
-                } else {
-                    Image(systemName: listening ? "stop.fill" : "mic.fill")
-                        .font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .symbolEffect(.pulse, isActive: listening)
-                }
-            }
+            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 44).frame(maxHeight: .infinity).glassKey()
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(listening ? Text("Stop dictating") : Text("Dictate"))
+        .buttonStyle(KeyPress())
+        .accessibilityLabel(Text(label))
     }
 }
 
-/// Write: say what to tell someone ("tell him I'll be late") and the message is written for you.
-private struct WriteKey: View {
-    let listening: Bool
-    let working: Bool
-    let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
+/// The voice in the dots. On its own, so only it is drawn again with each new level.
+private struct HeardVoice: View {
+    let model: KeyboardModel
 
-    var body: some View {
-        Button(action: action) {
-            KeyFace(fill: listening ? .red : nil) {
-                if working {
-                    ProgressView()
-                } else {
-                    ViewThatFits(in: .vertical) {
-                        VStack(spacing: 6) {
-                            icon.font(.system(size: 24, weight: .medium))
-                            title
-                        }
-                        HStack(spacing: 4) {
-                            icon.font(.system(size: 15, weight: .medium))
-                            title
-                        }
-                    }
-                    .foregroundStyle(listening ? Color.white : isEnabled ? Color.accentColor : Color.secondary)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(listening ? Text("Write the message") : Text("Say what to write"))
-    }
-
-    private var icon: some View {
-        Image(systemName: listening ? "stop.fill" : "wand.and.sparkles")
-            .symbolEffect(.pulse, isActive: listening)
-    }
-
-    private var title: some View {
-        Text(listening ? "Done" : "Write").font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
-    }
+    var body: some View { VoiceDots(mode: .voice(model.levels)) }
 }
 
-private struct Key: View {
-    var title: String?
-    var systemImage: String?
-    var accessibility: LocalizedStringKey?
-    let action: () -> Void
+/// Delete: a letter on a tap; held, a word at a time, faster and faster.
+private struct DeleteKey: View {
+    let model: KeyboardModel
+    @State private var holding: Task<Void, Never>?
 
     var body: some View {
-        Button(action: action) {
-            KeyFace {
-                if let systemImage {
-                    Image(systemName: systemImage).font(.system(size: 18))
-                } else if let title {
-                    Text(title).font(.system(size: 16))
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibility.map { Text($0) } ?? Text(title ?? ""))
-    }
-}
-
-/// Delete: once on tap, then repeating while held.
-private struct RepeatingKey: View {
-    let systemImage: String
-    let accessibility: LocalizedStringKey
-    let action: () -> Void
-    @State private var repeating: Task<Void, Never>?
-
-    var body: some View {
-        KeyFace { Image(systemName: systemImage).font(.system(size: 18)) }
+        Image(systemName: "delete.left")
+            .font(.system(size: 16, weight: .medium))
+            .frame(width: 44)
+            .frame(maxHeight: .infinity)
+            .glassKey()
+            .brightness(holding == nil ? 0 : 0.07)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    guard repeating == nil else { return }
-                    action()
-                    repeating = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(450))
-                        while !Task.isCancelled {
-                            action()
-                            try? await Task.sleep(for: .milliseconds(90))
+                    guard holding == nil else { return }
+                    model.deleteBackward()
+                    holding = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        var pause = 170.0
+                        while !Task.isCancelled, model.deleteWord() {
+                            try? await Task.sleep(for: .milliseconds(Int(pause)))
+                            pause = max(pause * 0.86, 45)
                         }
                     }
                 }
                 .onEnded { _ in
-                    repeating?.cancel()
-                    repeating = nil
+                    holding?.cancel()
+                    holding = nil
+                    model.deleteReleased()
                 })
-            .accessibilityLabel(Text(accessibility))
+            .accessibilityLabel(Text("Delete"))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { action() }
+            .accessibilityAction { model.deleteBackward() }
     }
 }
 
@@ -258,8 +280,12 @@ private struct SpaceKey: View {
     private static let lineStep: CGFloat = 22
 
     var body: some View {
-        KeyFace { Text("space").font(.system(size: 16)) }
-            .opacity(model.trackpad ? 0 : 1)
+        Text("space")
+            .font(.system(size: 14.5, weight: .medium))
+            .foregroundStyle(.primary.opacity(0.75))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .glassKey()
+            .brightness(touching && !model.trackpad ? 0.07 : 0)
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
                     finger = value.location
@@ -306,20 +332,6 @@ private struct SpaceKey: View {
     }
 }
 
-private struct KeyFace<Content: View>: View {
-    var fill: Color?
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        content
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(fill ?? Color(uiColor: .systemBackground).opacity(0.9), in: .rect(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
-            .contentShape(.rect)
-    }
-}
-
 /// The globe: a tap goes to the next keyboard, a hold lists them (the system's own handling, which
 /// needs a UIKit control).
 private struct GlobeKey: UIViewRepresentable {
@@ -327,10 +339,8 @@ private struct GlobeKey: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIButton {
         var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18))
+        configuration.image = UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
         configuration.baseForegroundColor = .label
-        configuration.background.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.9)
-        configuration.background.cornerRadius = 8
         let button = UIButton(configuration: configuration)
         button.accessibilityLabel = String(localized: "Next keyboard")
         button.addTarget(controller, action: #selector(UIInputViewController.handleInputModeList(from:with:)), for: .allTouchEvents)

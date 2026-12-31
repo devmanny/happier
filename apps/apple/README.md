@@ -77,13 +77,22 @@ bar, where the panel's own button sits alone.
 
 ## Dictation keyboard (iPhone, iPad)
 
-`HappierKeyboard` is a keyboard extension with a microphone button: the words appear in any app's
-text field as Whisper hears them. Delete and return sit to the right of the microphone, space below
-it; holding space turns the keyboard into a trackpad that moves the cursor sideways and up or down
-(`KeyboardCursor`; a keyboard can't see the field's layout, so lines in a long paragraph are
-estimated from the screen width). The globe shows only where the system doesn't draw one. Add it in
-Settings › General › Keyboard › Keyboards and turn on **Allow Full Access** (the App Group, where
-the app leaves what it hears, needs it).
+`HappierKeyboard` is a keyboard extension for talking into any app's text field, three low floors
+high (`KeyboardView`). While the field has nothing of the keyboard's, its main keys are **Dictate**,
+which types your words as Whisper hears them, and **AI**, which writes a message from what you tell it.
+Once there's text, only the AI goes on: tell it what to change, or tap Rewrite, Simpler, Shorter or In
+English, as many times as you want, and undo goes back a version. The keyboard never sends: that's the
+app's own key, or return.
+
+Delete takes a letter; held, a word at a time, faster and faster. Holding space turns the keyboard into
+a trackpad that moves the cursor sideways and up or down (`KeyboardCursor`; a keyboard can't see the
+field's layout, so lines in a long paragraph are estimated from the screen width). The globe shows only
+where the system doesn't draw one. Add it in Settings › General › Keyboard › Keyboards and turn on
+**Allow Full Access** (the App Group, where the app leaves what it hears, needs it).
+
+The keys are drawn as glass (`KeyboardGlass.swift`): neutral grays, one blue, the light on the edge. The
+dots are the Happier mark's: they move with the voice (`DictationKeyboard.Channel.publish(level:)`, a
+column every 80 ms) and a light crosses them while a Mac writes.
 
 A keyboard can't use the microphone or hold a Whisper model, so the app does the listening. The
 first tap opens Happier (`happier-native://keyboard-dictation`), which only turns the microphone on
@@ -99,17 +108,16 @@ keyboard closes (another keyboard, another app) or Happier comes to the front; w
 the keyboard closed isn't typed. A take left recording would keep Whisper working and hold the
 audio, so reading a message aloud wouldn't start.
 
-**Write**, left of the microphone, has a message written from what you say: "tell him I'll be late"
-is typed as the message to him, in your style and in the language you ask for. Its take
-(`TakeKind.message`) types nothing while you talk; the keyboard shows what it hears above the keys.
-When you tap **Done** the app sends the words to a Mac (`HappierStore.composeMessage`,
-`daemon.message.compose` in [`docs/protocol.md`](../../docs/protocol.md)), trying each one online
-until one writes it, and keeps the relay connection in the background from the first such take until
-the microphone turns off. The message is typed once, whole, for you to read and send; where the
-field's return key sends instead of starting a line, it goes on one line. If no Mac could write it,
-your own words are typed, with the reason above the keys. Closing the keyboard meanwhile drops it: on
-return the field may be another conversation's. It can't see the conversation: iOS shows a keyboard
-only the text of the field it types in.
+What's said to the AI (`TakeKind.ask`) types nothing while you talk: the last of it shows above the
+keys. On **Done** the app has a Mac write it (`HappierStore.composeMessage`, `daemon.message.compose` in
+[`docs/protocol.md`](../../docs/protocol.md)), trying each one online until one does, and keeps the relay
+connection in the background from then until the microphone turns off. `KeyboardDraft` holds the text
+the keyboard put in the field: it finds it there, edits made by hand included, puts each new version in
+its place, and lets go of it once it's sent, deleted, or the keyboard is in another field. If no Mac
+could write, the field stays as it was and the reason shows for a few seconds. Closing the keyboard
+meanwhile drops it: on return the field may be another conversation's. Where the field's return key
+sends instead of starting a line, a message goes on one line. The AI can't see the conversation: iOS
+shows a keyboard only the text of the field it types in.
 
 The two sides talk through `HappierKit/Keyboard/DictationKeyboard.swift`: the app writes
 `status.json` and the keyboard `command.json` in the App Group's `DictationKeyboard/` folder, each

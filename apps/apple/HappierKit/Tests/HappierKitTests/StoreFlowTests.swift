@@ -228,12 +228,22 @@ private let window = UUID()
 
         // Alpha's CLI predates it: the next Mac writes it.
         relay.composeAnswers = ["m2": ["v": 1, "ok": true, "text": "voy a llegar tarde"]]
-        #expect(await store.composeMessage(from: "dile que voy tarde") == .written("voy a llegar tarde"))
+        #expect(await store.composeMessage(.init(text: "dile que voy tarde")) == .written("voy a llegar tarde"))
         #expect(relay.log.values == ["compose m1: dile que voy tarde", "compose m2: dile que voy tarde"])
 
         // Alpha answers, but its Claude is signed out.
         relay.composeAnswers["m1"] = ["v": 1, "ok": false, "errorCode": "compose_failed", "error": "Not logged in"]
-        #expect(await store.composeMessage(from: "dile que sí") == .written("voy a llegar tarde"))
+        #expect(await store.composeMessage(.init(text: "dile que sí")) == .written("voy a llegar tarde"))
+    }
+
+    @Test func aChangeGoesWithTheMessageItIsAboutAndWhatItWasBefore() async throws {
+        let relay = Relay()
+        relay.servesMachineList = true
+        relay.composeAnswers = ["m1": ["v": 1, "ok": true, "text": "llego tarde"]]
+        let store = relay.store()
+        await store.refreshMachines()
+        _ = await store.composeMessage(.init(text: "voy a llegar tarde", earlier: ["dile que voy tarde"]), change: "más simple")
+        #expect(relay.composeRequests == [["v": 1, "draft": "voy a llegar tarde", "change": "más simple", "earlier": ["dile que voy tarde"]]])
     }
 
     @Test func aMessageNobodyCouldWriteSaysWhy() async throws {
@@ -241,14 +251,14 @@ private let window = UUID()
         relay.servesMachineList = true
         let store = relay.store()
         await store.refreshMachines()
-        #expect(await store.composeMessage(from: "dile que sí") == .notWritten(.outdated))
+        #expect(await store.composeMessage(.init(text: "dile que sí")) == .notWritten(.outdated))
         relay.composeAnswers["m1"] = ["v": 1, "ok": false, "errorCode": "compose_failed", "error": "Not logged in"]
-        #expect(await store.composeMessage(from: "dile que sí") == .notWritten(.failed))
+        #expect(await store.composeMessage(.init(text: "dile que sí")) == .notWritten(.failed))
 
         let off = Relay()
         off.servesMachineList = true
         off.machinesOnline = false
-        #expect(await off.store().composeMessage(from: "dile que sí") == .notWritten(.noMac))
+        #expect(await off.store().composeMessage(.init(text: "dile que sí")) == .notWritten(.noMac))
     }
 
     // MARK: Message search
@@ -1026,7 +1036,7 @@ private final class Relay: @unchecked Sendable {
                          writtenMetadata: JSONValue?.none, supportsAgentIdentity: false, pendingRows: [JSONValue](),
                          machinesWithSearchOn: Set<String>(), machinesOnline: true, switchRequests: [JSONValue](),
                          servesMachineList: false, terminalResponse: JSONValue?.none, agentReply: JSONValue?.none,
-                         transitionResult: ["type": "accepted"] as JSONValue, machineModels: JSONValue?.none, composeAnswers: [String: JSONValue](),
+                         transitionResult: ["type": "accepted"] as JSONValue, machineModels: JSONValue?.none, composeAnswers: [String: JSONValue](), composeRequests: [JSONValue](),
                          terminalLaunch: JSONValue?.none)
 
     var sessionRows: [JSONValue] {
@@ -1063,6 +1073,7 @@ private final class Relay: @unchecked Sendable {
     }
     /// The models m1's daemon lists for an agent (`capabilities.invoke` → `probeModels`); nil: its
     /// probe timed out, as when it can't reach the provider.
+    var composeRequests: [JSONValue] { lock.withLock { state.composeRequests } }
     /// What each machine answers to `daemon.message.compose`; the others' CLIs predate it.
     var composeAnswers: [String: JSONValue] {
         get { lock.withLock { state.composeAnswers } }
@@ -1140,7 +1151,8 @@ private final class Relay: @unchecked Sendable {
             let machine = String(method[..<separator])
             switch method[method.index(after: separator)...] {
             case "daemon.message.compose":
-                log.add("compose \(machine): \(payload["params"]?["dictation"]?.stringValue ?? "-")")
+                log.add("compose \(machine): \(payload["params"]?["draft"]?.stringValue ?? "-")")
+                lock.withLock { state.composeRequests.append(payload["params"] ?? .null) }
                 guard let answer = lock.withLock({ state.composeAnswers[machine] }) else {
                     return [["ok": false, "error": "RPC method not available", "errorCode": "RPC_METHOD_NOT_AVAILABLE"]]
                 }

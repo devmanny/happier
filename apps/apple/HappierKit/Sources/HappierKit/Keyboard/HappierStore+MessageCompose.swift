@@ -1,7 +1,8 @@
 import Foundation
 
-/// A message written from what the user dictated ("tell him I'll be late"), by a Mac's daemon
-/// (`daemon.message.compose`): it knows how the user writes. Nothing is sent to anyone.
+/// A message written by a Mac's daemon (`daemon.message.compose`), which knows how the user writes:
+/// from what they dictated ("tell him I'll be late"), or changing one already written ("simpler").
+/// Nothing is sent to anyone.
 public enum ComposedMessage: Equatable, Sendable {
     public enum Failure: Equatable, Sendable {
         /// This device can't reach the relay.
@@ -26,7 +27,12 @@ extension HappierStore {
 
     /// Asks the online machines in turn until one writes it: one may run an older CLI, or have its
     /// Claude signed out.
-    public func composeMessage(from dictation: String) async -> ComposedMessage {
+    public func composeMessage(_ draft: DictationKeyboard.Draft, change: String? = nil) async -> ComposedMessage {
+        var request: [String: JSONValue] = ["v": 1, "draft": .string(draft.text)]
+        if let change {
+            request["change"] = .string(change)
+            request["earlier"] = .array(draft.earlier.map(JSONValue.string))
+        }
         do {
             // Asked from the background, the connection may still be coming back.
             try await waitForRelay(timeout: .seconds(10))
@@ -45,7 +51,7 @@ extension HappierStore {
         for machine in online {
             do {
                 let answer = try await machineRPC(machine.id, method: Self.messageComposeMethod,
-                                                  params: ["v": 1, "dictation": .string(dictation)], timeout: Self.messageComposeTimeout)
+                                                  params: .object(request), timeout: Self.messageComposeTimeout)
                 if answer["ok"]?.boolValue == true, let text = answer["text"]?.stringValue, !text.isEmpty { return .written(text) }
                 logBackground(RPCError(message: answer["error"]?.stringValue ?? "unreadable answer", code: answer["errorCode"]?.stringValue),
                               "message compose on a machine")
