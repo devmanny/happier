@@ -145,6 +145,29 @@ import Testing
         #expect(!status.isListening(at: now))
     }
 
+    @Test func writingAMessageIsNotListeningAndNeedsALiveApp() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var status = DictationKeyboard.Status(phase: .writing, take: 3, kind: .ask, standbyUntil: now.addingTimeInterval(120), heartbeat: now)
+        #expect(status.isWriting(at: now))
+        #expect(!status.isListening(at: now))
+        #expect(status.microphoneOn(at: now))
+        // The app was killed meanwhile: the keys must not wait for it for ever.
+        status.heartbeat = now.addingTimeInterval(-60)
+        #expect(!status.isWriting(at: now))
+    }
+
+    @Test func aStatusLeftByAnEarlierVersionKeepsItsTakeCount() throws {
+        // The app goes on counting from it after an update; starting over, the keyboard would take
+        // every new take for one it already typed.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "keyboard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let channel = DictationKeyboard.Channel(directory: folder)
+        let saved = #"{"phase":"ready","take":57,"text":"hola","final":true,"heartbeat":757382400}"#
+        try Data(saved.utf8).write(to: folder.appending(path: "status.json"))
+        #expect(channel.readStatus()?.take == 57)
+        #expect(channel.readStatus()?.kind == nil)
+    }
+
     @Test func statusAndCommandsCrossTheSharedFolder() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "keyboard-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -157,6 +180,12 @@ import Testing
         app.publish(status)
         #expect(keyboard.readStatus() == status)
         #expect(!DictationKeyboard.Command(action: .start, sent: .now.addingTimeInterval(-30)).isFresh())
+        let change = DictationKeyboard.Command(action: .rewrite, draft: .init(text: "voy tarde", earlier: ["dile"]), change: "Shorter")
+        keyboard.send(change)
+        #expect(app.readCommand() == change)
+        #expect(keyboard.readLevel() == nil)
+        app.publish(level: 0.42)
+        #expect(keyboard.readLevel() == 0.42)
     }
 }
 
@@ -255,6 +284,179 @@ import Testing
         #expect(typing.edit(for: status(9, "nuevo"), before: "hola") == .init(delete: 0, insert: " nuevo"))
     }
 
+    @Test func whatIsBeingHeardShowsItsLatestWholeWords() {
+        #expect(KeyboardTyping.latestWords(of: "dile que voy tarde", limit: 40) == "dile que voy tarde")
+        #expect(KeyboardTyping.latestWords(of: "dile que voy a llegar tarde y que pidan de comer", limit: 20) == "…y que pidan de comer")
+    }
+
+    private func said(_ take: Int, _ text: String, _ phase: DictationKeyboard.Status.Phase, asked: String? = nil,
+                      kind: DictationKeyboard.TakeKind = .ask) -> DictationKeyboard.Status {
+        DictationKeyboard.Status(phase: phase, take: take, kind: kind, text: text, asked: asked, final: phase == .ready)
+    }
+
+    /// A field with the keyboard typing in it, as an app has it.
+    private struct Field {
+        var typing = KeyboardTyping()
+        var before = ""
+        var after = ""
+
+        init(_ before: String = "", after: String = "") {
+            self.before = before
+            self.after = after
+            _ = typing.edit(for: .init(phase: .ready, take: 1, text: "x", final: true), before: before)
+        }
+
+        @discardableResult mutating func hear(_ status: DictationKeyboard.Status, returnTypesALine: Bool = true) -> Bool {
+            apply(typing.edit(for: status, before: before, after: after, returnTypesALine: returnTypesALine))
+        }
+
+        @discardableResult mutating func undo() -> Bool { apply(typing.undo(before: before, after: after)) }
+
+        var draft: DictationKeyboard.Draft? { typing.draftInField(before: before, after: after) }
+
+        private mutating func apply(_ edit: KeyboardTextSync.Edit?) -> Bool {
+            guard let edit else { return false }
+            before += after.prefix(edit.forward)
+            after.removeFirst(min(edit.forward, after.count))
+            before.removeLast(min(edit.delete, before.count))
+            before += edit.insert
+            return true
+        }
+    }
+
+    @Test func whatIsSaidToTheAIIsNeverTypedOnlyWhatItWrites() {
+        var field = Field("Hola,")
+        field.hear(said(2, "dile que voy", .recording))
+        field.hear(said(2, "dile que voy tarde", .finishing))
+        field.hear(said(2, "dile que voy tarde", .writing))
+        #expect(field.before == "Hola,")
+        field.hear(said(2, "voy a llegar tarde.", .ready, asked: "dile que voy tarde"))
+        // As it was written: a closing period is part of it, not Whisper's guess.
+        #expect(field.before == "Hola, voy a llegar tarde.")
+        let again = field.hear(said(2, "voy a llegar tarde.", .ready))
+        #expect(!again)
+        #expect(field.draft == .init(text: "voy a llegar tarde.", earlier: ["dile que voy tarde"]))
+        #expect(field.typing.draft?.isWritten == true)
+        #expect(field.typing.draft?.canUndo == false)
+    }
+
+    @Test func dictatedWordsAreRewrittenInPlaceAsManyTimesAsAsked() {
+        var field = Field("Hola", after: " Saludos")
+        field.hear(status(2, "este que voy"))
+        #expect(field.typing.draft == nil)
+        field.hear(status(2, "este que voy tarde", final: true))
+        #expect(field.before == "Hola este que voy tarde")
+        #expect(field.draft == .init(text: "este que voy tarde"))
+        #expect(field.typing.draft?.isWritten == false)
+
+        field.hear(said(3, "voy a llegar tarde", .ready, kind: .rewrite))
+        #expect(field.before == "Hola voy a llegar tarde")
+        field.hear(said(4, "llego tarde", .ready, asked: "más simple"))
+        #expect(field.before == "Hola llego tarde")
+        #expect(field.after == " Saludos")
+        #expect(field.draft == .init(text: "llego tarde", earlier: ["este que voy tarde", "voy a llegar tarde"]))
+
+        field.undo()
+        #expect(field.before == "Hola voy a llegar tarde")
+        field.undo()
+        // Back to the dictated words: there's nothing before them.
+        #expect(field.before == "Hola este que voy tarde")
+        #expect(field.typing.draft?.isWritten == false)
+        let more = field.undo()
+        #expect(!more)
+    }
+
+    @Test func editsMadeByHandAreWhatTheAIChangesAndComeBackWithUndo() {
+        var field = Field()
+        field.hear(said(2, "llego a las cuatro\nvayan pidiendo", .ready, asked: "dile"))
+        // The user fixed the hour and left the cursor there.
+        field.before = "llego a las cinco"
+        field.after = "\nvayan pidiendo"
+        #expect(field.draft?.text == "llego a las cinco\nvayan pidiendo")
+        field.hear(said(3, "llego a las cinco", .ready))
+        #expect(field.before == "llego a las cinco")
+        #expect(field.after == "")
+        field.undo()
+        #expect(field.before == "llego a las cinco\nvayan pidiendo")
+    }
+
+    @Test func aFailedChangeLeavesTheTextAlone() {
+        var field = Field()
+        field.hear(status(2, "voy tarde", final: true))
+        let typed = field.hear(said(3, "", .ready, asked: "más simple"))
+        #expect(!typed)
+        #expect(field.before == "voy tarde")
+        #expect(field.draft?.text == "voy tarde")
+    }
+
+    @Test func theDraftIsOverOnceItIsSentDeletedOrTheFieldIsAnother() {
+        func after(_ before: String, hasText: Bool) -> KeyboardDraft? {
+            var field = Field("Hola")
+            field.hear(status(2, "voy tarde", final: true))
+            field.typing.checkDraft(before: before, after: "", hasText: hasText)
+            return field.typing.draft
+        }
+        #expect(after("Hola voy tarde", hasText: true) != nil)
+        #expect(after("Hola voy", hasText: true) != nil)
+        #expect(after("", hasText: false) == nil)
+        #expect(after("Hola", hasText: true) == nil)
+        #expect(after("Otra cosa", hasText: true) == nil)
+    }
+
+    @Test func aDraftDoesNotFollowTheKeyboardIntoAnotherConversation() {
+        var field = Field()
+        field.hear(status(2, "voy tarde", final: true))
+        let here = UUID(), there = UUID()
+        field.typing.checkDraft(before: "voy tarde", after: "", hasText: true, field: here)
+        field.typing.checkDraft(before: "voy muy tarde", after: "", hasText: true, field: here)
+        #expect(field.typing.draft != nil)
+        // The same words under another identity: the field was only come back to.
+        field.typing.checkDraft(before: "voy tarde", after: "", hasText: true, field: there)
+        #expect(field.typing.draft != nil)
+        field.typing.checkDraft(before: "lo que dejé escrito aquí", after: "", hasText: true, field: here)
+        #expect(field.typing.draft == nil)
+    }
+
+    @Test func aLongTextTheFieldReportsCutIsChangedWhole() {
+        let long = (1...60).map { "palabra\($0)" }.joined(separator: " ")
+        var typing = Field().typing
+        _ = typing.edit(for: said(2, long, .ready, asked: "dile"), before: "")
+        let shown = String(long.suffix(200))
+        #expect(typing.draftInField(before: shown, after: "")?.text == long)
+        #expect(typing.edit(for: said(3, "corto", .ready), before: shown) == .init(delete: long.count, insert: "corto"))
+
+        // Some fields report only the line the cursor is on.
+        var lines = Field()
+        lines.hear(said(2, "voy a llegar tarde\nvayan pidiendo", .ready, asked: "dile"))
+        #expect(lines.typing.draftInField(before: "vayan pidiendo", after: "")?.text == "voy a llegar tarde\nvayan pidiendo")
+        #expect(lines.typing.draftInField(before: "pidiendo", after: "")?.text == "pidiendo")
+    }
+
+    @Test func whereReturnSendsAMessageIsTypedOnOneLine() {
+        var field = Field()
+        // A line break typed there would send the first half.
+        field.hear(said(2, "ya quedó\nte llegó?\n\nme avisas", .ready), returnTypesALine: false)
+        #expect(field.before == "ya quedó, te llegó? me avisas")
+    }
+
+    @Test func aMessageLeftWhileItWasBeingWrittenIsNotTypedLater() {
+        var field = Field()
+        field.hear(said(2, "dile que sí", .writing))
+        // The keyboard closed: on return it may be another conversation.
+        field.typing.leave(take: 2)
+        let typed = field.hear(said(2, "si, claro", .ready))
+        #expect(!typed)
+    }
+
+    @Test func wordsTypedBeforeTheUserStoppedATakeCanBeChangedToo() {
+        var field = Field()
+        field.hear(status(2, "voy a llegar tarde hoy"))
+        // Deleted a word mid-take: the take ends there.
+        field.typing.leave(take: 2)
+        field.before = "voy a llegar tarde"
+        #expect(field.draft == .init(text: "voy a llegar tarde"))
+    }
+
     @Test func eachTakeIsTypedOnceAcrossKeyboardReloads() throws {
         var typing = KeyboardTyping()
         _ = typing.edit(for: status(1, "hola"), before: "")
@@ -322,6 +524,20 @@ import Testing
         let other = tapped.shouldStart(at: now.addingTimeInterval(1), microphoneOn: true, listening: true, take: 8)
         #expect(!other)
         #expect(tapped.requested == nil)
+    }
+
+    @Test func itStartsWhatWasTapped() throws {
+        var start = KeyboardAutoStart()
+        start.opened(at: now, for: .rewrite, change: "Shorter")
+        var reloaded = try JSONDecoder().decode(KeyboardAutoStart.self, from: JSONEncoder().encode(start))
+        let started = starts(&reloaded, after: 8)
+        #expect(started)
+        #expect(reloaded.action == .rewrite)
+        #expect(reloaded.change == "Shorter")
+        // The next tap says its own.
+        reloaded.opened(at: now)
+        #expect(reloaded.action == .start)
+        #expect(reloaded.change == nil)
     }
 
     @Test func itSurvivesTheKeyboardBeingReloaded() throws {

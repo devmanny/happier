@@ -3049,6 +3049,15 @@ export {
 } from './memory/messageSearchSwitch.js';
 
 export {
+  MessageComposeErrorCodeV1Schema,
+  MessageComposeRequestV1Schema,
+  MessageComposeResultV1Schema,
+  type MessageComposeErrorCodeV1,
+  type MessageComposeRequestV1,
+  type MessageComposeResultV1,
+} from './messageCompose/messageCompose.js';
+
+export {
   MemorySnippetV1Schema,
   MemoryWindowV1Schema,
   type MemorySnippetV1,

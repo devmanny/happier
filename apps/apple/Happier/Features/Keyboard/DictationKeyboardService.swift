@@ -9,6 +9,8 @@ import SwiftUI
 /// on in the background for `standbyDuration`. Meanwhile the keyboard starts
 /// and stops takes by command, without leaving the app in use, and types the text published here.
 /// Takes are ordinary `Dictation` takes (Whisper, else Apple's engine), on the app's one microphone.
+/// What's said to the AI in a take is what message to write, or what to change in the one in the
+/// field: a Mac writes it, and that's what the keyboard types.
 @MainActor
 @Observable
 final class DictationKeyboardService {
@@ -17,19 +19,29 @@ final class DictationKeyboardService {
     /// How often a live app says so (`Status.heartbeat`), and checks whether its standby ran out.
     private static let heartbeatInterval: Duration = .seconds(15)
     private static let log = Logger(subsystem: "dev.happier.apple", category: "keyboard-dictation")
+    /// The relay connection, kept with Happier in the background from the first time the AI is
+    /// asked until the microphone turns off: a Mac does the writing.
+    private static let messageHold = "keyboard-message"
+    /// How often the keyboard hears how loud the voice is: a column of its dots each time.
+    private static let levelInterval: Duration = .milliseconds(80)
 
     /// The panel shown over the app while it was opened from the keyboard.
     var showsPanel = false
     private(set) var status = DictationKeyboard.Status()
     let dictation = Dictation()
 
+    @ObservationIgnored private let store: HappierStore
     @ObservationIgnored private let channel = DictationKeyboard.Channel()
     @ObservationIgnored private var commands: DictationKeyboard.Observer?
     @ObservationIgnored private var standby: Microphone.Tap?
     @ObservationIgnored private var heartbeat: Task<Void, Never>?
     @ObservationIgnored private var watch: Task<Void, Never>?
+    @ObservationIgnored private var voice: Task<Void, Never>?
+    /// The text in the field the take under way is about.
+    @ObservationIgnored private var draft: DictationKeyboard.Draft?
 
-    init() {
+    init(store: HappierStore) {
+        self.store = store
         guard let channel else {
             Self.log.error("keyboard dictation: the App Group container isn't reachable")
             return
@@ -58,10 +70,11 @@ final class DictationKeyboardService {
     /// Ends the take, typing its last words.
     func finishTake() async {
         guard dictation.isRecording else { return }
+        let take = status.take
         status.phase = .finishing
         publish()
         await dictation.finish()
-        takeEnded()
+        await heardAll(take)
     }
 
     /// Back in Happier: a keyboard take still recording was left behind in the app you were typing
@@ -96,6 +109,12 @@ final class DictationKeyboardService {
             Task { await WhisperRuntime.shared.keepLoadedInBackground(false) }
             Self.log.notice("keyboard dictation: microphone off")
         }
+        store.releaseConnectionInBackground(Self.messageHold)
+        // A call took the microphone while the AI was being told: nothing gets written.
+        if status.kind != nil, !status.final {
+            status.text = ""
+            status.final = true
+        }
         status.phase = .off
         status.standbyUntil = nil
         publish()
@@ -103,10 +122,14 @@ final class DictationKeyboardService {
 
     // MARK: Takes
 
-    private func startTake() async {
-        guard standby != nil, !dictation.isRecording else { return }
+    private func startTake(_ kind: DictationKeyboard.TakeKind? = nil, about draft: DictationKeyboard.Draft? = nil) async {
+        guard standby != nil, !dictation.isRecording, status.phase != .writing else { return }
+        if kind != nil { store.holdConnectionInBackground(Self.messageHold) }
+        self.draft = draft
         status.take += 1
+        status.kind = kind
         status.text = ""
+        status.asked = nil
         status.final = false
         status.error = nil
         status.phase = .starting
@@ -127,6 +150,7 @@ final class DictationKeyboardService {
         status.phase = .recording
         publish()
         watchTake(take)
+        followVoice(take)
     }
 
     /// The keyboard's message went out mid-take: those words are sent. The take ends without its
@@ -149,11 +173,79 @@ final class DictationKeyboardService {
                 if !self.dictation.isRecording {
                     if self.status.phase == .recording {
                         self.status.error = self.dictation.error
-                        self.takeEnded()
+                        await self.heardAll(take)
                     }
                     return
                 }
             }
+        }
+    }
+
+    /// How loud the voice is, for the keyboard's dots, while the take listens.
+    private func followVoice(_ take: Int) {
+        voice?.cancel()
+        voice = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.levelInterval)
+                guard let self, self.status.take == take, self.status.phase == .recording else { return }
+                self.channel?.publish(level: self.dictation.levels.last ?? 0)
+            }
+        }
+    }
+
+    /// The take has all its words: a dictation is done; what was said to the AI is written first.
+    private func heardAll(_ take: Int) async {
+        guard status.take == take, !status.final else { return }
+        guard status.kind == .ask else { return takeEnded() }
+        // As Whisper wrote them: the dictation's writing style (no capitals, no periods) is for
+        // words typed as they are, and drops what tells one sentence from the next.
+        let words = dictation.heard
+        guard !words.isEmpty else { return takeEnded() }
+        status.asked = words
+        if let draft {
+            await write(take, draft, change: words)
+        } else {
+            await write(take, .init(text: words), change: nil)
+        }
+    }
+
+    /// Has the text in the field written again, or changed as one of the keyboard's keys says.
+    private func rewrite(_ draft: DictationKeyboard.Draft, change: String?) async {
+        guard standby != nil, !dictation.isRecording, status.phase != .writing else { return publish() }
+        store.holdConnectionInBackground(Self.messageHold)
+        status.take += 1
+        status.kind = .rewrite
+        status.text = ""
+        status.asked = change
+        status.final = false
+        status.error = nil
+        await write(status.take, draft, change: change)
+    }
+
+    private func write(_ take: Int, _ draft: DictationKeyboard.Draft, change: String?) async {
+        status.phase = .writing
+        extendStandby()
+        let message = await store.composeMessage(draft, change: change)
+        // Meanwhile the keyboard closed, or the microphone turned off.
+        guard status.take == take, status.phase == .writing else { return }
+        switch message {
+        case .written(let text):
+            status.text = text
+            status.error = nil
+        case .notWritten(let failure):
+            Self.log.error("keyboard dictation: nothing was written: \(String(describing: failure), privacy: .public)")
+            status.text = ""
+            status.error = Self.explanation(failure)
+        }
+        takeEnded()
+    }
+
+    private static func explanation(_ failure: ComposedMessage.Failure) -> String {
+        switch failure {
+        case .offline: String(localized: "No connection, so nothing was written. Try again.")
+        case .noMac: String(localized: "None of your Macs is online to write it.")
+        case .outdated: String(localized: "Update Happier on your Mac to write with the AI.")
+        case .failed: String(localized: "Your Mac couldn't write it. Try again.")
         }
     }
 
@@ -230,17 +322,20 @@ final class DictationKeyboardService {
         status.command = command.id
         Self.log.notice("keyboard dictation: \(command.action.rawValue, privacy: .public)")
         switch command.action {
-        case .start:
+        case .start, .ask, .rewrite:
             if standby == nil {
                 // Off (it ran out meanwhile): the keyboard opens the app instead.
                 publish()
+            } else if command.action == .rewrite {
+                if let draft = command.draft { Task { await rewrite(draft, change: command.change) } }
             } else {
-                Task { await startTake() }
+                Task { await startTake(command.action == .ask ? .ask : nil, about: command.draft) }
             }
         case .finish:
             Task { await finishTake() }
         case .cancel:
             if dictation.isRecording { dictation.stop() }
+            if status.kind != nil { status.text = "" }
             takeEnded()
         case .endStandby:
             turnOff()

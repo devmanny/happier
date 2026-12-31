@@ -45,4 +45,20 @@ struct KeyboardCursorTests {
         let above = String(repeating: "a", count: 25)
         #expect(KeyboardCursor.lineOffset(.up, before: above + "\nbc", after: "", lineLength: 10) == -6)
     }
+
+    @Test func aHeldDeleteTakesAWordAtATime() {
+        func held(_ text: String) -> [String] {
+            var text = text, seen: [String] = []
+            while !text.isEmpty {
+                text.removeLast(KeyboardCursor.lastWordLength(in: text))
+                seen.append(text)
+            }
+            return seen
+        }
+        #expect(held("hola, qué tal ") == ["hola, qué ", "hola, ", ""])
+        #expect(held("voy\nal rato") == ["voy\nal ", "voy\n", "voy", ""])
+        #expect(held("¿vienes?") == ["¿", ""])
+        #expect(held("ok 👍🏽") == [""])
+        #expect(KeyboardCursor.lastWordLength(in: "") == 0)
+    }
 }
