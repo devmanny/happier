@@ -242,6 +242,24 @@ public final class HappierStore {
     public private(set) var accountSettingsError: String?
     @ObservationIgnored private var accountSettingsVersion = 0
     @ObservationIgnored private var accountSettingsArePlain = false
+    /// Changes made here and still on their way, and the latest version told of meanwhile.
+    @ObservationIgnored private var accountSettingsWrites = 0
+    @ObservationIgnored private var accountSettingsTold = 0
+
+    /// Changed on another device (or here: the relay tells every one). The notice brings the settings;
+    /// in a shape this app doesn't read, they're read again.
+    private func receiveAccountSettings(_ body: JSONValue) async {
+        guard let stored = body["settingsV2"] ?? body["settings"], let version = stored["version"]?.intValue,
+              version > accountSettingsVersion else { return }
+        // It may be from before the change on its way: showing it would undo what was just chosen.
+        guard accountSettingsWrites == 0 else { return accountSettingsTold = max(accountSettingsTold, version) }
+        guard accountSettings != nil, let content = body["settingsV2"]?["content"], !content.isNull,
+              let values = AccountSettingsContent.open(content, keys: keys) else { return await refreshAccountSettings() }
+        accountSettingsArePlain = content["t"]?.stringValue == "plain"
+        accountSettingsVersion = version
+        accountSettings = AccountSettings(values: values)
+        accountSettingsError = nil
+    }
 
     public func refreshAccountSettings() async {
         guard let api else { return }
@@ -266,6 +284,17 @@ public final class HappierStore {
     /// Writes the keys `change` returns over the latest settings. Shown at once, and retried on
     /// top of another device's write (`syncSettings.ts`); put back if it can't be saved.
     public func updateAccountSettings(_ change: (AccountSettings) -> [String: JSONValue]) async {
+        let account = snapshots
+        accountSettingsWrites += 1
+        await saveAccountSettings(change)
+        // Signed out or onto another relay meanwhile: the count is another account's.
+        guard snapshots === account else { return }
+        accountSettingsWrites -= 1
+        // Another device's change, after this one: its notice had to wait.
+        if accountSettingsWrites == 0, accountSettingsTold > accountSettingsVersion { await refreshAccountSettings() }
+    }
+
+    private func saveAccountSettings(_ change: (AccountSettings) -> [String: JSONValue]) async {
         guard let api, var current = accountSettings else { return }
         let shown = current
         accountSettings = current.merging(change(current))
@@ -1266,6 +1295,8 @@ public final class HappierStore {
         accountSettings = nil
         accountSettingsError = nil
         accountSettingsVersion = 0
+        accountSettingsWrites = 0
+        accountSettingsTold = 0
         agentProfiles = []
         agentProfilesError = nil
         agentProfileVersions = [:]
@@ -1755,6 +1786,8 @@ public final class HappierStore {
                 // Heartbeats missed while cut off: machines are read again rather than decaying.
                 if !machines.isEmpty { await refreshMachines() }
                 await refreshSessions()
+                // Changed elsewhere while cut off, with this screen in front: nobody else reads them again.
+                if accountSettings != nil { Task { await refreshAccountSettings() } }
                 // Tasks, agents and memory changed while offline arrive through the change cursor.
                 Task { await catchUpAccountKV() }
                 await declareOpenSessions()
@@ -1874,6 +1907,8 @@ public final class HappierStore {
             if machines[index].revokedAt != nil || machines[index].replacedByMachineId != nil { machines.remove(at: index) }
         case "delete-session":
             if let sid = body["sid"]?.stringValue { forgetDeletedSession(sid) }
+        case "update-account":
+            await receiveAccountSettings(body)
         default:
             break
         }
