@@ -351,6 +351,7 @@ struct SubagentThreadView: View {
                             ChatItemView(item: item, sessionId: sessionId, tail: true)
                         }
                     }
+                    .environment(\.thinkingDisplay, store.accountSettings?.thinkingDisplay ?? .open)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }

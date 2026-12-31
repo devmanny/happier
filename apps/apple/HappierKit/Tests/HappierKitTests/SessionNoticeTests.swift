@@ -148,6 +148,7 @@ import Testing
         #expect(pending.record == record && pending.text == text)
         let notice = try #require(pending.sessionNotice)
         #expect(notice.originalText == text)
+        #expect(pending.isFromSession)
         var transcript = Transcript()
         transcript.addPending(localId: pending.localId, text: pending.text, at: pending.createdAt)
         guard case .userText(let optimistic)? = transcript.items.first else { Issue.record("missing optimistic item"); return }

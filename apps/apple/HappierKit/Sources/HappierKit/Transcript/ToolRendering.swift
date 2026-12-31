@@ -81,6 +81,35 @@ public enum ToolRendering {
         return action.isEmpty ? words(server) : "\(words(server)): \(words(action))"
     }
 
+    /// What the tool did, in words: the phrase the agent wrote for it (Claude gives each command one), or its verb
+    /// and what it was done to.
+    public static func words(_ tool: ToolCall) -> String {
+        func line(_ text: String?) -> String? {
+            text?.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        }
+        // A connector's "description" is what it was given to write.
+        if let title = mcpTitle(tool.name) { return title }
+        let input = tool.input
+        if let phrase = line(string(input, "description")) { return phrase }
+        func with(_ verb: String, _ object: String?) -> String { line(object).map { "\(verb) \($0)" } ?? verb }
+        var file: String? { (path(input) ?? patchFiles(input).first?.path).map { ($0 as NSString).lastPathComponent } }
+        let name = canonicalName(tool)
+        switch name {
+        case "Bash": return line(PermissionPrompt.shellCommand(input)) ?? line(tool.title) ?? String(localized: "Terminal")
+        case "Read": return with(String(localized: "Read"), file)
+        case "Write": return with(String(localized: "Write"), file)
+        case "Edit", "MultiEdit", "Patch", "Diff": return with(String(localized: "Edit"), file)
+        case "Delete": return with(String(localized: "Delete"), file)
+        case "Glob", "Grep", "CodeSearch": return with(String(localized: "Search"), string(input, "pattern", "query"))
+        case "LS": return with(String(localized: "List"), file)
+        case "WebFetch": return with(String(localized: "Open"), string(input, "url", "href", "uri", "link").flatMap { URL(string: $0)?.host() })
+        case "WebSearch": return with(String(localized: "Search the Web:"), string(input, "query", "q"))
+        case "TodoWrite", "TodoRead": return String(localized: "To-dos")
+        case "SubAgent": return line(tool.title) ?? String(localized: "Agent")
+        default: return line(tool.title) ?? name
+        }
+    }
+
     // MARK: Bodies
 
     /// The view for this tool, or nil for the raw input and output.

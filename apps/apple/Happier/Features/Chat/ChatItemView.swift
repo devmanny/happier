@@ -342,16 +342,24 @@ struct ReplyOptions: View {
     }
 }
 
+extension EnvironmentValues {
+    /// How thinking shows here (`AccountSettings.thinkingDisplay`). Where it can't be put away with other steps,
+    /// hidden is a line each.
+    @Entry var thinkingDisplay = AccountSettings.ThinkingDisplay.open
+}
+
 private struct ThinkingRow: View {
     let message: AgentText
-    /// A thought with text shows it from the start, without a tap; its caption still folds it away.
-    /// A thought without text (the model kept it to itself) has nothing to open, so it has no chevron.
-    @State private var folded = false
+    @Environment(\.thinkingDisplay) private var display
+    /// A thought with text shows it from the start, without a tap, unless Settings folds them to a line each; its
+    /// caption folds or opens this one. A thought without text (the model kept it to itself) has nothing to open,
+    /// so it has no chevron.
+    @State private var flipped = false
 
     /// Claude's summaries end in blank lines.
     private var text: String { message.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasText: Bool { !text.isEmpty }
-    private var expanded: Bool { hasText && !folded }
+    private var expanded: Bool { hasText && (display == .open) != flipped }
 
     var body: some View {
         HStack {
@@ -360,7 +368,7 @@ private struct ThinkingRow: View {
                 if hasText {
                     Button {
                         AppHaptics.light()
-                        withAnimation(.smooth(duration: 0.25)) { folded.toggle() }
+                        withAnimation(.smooth(duration: 0.25)) { flipped.toggle() }
                     } label: {
                         caption
                     }
@@ -384,6 +392,7 @@ private struct ThinkingRow: View {
             .thoughtTrail()
             Spacer(minLength: 40)
         }
+        .onChange(of: display) { flipped = false }
     }
 
     /// The same line as a tool call or a work summary: icon, caption, chevron.

@@ -115,6 +115,22 @@ public struct AccountSettings: Sendable, Equatable {
         [Self.statusPositionKey: .string(position.rawValue)]
     }
 
+    // MARK: Thinking
+
+    /// How the agents' thinking shows in every conversation: whole, a line each that opens, or put away with the
+    /// steps around it. Native app only; other apps keep the key.
+    public enum ThinkingDisplay: String, CaseIterable, Sendable { case open, collapsed, hidden }
+
+    static let thinkingDisplayKey = "nativeThinkingDisplayV1"
+
+    public var thinkingDisplay: ThinkingDisplay {
+        values[Self.thinkingDisplayKey]?.stringValue.flatMap(ThinkingDisplay.init(rawValue:)) ?? .open
+    }
+
+    public func delta(thinkingDisplay display: ThinkingDisplay) -> [String: JSONValue] {
+        [Self.thinkingDisplayKey: .string(display.rawValue)]
+    }
+
     // MARK: Agent files
 
     static let agentFilesSyncKey = "agentFilesSyncEnabled"

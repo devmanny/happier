@@ -51,6 +51,15 @@ struct SettingsView: View {
                 Text("How much each agent may do without asking, when a new session starts.")
             }
             appearanceSection
+            if store.accountSettings != nil {
+                Section {
+                    ThinkingPicker()
+                } header: {
+                    Text("Conversations")
+                } footer: {
+                    Text("How your agents' thinking shows, in every conversation and on all your devices. One Line opens when you touch it; hidden, it's among the agent's steps.")
+                }
+            }
             Section {
                 NavigationLink {
                     DictationSettingsView()

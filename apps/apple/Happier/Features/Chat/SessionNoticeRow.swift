@@ -15,28 +15,30 @@ struct SessionActivityRow<Actions: View>: View {
     let transportStatus: String?
     let transportStatusIsBlocked: Bool
     private let actions: Actions
+    /// On a page of its own, opened to be read (`QueuedNotices`).
+    private let startsExpanded: Bool
     @Environment(HappierStore.self) private var store
-    @State private var expanded = false
+    @State private var expanded: Bool
     @State private var showingOriginal = false
     @State private var copied = false
     @State private var openingSource = false
 
     init(notice: SessionNotice, itemId: String, sessionId: String, date: Date,
-         transportStatus: String? = nil, transportStatusIsBlocked: Bool = false,
+         transportStatus: String? = nil, transportStatusIsBlocked: Bool = false, startsExpanded: Bool = false,
          @ViewBuilder actions: () -> Actions) {
         self.init(content: .notice(notice), itemId: itemId, sessionId: sessionId, date: date,
-                  transportStatus: transportStatus, transportStatusIsBlocked: transportStatusIsBlocked, actions: actions)
+                  transportStatus: transportStatus, transportStatusIsBlocked: transportStatusIsBlocked, startsExpanded: startsExpanded, actions: actions)
     }
 
     init(messageText: String, origin: SessionMessageOrigin, itemId: String, sessionId: String, date: Date,
-         transportStatus: String? = nil, transportStatusIsBlocked: Bool = false,
+         transportStatus: String? = nil, transportStatusIsBlocked: Bool = false, startsExpanded: Bool = false,
          @ViewBuilder actions: () -> Actions) {
         self.init(content: .message(text: messageText, origin: origin), itemId: itemId, sessionId: sessionId, date: date,
-                  transportStatus: transportStatus, transportStatusIsBlocked: transportStatusIsBlocked, actions: actions)
+                  transportStatus: transportStatus, transportStatusIsBlocked: transportStatusIsBlocked, startsExpanded: startsExpanded, actions: actions)
     }
 
     private init(content: Content, itemId: String, sessionId: String, date: Date,
-                 transportStatus: String?, transportStatusIsBlocked: Bool, @ViewBuilder actions: () -> Actions) {
+                 transportStatus: String?, transportStatusIsBlocked: Bool, startsExpanded: Bool, @ViewBuilder actions: () -> Actions) {
         self.content = content
         self.itemId = itemId
         self.sessionId = sessionId
@@ -44,6 +46,8 @@ struct SessionActivityRow<Actions: View>: View {
         self.transportStatus = transportStatus
         self.transportStatusIsBlocked = transportStatusIsBlocked
         self.actions = actions()
+        self.startsExpanded = startsExpanded
+        _expanded = State(initialValue: startsExpanded)
     }
 
     var body: some View {
@@ -156,8 +160,8 @@ struct SessionActivityRow<Actions: View>: View {
         case .notice(let notice):
             if let detail = notice.detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(startsExpanded ? .callout : .caption)
+                    .foregroundStyle(startsExpanded ? .primary : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -309,16 +313,8 @@ struct SessionActivityRow<Actions: View>: View {
 
     private var symbol: String {
         switch content {
-        case .message: return "bubble.left.and.bubble.right"
-        case .notice(let notice):
-            return switch notice.kind {
-            case .parentLinked, .parentDetached, .childAdopted, .childReleased: "link"
-            case .turnCompleted: "checkmark.circle"
-            case .turnFailed: "exclamationmark.circle"
-            case .blockedPermission: "hand.raised"
-            case .blockedQuestion: "questionmark.circle"
-            case .stopped: "stop.circle"
-            }
+        case .message: SessionNotice.Kind.messageSymbol
+        case .notice(let notice): notice.kind.symbol
         }
     }
 
@@ -334,14 +330,46 @@ struct SessionActivityRow<Actions: View>: View {
 
     private var iconColor: Color {
         switch content {
-        case .message: return .secondary
-        case .notice(let notice):
-            return switch notice.kind {
-            case .turnCompleted: .green
-            case .turnFailed: .red
-            case .blockedPermission, .blockedQuestion: .orange
-            default: .secondary
-            }
+        case .message: .secondary
+        case .notice(let notice): notice.kind.color
+        }
+    }
+}
+
+/// How each kind of notice looks, wherever it shows.
+extension SessionNotice.Kind {
+    static let messageSymbol = "bubble.left.and.bubble.right"
+
+    var symbol: String {
+        switch self {
+        case .parentLinked, .parentDetached, .childAdopted, .childReleased: "link"
+        case .turnCompleted: "checkmark.circle"
+        case .turnFailed: "exclamationmark.circle"
+        case .blockedPermission: "hand.raised"
+        case .blockedQuestion: "questionmark.circle"
+        case .stopped: "stop.circle"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .turnCompleted: .green
+        case .turnFailed: .red
+        case .blockedPermission, .blockedQuestion: .orange
+        default: .secondary
+        }
+    }
+
+    /// What happened to the session, whose name goes beside it.
+    var phrase: String {
+        switch self {
+        case .parentLinked, .childAdopted: String(localized: "Linked")
+        case .parentDetached, .childReleased: String(localized: "Detached")
+        case .turnCompleted: String(localized: "Finished")
+        case .turnFailed: String(localized: "Failed")
+        case .blockedPermission: String(localized: "Needs permission")
+        case .blockedQuestion: String(localized: "Waiting for an answer")
+        case .stopped: String(localized: "Stopped")
         }
     }
 }

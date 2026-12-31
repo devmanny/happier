@@ -26,7 +26,6 @@ import Testing
             case .item(.toolCall(let t)): "tool:\(t.id)"
             case .item(.event): "event"
             case .work(let steps, _, let inProgress): "work\(steps.count)\(inProgress ? "…" : "")"
-            case .tools(let tools, _): "tools\(tools.count)"
             case .updates(let items, _): "updates\(items.count)"
             }
         }
@@ -34,23 +33,39 @@ import Testing
 
     @Test func aFinishedTurnStillShowsAllItSaidOnTheWay() {
         let items = [user("q"), text(" ", thinking: true), text("narration"), tool("1"), tool("2"), text("answer"), user("q2"), text("short")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "text:narration", "work2", "text:answer", "user:q2", "text:short"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "text:narration", "work2", "text:answer", "user:q2", "text:short"])
         // Finishing takes nothing away from what was in view while it ran.
         let running = ChatRow.rows(from: Array(items.prefix(5)), working: true)
-        #expect(shape(running) == ["user:q", "work1", "text:narration", "work2…"])
-        #expect(running.map(\.id) == ChatRow.rows(from: items, working: false).prefix(4).map(\.id))
+        #expect(shape(running) == ["user:q", "text:narration", "work2…"])
+        #expect(running.map(\.id) == ChatRow.rows(from: items, working: false).prefix(3).map(\.id))
         // What it did after its answer comes after it.
         #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), text("answer"), tool("2")], working: false)) == ["user:q", "work1", "text:answer", "work1"])
         #expect(shape(ChatRow.rows(from: [user("q"), tool("1"), tool("2")], working: false)) == ["user:q", "work2"])
     }
 
-    /// A thought with words is part of how it got there; one the agent kept to itself is only a step.
-    @Test func aThoughtWithWordsIsNeverFolded() {
+    /// A thought with words is part of how it got there; one the agent kept to itself says nothing, so it isn't
+    /// counted among the steps.
+    @Test func aThoughtWithWordsShowsUnlessHidden() {
         let items = [user("q"), text(" ", thinking: true), tool("1"), text("plan", thinking: true), tool("2"), text("answer")]
-        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work2", "text:plan", "work1", "text:answer"])
-        #expect(shape(ChatRow.rows(from: Array(items.prefix(5)), working: true)) == ["user:q", "work2", "text:plan", "work1…"])
+        #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work1", "text:plan", "work1", "text:answer"])
+        #expect(shape(ChatRow.rows(from: Array(items.prefix(5)), working: true)) == ["user:q", "work1", "text:plan", "work1…"])
+        // While it's having one, that's what it's doing.
+        #expect(shape(ChatRow.rows(from: [user("q"), text(" ", thinking: true)], working: true)) == ["user:q", "work1…"])
+        #expect(shape(ChatRow.rows(from: [user("q"), text(" ", thinking: true)], working: false)) == ["user:q"])
         // While it reports on another session with nothing to say to the user, it goes with the report.
         #expect(shape(ChatRow.rows(from: [notice("n1"), text("plan", thinking: true), said("a", "<fyi>\nNoted.")], working: false)) == ["updates3"])
+    }
+
+    /// Thinking put out of sight (ⓘ › Hide Thinking) goes with the steps around it, where it still opens; all the
+    /// agent says stays.
+    @Test func hiddenThinkingFoldsWithTheStepsAroundIt() {
+        let items = [user("q"), text("plan", thinking: true), tool("1"), text("plan 2", thinking: true), tool("2"), text("narration"),
+                     text("plan 3", thinking: true), text("answer")]
+        let hidden = ChatRow.rows(from: items, working: false, hidingThinking: true)
+        #expect(shape(hidden) == ["user:q", "work4", "text:narration", "work1", "text:answer"])
+        #expect(ChatRow.rowId(showing: "plan 2", in: hidden) == hidden[1].id)
+        // The turn that's running shows it's thinking in its line.
+        #expect(shape(ChatRow.rows(from: Array(items.prefix(4)), working: true, hidingThinking: true)) == ["user:q", "work3…"])
     }
 
     @Test func nothingYouSaidIsLost() {
@@ -160,7 +175,6 @@ import Testing
             permission: nil, createdAt: .distantPast))
         let items = [tool("before"), question, tool("after"), text("done")]
         #expect(shape(ChatRow.rows(from: items, working: false)) == ["work1", "tool:question", "work1", "text:done"])
-        #expect(shape(ChatRow.groupTools(items)) == ["tool:before", "tool:question", "tool:after", "text:done"])
     }
 
     /// A file the agent sent reaches the user like a message: it stays out of the folded steps.
@@ -175,11 +189,6 @@ import Testing
         #expect(shape(ChatRow.rows(from: Array(items.prefix(4)), working: true)) == ["user:q", "work1", "tool:file", "work1…"])
         // A send that failed delivered nothing: it folds as a failed step.
         #expect(shape(ChatRow.rows(from: [user("q"), sendFile("file", state: .error), text("done")], working: false)) == ["user:q", "work1", "text:done"])
-    }
-
-    @Test func expandedStepsGroupConsecutiveTools() {
-        let steps = [text("a"), tool("1"), tool("2"), text("b"), tool("3")]
-        #expect(shape(ChatRow.groupTools(steps)) == ["text:a", "tools2", "text:b", "tool:3"])
     }
 
     @Test func workIdStaysStableAsTheTurnGrows() {

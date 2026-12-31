@@ -89,6 +89,7 @@ private struct ConversationFacts: Equatable {
     var heading: SessionHeading
     var folderColor: AccountSettings.FolderColor?
     var agentId: String?
+    var thinking: AccountSettings.ThinkingDisplay
 }
 
 /// Reads the session (cheap to redraw) and hands the conversation only what it shows of it.
@@ -102,6 +103,9 @@ private struct ChatConversationView: View {
     @Environment(HappierStore.self) private var store
     /// Bumped only when "working" flips with time alone.
     @State private var statusClock = 0
+    /// The account's choice as this device last knew it: its settings take a moment to arrive, and a conversation
+    /// shouldn't open one way and change under the reader.
+    @AppStorage("happier.chat.thinkingDisplay") private var lastThinking = AccountSettings.ThinkingDisplay.open
 
     var body: some View {
         let _ = statusClock
@@ -111,10 +115,14 @@ private struct ChatConversationView: View {
             working: session?.status(at: store.presenceDate()) == .working,
             heading: store.heading(of: session),
             folderColor: store.folderColor(of: session),
-            agentId: session?.agentId)
+            agentId: session?.agentId,
+            thinking: store.accountSettings?.thinkingDisplay ?? lastThinking)
         ChatConversationContent(sessionId: sessionId, facts: facts, showActivity: $showActivity, scrollPosition: $scrollPosition,
                                 pinnedToEnd: $pinnedToEnd, finding: $finding, jumpTo: $jumpTo)
             .equatable()
+            .onChange(of: store.accountSettings?.thinkingDisplay, initial: true) { _, chosen in
+                if let chosen, chosen != lastThinking { lastThinking = chosen }
+            }
             .task(id: sessionId) {
                 // "Working" ends by itself once the session stops signalling: check every 15 s and
                 // redraw only if it flipped.
@@ -183,22 +191,32 @@ private struct ChatConversationContent: View, Equatable {
     @State private var choosingDestination = false
     /// An Edit from Here waiting for the user to say what happens to the files.
     @State private var pendingEdit: FileRestoreQuestion?
+    /// `facts.thinking` as drawn: it changes once the reader's place is noted (`applyThinking`).
+    @State private var drawnThinking: AccountSettings.ThinkingDisplay?
 
     private var queue: [PendingMessage] { store.pendingQueues[sessionId] ?? [] }
 
     /// Transcript items plus server-queued messages, in one list. A sent message keeps the same id
     /// (`UserText.stableId`) whether it's optimistic, queued or committed, so SwiftUI updates it in
     /// place instead of removing one bubble and inserting another. A branch's earlier conversation
-    /// comes first (`HappierStore.conversationItems`).
+    /// comes first (`HappierStore.conversationItems`). What other sessions sent waits under the header instead
+    /// (`QueuedNotices`).
     private var items: [ChatItem] {
         var all = store.conversationItems(sessionId)
         let present = Set(all.compactMap { item -> String? in if case .userText(let user) = item { user.localId } else { nil } })
-        for message in queue where !present.contains(message.localId) {
+        for message in queue where !present.contains(message.localId) && !message.isFromSession {
             all.append(.userText(UserText(id: UserText.stableId(localId: message.localId), text: message.text,
                                           createdAt: message.createdAt, localId: message.localId, isPending: true,
                                           files: message.files, sessionMessageOrigin: message.sessionMessageOrigin)))
         }
         return all
+    }
+
+    private var thinking: AccountSettings.ThinkingDisplay { drawnThinking ?? facts.thinking }
+
+    /// The conversation's rows, with the thinking in sight or put away.
+    private func chatRows(working: Bool) -> [ChatRow] {
+        ChatRow.rows(from: items, working: working, hidingThinking: thinking == .hidden)
     }
 
     var body: some View {
@@ -208,8 +226,8 @@ private struct ChatConversationContent: View, Equatable {
             // Drawn in full, not lazily: a lazy stack moved by the app's own scrolls (opening,
             // following the end) could rest on rows it had only estimated and stay blank.
             // `ChatWindow` keeps how many rows are drawn bounded.
-            VStack(spacing: 2) {
-                let allRows = ChatRow.rows(from: items, working: working)
+            VStack(spacing: Self.rowSpacing) {
+                let allRows = chatRows(working: working)
                 let rows = Array(ChatWindow.visible(allRows, limit: windowLimit, keeping: windowStart))
                 if rows.count < allRows.count || store.hasOlderMessages[sessionId] == true || store.hasOlderForkContext(sessionId) {
                     // One step back in history each time it comes into view.
@@ -294,6 +312,8 @@ private struct ChatConversationContent: View, Equatable {
                 scrollPosition.scrollTo(id: Self.bottomAnchor, anchor: .bottom)
             }
         }
+        .environment(\.thinkingDisplay, thinking)
+        .onChange(of: facts.thinking, initial: true) { applyThinking() }
         .onScrollPhaseChange { old, new, context in
             // Only the user's own drags pin or unpin; programmatic scrolls don't.
             if new == .interacting { pinnedToEnd = false }
@@ -390,6 +410,12 @@ private struct ChatConversationContent: View, Equatable {
         }
     }
         .safeAreaInset(edge: .top, spacing: 0) {
+            let waiting = queue.filter(\.isFromSession)
+            VStack(spacing: 0) {
+            if !waiting.isEmpty {
+                QueuedNotices(messages: waiting, sessionId: sessionId, working: facts.working)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if finding {
                 let matches = TranscriptSearch.matches(in: items, query: findQuery)
                 FindBar(query: $findQuery, matches: matches, currentId: $findCurrentId,
@@ -404,6 +430,8 @@ private struct ChatConversationContent: View, Equatable {
                 .padding(.vertical, 6)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
+            }
+            .animation(.smooth(duration: 0.25), value: waiting.map(\.id))
         }
         .onChange(of: findCurrentId) { _, id in if let id { reveal(id) } }
         .onChange(of: jumpTo) { _, id in
@@ -569,6 +597,7 @@ private struct ChatConversationContent: View, Equatable {
             if self.selected?.contains(item.id) == true { self.selected?.remove(item.id) } else { self.selected?.insert(item.id) }
         }, including: selected == nil ? .subviews : .all)
         .padding(.top, previous.map { Side($0) == Side(row) ? 4 : 12 } ?? 0)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollState.rowHeights[row.id] = $0 }
     }
 
     @ViewBuilder
@@ -588,27 +617,19 @@ private struct ChatConversationContent: View, Equatable {
                     sessionId: origin(of: row), showing: revealed)
         case .updates(let items, _):
             UpdatesRow(items: items, sessionId: origin(of: row), showing: revealed)
-        case .tools(let tools, _):
-            ToolGroupRow(tools: tools, sessionId: origin(of: row))
         }
     }
 
     /// The conversation a row belongs to: in a branch, its earlier rows are the conversation it
     /// came from, so their actions (files, branching again) act there.
     private func origin(of row: ChatRow) -> String {
-        let first: String? = switch row {
-        case .item(let item): item.id
-        case .work(let steps, _, _): steps.first?.id
-        case .tools(let tools, _): tools.first?.itemId
-        case .updates(let items, _): items.first?.id
-        }
-        return first.flatMap { store.forkContextSession(ofItem: $0, in: sessionId) } ?? sessionId
+        row.firstItemId.flatMap { store.forkContextSession(ofItem: $0, in: sessionId) } ?? sessionId
     }
 
     // MARK: Selection
 
     private func selectableItems(working: Bool) -> [ChatItem] {
-        ChatRow.rows(from: items, working: working).compactMap { row in
+        chatRows(working: working).compactMap { row in
             if case .item(let item) = row, MessageSelection.isSelectable(item) { return item }
             return nil
         }
@@ -636,7 +657,7 @@ private struct ChatConversationContent: View, Equatable {
     /// Goes to an item of the conversation, opening the line it's folded in.
     private func reveal(_ itemId: String) {
         pinnedToEnd = false
-        let rows = ChatRow.rows(from: items, working: facts.working)
+        let rows = chatRows(working: facts.working)
         guard let row = ChatRow.rowId(showing: itemId, in: rows) else { return }
         revealed = itemId
         // An older one may lie outside the drawn window: widen it first, then scroll.
@@ -700,7 +721,7 @@ private struct ChatConversationContent: View, Equatable {
         defer { if store.messageRequest == request { store.messageRequest = nil } }
         // Among the branch's own rows: those borrowed from where it came from have their own seqs.
         func rowId() -> String? {
-            ChatRow.rowId(showingSeq: request.seq, in: ChatRow.rows(from: items, working: facts.working).filter { origin(of: $0) == sessionId })
+            ChatRow.rowId(showingSeq: request.seq, in: chatRows(working: facts.working).filter { origin(of: $0) == sessionId })
         }
         while rowId() == nil, store.hasOlderMessages[sessionId] == true, !Task.isCancelled {
             let before = store.transcripts[sessionId]?.minSeq
@@ -720,7 +741,7 @@ private struct ChatConversationContent: View, Equatable {
             default: false
             }
         }?.id
-        windowLimit = ChatWindow.limit(including: target, in: ChatRow.rows(from: items, working: facts.working), current: windowLimit)
+        windowLimit = ChatWindow.limit(including: target, in: chatRows(working: facts.working), current: windowLimit)
         await Task.yield()
         withAnimation(.smooth) { scrollPosition.scrollTo(id: target, anchor: .center) }
         guard request.lit else { return }
@@ -729,8 +750,49 @@ private struct ChatConversationContent: View, Equatable {
         if jumpHighlightId == target { withAnimation(.easeOut(duration: 0.6)) { jumpHighlightId = nil } }
     }
 
+    /// Opens, folds or hides the thinking without losing the reader's place: the first message in view stays at the same
+    /// height on screen, whatever is folded or unfolded above it. A conversation at its end follows it, as always.
+    private func applyThinking() {
+        guard drawnThinking != nil else {
+            drawnThinking = facts.thinking
+            return
+        }
+        let before = ChatWindow.visible(chatRows(working: facts.working), limit: windowLimit, keeping: windowStart)
+        let visible = Set(scrollState.visibleIds)
+        // `scrollTo(y:)` counts from under the header.
+        let offset = scrollState.geometry.map { $0.offsetY + $0.topInset }
+        drawnThinking = facts.thinking
+        guard !pinnedToEnd, let offset else { return }
+
+        // The same stretch of history stays drawn, in more rows or fewer.
+        let all = ChatRow.rows(from: items, working: facts.working, hidingThinking: facts.thinking == .hidden)
+        guard let start = before.first?.firstItemId.flatMap({ ChatRow.rowId(showing: $0, in: all) }),
+              let first = all.firstIndex(where: { $0.id == start }) else { return }
+        windowStart = start
+        windowLimit = all.count - first
+        let after = all[first...]
+
+        let kept = Set(after.map(\.id))
+        let shown = before.filter { visible.contains($0.id) }
+        let message = shown.first { if case .item = $0 { kept.contains($0.id) } else { false } }?.id
+        let line = shown.first?.firstItemId.flatMap { ChatRow.rowId(showing: $0, in: Array(after)) }
+        func above(_ id: String, in rows: ArraySlice<ChatRow>) -> CGFloat {
+            rows.prefix { $0.id != id }.reduce(0) { $0 + (scrollState.rowHeights[$1.id] ?? 0) + Self.rowSpacing }
+        }
+        let old = message.map { above($0, in: before) }
+        Task { @MainActor in
+            await Task.yield()
+            if let message, let old {
+                scrollPosition.scrollTo(y: offset + above(message, in: after) - old)
+            } else if let line {
+                // Nothing but a thought filled the screen: the line it went into.
+                scrollPosition.scrollTo(id: line, anchor: .top)
+            }
+        }
+    }
+
     private func keepWindowStart() {
-        windowStart = pinnedToEnd ? nil : ChatWindow.visible(ChatRow.rows(from: items, working: facts.working),
+        windowStart = pinnedToEnd ? nil : ChatWindow.visible(chatRows(working: facts.working),
                                                              limit: windowLimit, keeping: windowStart).first?.id
     }
 
@@ -755,6 +817,7 @@ private struct ChatConversationContent: View, Equatable {
     }
 
     private static let bottomAnchor = "chat-bottom"
+    private static let rowSpacing: CGFloat = 2
 
     /// One step back in history: more of what is already loaded, or the page before it. The
     /// oldest message drawn stays in place and the new rows land above it, out of view, so the
@@ -766,18 +829,18 @@ private struct ChatConversationContent: View, Equatable {
         defer { revealingOlder = false }
         for _ in 0..<20 {
             let filled = scrollState.geometry?.fitsOnScreen == false
-            let allRows = ChatRow.rows(from: items, working: false)
+            let allRows = chatRows(working: false)
             let shown = ChatWindow.visible(allRows, limit: windowLimit, keeping: windowStart)
             let anchor = shown.first { if case .item = $0 { true } else { false } }?.id
             if allRows.count > shown.count {
                 windowLimit = shown.count + ChatWindow.step
             } else if store.hasOlderMessages[sessionId] == true {
                 await store.loadOlder(sessionId)
-                windowLimit = ChatRow.rows(from: items, working: false).count
+                windowLimit = chatRows(working: false).count
             } else if store.hasOlderForkContext(sessionId) {
                 // A branch, all its own history here: the conversation it came from, a page at a time.
                 await store.loadOlderForkContext(sessionId)
-                windowLimit = ChatRow.rows(from: items, working: false).count
+                windowLimit = chatRows(working: false).count
             } else {
                 return
             }
@@ -1076,7 +1139,7 @@ private enum Side: Equatable {
     init(_ row: ChatRow) {
         switch row {
         case .item(.userText(let message)): self = message.sessionNotice == nil && message.sessionMessageOrigin == nil ? .user : .center
-        case .item(.agentText), .item(.toolCall), .work, .tools: self = .agent
+        case .item(.agentText), .item(.toolCall), .work: self = .agent
         case .item(.event), .updates: self = .center
         }
     }
@@ -1297,6 +1360,7 @@ struct SessionDetailsMenu: View, Equatable {
                 if readAloudInMenu {
                     ReadAloudMenuButton(sessionId: details.sessionId) { perform(.toggleReadAloud) }
                 }
+                ThinkingPicker().pickerStyle(.menu)
                 if !details.pins.isEmpty {
                     Menu("Pinned Messages", systemImage: "pin") {
                         ForEach(details.pins, id: \.itemId) { pin in
@@ -1396,6 +1460,9 @@ struct SessionDetailsMenu: View, Equatable {
 final class ChatScrollState {
     var geometry: ChatScroll.Geometry?
     var visibleIds: [String] = []
+    /// Each row's height as last drawn. Heights, not places on screen: those would be measured again on every
+    /// frame of a scroll.
+    var rowHeights: [String: CGFloat] = [:]
     var followScheduled = false
 }
 
@@ -1427,5 +1494,24 @@ private struct ReadAloudMenuButton: View {
         let on = speaker.autoReadSessionId == sessionId
         Button(on ? "Stop Reading New Messages" : "Read New Messages Aloud",
                systemImage: on ? "speaker.wave.2.fill" : "speaker.wave.2", action: action)
+    }
+}
+
+/// How the agents' thinking shows, for every conversation and device of the account: in Settings, and in the
+/// conversation's menu for whoever wants it out of the way right there.
+struct ThinkingPicker: View {
+    @Environment(HappierStore.self) private var store
+
+    var body: some View {
+        if let settings = store.accountSettings {
+            Picker("Thinking", systemImage: "brain", selection: Binding(get: { settings.thinkingDisplay }, set: { display in
+                AppHaptics.selection()
+                Task { await store.updateAccountSettings { $0.delta(thinkingDisplay: display) } }
+            })) {
+                Text("Open").tag(AccountSettings.ThinkingDisplay.open)
+                Text("One Line").tag(AccountSettings.ThinkingDisplay.collapsed)
+                Text("Hidden").tag(AccountSettings.ThinkingDisplay.hidden)
+            }
+        }
     }
 }
