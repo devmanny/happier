@@ -291,6 +291,22 @@ with that machine's data key. The daemon never registers it.
   `computer_open` and `computer_wait` (`apps/cli/src/mcp/deviceComputer`). They ask for permission like
   any other tool.
 
+#### Writing a message from a dictation (`daemon.message.compose`)
+
+A machine RPC the daemon answers: `{ v: 1, dictation }` (what the user said, "tell him I'll be late")
+gives `{ v: 1, ok: true, text }`, the message to send, or `{ v: 1, ok: false, errorCode, error }`.
+Schemas: `packages/protocol/src/messageCompose/messageCompose.ts`. The native app's dictation keyboard
+uses it (`HappierStore+MessageCompose.swift`); a daemon from before it leaves the method unregistered.
+
+- Claude Code writes it with the machine's own login, starting a process for that one answer
+  (`apps/cli/src/backends/claude/messageCompose`): Sonnet at low effort, without tools and without
+  the user's settings, CLAUDE.md, hooks, skills or MCP servers. Credentials that exist only in
+  Claude's `settings.json` (`apiKeyHelper`, `env`) aren't used.
+- The style is the user's `my-writing-style` skill in Claude's config folder, read on every request,
+  up to its "Applying this profile" section. Without one the message is written plainly.
+- Nothing is sent, stored in a session or added to Claude's history, and the log never has the
+  dictation.
+
 ## HTTP endpoints by area
 See `api.md` for the full HTTP endpoint catalog and auth flows.
 

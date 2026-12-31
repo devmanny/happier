@@ -83,6 +83,7 @@ import { parseAgentIdentityV1 } from '@happier-dev/protocol';
 import type { RpcHandlerManager } from '../rpc/RpcHandlerManager';
 import type { MemoryWorkerHandle } from '@/daemon/memory/memoryWorker';
 import { registerMachineMemoryRpcHandlers } from './rpcHandlers.memory';
+import { registerMachineMessageComposeRpcHandlers } from './rpcHandlers.messageCompose';
 import { registerMachineTerminalRpcHandlers } from './rpcHandlers.terminal';
 import { registerMachineMcpServersRpcHandlers } from './rpcHandlers.mcpServers';
 import { registerMachineDirectSessionsRpcHandlers } from './rpcHandlers.directSessions';
@@ -1202,6 +1203,7 @@ export function registerMachineRpcHandlers(params: Readonly<{
       memoryWorker,
     });
   }
+  registerMachineMessageComposeRpcHandlers({ rpcHandlerManager });
   if (handlers.daemonServerWorkScheduler) {
     registerMachineServerWorkRpcHandlers({
       rpcHandlerManager,

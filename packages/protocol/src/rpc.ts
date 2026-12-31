@@ -22,6 +22,8 @@ export const RPC_METHODS = {
   /** Conversation search on this machine (`memory/messageSearchSwitch.ts`). */
   DAEMON_MEMORY_MESSAGE_SEARCH_STATUS: 'daemon.memory.messageSearch.status',
   DAEMON_MEMORY_MESSAGE_SEARCH_SET: 'daemon.memory.messageSearch.set',
+  /** A message written from a dictation, in the user's style (`messageCompose/messageCompose.ts`). */
+  DAEMON_MESSAGE_COMPOSE: 'daemon.message.compose',
   DAEMON_MCP_SERVERS_TEST: 'daemon.mcpServers.test',
   DAEMON_MCP_SERVERS_DETECT: 'daemon.mcpServers.detect',
   DAEMON_MCP_SERVERS_PREVIEW: 'daemon.mcpServers.preview',

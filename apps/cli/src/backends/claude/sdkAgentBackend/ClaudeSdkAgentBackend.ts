@@ -11,6 +11,7 @@ import { ClaudeTurnChangeTracker } from '../utils/ClaudeTurnChangeTracker';
 import { isClaudeExplicitDiffToolInput } from '../utils/isClaudeExplicitDiffToolInput';
 import type { AcpPermissionHandler } from '@/agent/acp/AcpBackend';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
+import { buildClaudeEffortCliArgs, type ClaudeEffortLevel } from '@/backends/claude/utils/claudeEffort';
 import {
   createClaudeProviderActivityLedger,
   normalizeClaudeProviderTaskEvent,
@@ -26,6 +27,28 @@ type PendingTurn = {
   buffer: string[];
   hasStreamedText: boolean;
 };
+
+/**
+ * A run that only writes text from `systemPrompt`: Claude Code starts without the user's settings,
+ * instructions (CLAUDE.md), hooks, skills or MCP servers, without tools, and keeps no transcript.
+ * Loaded, those reach the text (a signature an agent is told to add) and slow down the answer.
+ */
+export type ClaudeTextOnlyRun = Readonly<{ systemPrompt: string; effort: ClaudeEffortLevel }>;
+
+function textOnlyQueryOptions(run: ClaudeTextOnlyRun, modelId: string) {
+  return {
+    customSystemPrompt: run.systemPrompt,
+    strictMcpConfig: true,
+    extraArgs: [
+      // `=` with nothing after it is "none"; an empty argument of its own can get lost on Windows.
+      '--setting-sources=',
+      '--tools=',
+      '--disable-slash-commands',
+      '--no-session-persistence',
+      ...buildClaudeEffortCliArgs({ modelId, effort: run.effort }),
+    ],
+  };
+}
 
 export class ClaudeSdkAgentBackend implements AgentBackend {
   private readonly listeners: AgentMessageHandler[] = [];
@@ -72,6 +95,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       permissionHandler: AcpPermissionHandler;
       settingsPath?: string;
       env?: NodeJS.ProcessEnv;
+      textOnly?: ClaudeTextOnlyRun;
     }>,
   ) {
     this.env = this.opts.env ?? {};
@@ -153,6 +177,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         canCallTool,
         settingsPath: this.opts.settingsPath,
         env: this.env,
+        ...(this.opts.textOnly ? textOnlyQueryOptions(this.opts.textOnly, this.opts.modelId) : {}),
         ...(params.resume ? { resume: params.resume } : {}),
         abort: this.abortController.signal,
         stderr: (data) => {
