@@ -656,6 +656,11 @@ call, Siri or headphones that come and go stop the voice without it ever saying 
 it had reached (`ReadAloudRecovery`), and what stopped it is saved for `happier diagnostics pull`
 (`readAloudStopped`).
 
+With the app minimized, auto read stays awake while the agent works, however long it's silent, and for half an hour
+after its turn: it often comes back on its own (a test run, an upload, another session's answer). Then it goes to
+sleep, so silence and an open connection don't run for hours, and the Live Activity says it's paused until the app
+is opened (`AutoReadIdle`). While Oído listens it doesn't sleep: the app is awake anyway.
+
 While a message of a conversation is read aloud, the sentence being said keeps its light and the rest of the message goes dimmer
 (`ReadingLight.swift`; Manny chose it over a marker). It goes by sentences, the same ones the player shows and its
 buttons skip, so it doesn't flicker word by word. `SpokenText.marks` finds each one in the text as shown, also where

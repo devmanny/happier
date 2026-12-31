@@ -45,7 +45,7 @@ final class MessageSpeaker: NSObject {
     /// Multiple composer windows must not release another recorder's suspension.
     @ObservationIgnored private var recordingOwners: Set<ObjectIdentifier> = []
     @ObservationIgnored private var isInBackground = false
-    /// Auto read stops by itself after 10 minutes in the background with nothing to read.
+    /// Auto read goes to sleep by itself in the background, once nothing is coming.
     @ObservationIgnored private var idle = AutoReadIdle()
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     /// What a call, Siri or new headphones stopped starts again (`recover`).
@@ -219,27 +219,34 @@ final class MessageSpeaker: NSObject {
 
     /// Re-arms the idle stop after anything that changes whether there is something to read.
     private func noteIdle() {
-        guard autoReadSessionId != nil else { return }
-        // The agent thinking or running tools isn't something to read: only messages count.
-        let state = AutoReadIdle.State(reading: speakingText != nil, waiting: queue.waiting, inBackground: isInBackground)
+        guard let sessionId = autoReadSessionId, let store = autoReadStore else { return }
         let now = Date().timeIntervalSince1970
-        idle.note(state, at: now)
+        idle.note(.init(reading: speakingText != nil, waiting: queue.waiting, inBackground: isInBackground,
+                        // By now's clock, not the last news': without a connection nothing is on its way.
+                        working: store.sessions[sessionId]?.status() == .working,
+                        awakeAnyway: store.keepsConnectionInBackground(without: Self.connectionHold)), at: now)
         idleTask?.cancel()
         idleTask = nil
-        guard let deadline = idle.deadline else { return }
+        guard isInBackground, !idle.isAsleep else { return }
+        // Without a deadline too, looked at now and then: an agent whose computer went off, or Oído once it
+        // stops, says nothing here.
+        let wait = idle.deadline.map { max(0, $0 - now) } ?? idle.limit
         idleTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(0, deadline - now)))
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
-            self?.pauseIfIdle()
+            self?.sleepIfIdle()
         }
     }
 
-    /// Five minutes in the background with nothing new to read: auto read goes to sleep. The
+    /// Nothing to read and nothing on its way for a good while in the background: auto read goes to sleep. The
     /// silent keep-alive stops, the connection goes back to the ordinary background (suspended),
     /// and the Live Activity says it's paused; it wakes when the app comes back to the front.
-    private func pauseIfIdle() {
-        guard autoReadSessionId != nil, let store = autoReadStore,
-              idle.sleepIfDue(at: Date().timeIntervalSince1970) else { return }
+    private func sleepIfIdle() {
+        // As things are now: a turn may have started since the count did.
+        noteIdle()
+        guard let store = autoReadStore, idle.sleepIfDue(at: Date().timeIntervalSince1970) else { return }
+        idleTask?.cancel()
+        idleTask = nil
         setKeepAlive(false)
         store.releaseConnectionInBackground(Self.connectionHold)
         refreshActivity()
@@ -556,7 +563,7 @@ final class MessageSpeaker: NSObject {
         if idle.isAsleep {
             let asleep = ActivityContent(state: ReadAloudAttributes.ContentState(
                 title: String(localized: "Auto-read paused"),
-                snippet: String(localized: "Nothing new to read for 5 minutes. Open Happier to resume."),
+                snippet: String(localized: "Nothing new to read for a while. Open Happier to resume."),
                 isSpeaking: false, isPaused: true, waiting: 0, autoRead: true), staleDate: nil)
             if let activity {
                 nonisolated(unsafe) let current = activity

@@ -1614,6 +1614,8 @@ public final class HappierStore {
     /// instead of closing with the app, and comes back if it had already closed.
     @ObservationIgnored private var backgroundHolds: Set<String> = []
     public var keepsConnectionInBackground: Bool { !backgroundHolds.isEmpty }
+    /// Whether it stays open without this holder.
+    public func keepsConnectionInBackground(without reason: String) -> Bool { backgroundHolds.contains { $0 != reason } }
 
     public func holdConnectionInBackground(_ reason: String) {
         backgroundHolds.insert(reason)
