@@ -520,6 +520,8 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
     public mutating func checkDraft(before: String?, after: String?, hasText: Bool, field: UUID? = nil) {
         guard let draft else { return }
         guard hasText, let place = draft.found(before: before, after: after) else { return self.draft = nil }
+        // A field that doesn't say which one it is says nothing of the draft's either.
+        guard let field else { return }
         if let draftField, field != draftField, place.text != draft.versions.last { return self.draft = nil }
         draftField = field
     }

@@ -417,6 +417,20 @@ import Testing
         #expect(field.typing.draft == nil)
     }
 
+    @Test func aFieldThatDoesNotSayWhichOneItIsKeepsTheDraft() {
+        var typing = KeyboardTyping()
+        let field = UUID()
+        _ = typing.edit(for: .init(phase: .off, take: 0, final: true), before: "")
+        _ = typing.edit(for: .init(phase: .ready, take: 1, text: "Llego tarde", final: true), before: "")
+        typing.checkDraft(before: "Llego tarde", after: "", hasText: true, field: field)
+        // Edited by hand, and iPadOS says nothing about the field while Happier comes to the front.
+        typing.checkDraft(before: "Llego muy tarde", after: "", hasText: true, field: nil)
+        #expect(typing.draft != nil)
+        // It's still that field's: another one with other words isn't it.
+        typing.checkDraft(before: "Llego muy tarde", after: "", hasText: true, field: UUID())
+        #expect(typing.draft == nil)
+    }
+
     @Test func aLongTextTheFieldReportsCutIsChangedWhole() {
         let long = (1...60).map { "palabra\($0)" }.joined(separator: " ")
         var typing = Field().typing
@@ -546,5 +560,27 @@ import Testing
         var reloaded = try JSONDecoder().decode(KeyboardAutoStart.self, from: JSONEncoder().encode(start))
         let started = starts(&reloaded, after: 5)
         #expect(started)
+    }
+}
+
+/// UIKit promises a document always has an identity, and iPadOS gives none while the field is let go
+/// of (Happier opening beside it). Reading it as promised closes the keyboard (31 Dec 2026).
+@Suite struct KeyboardFieldTests {
+    private final class Document: NSObject {
+        @objc let documentIdentifier: NSUUID?
+        init(_ identifier: UUID?) { documentIdentifier = identifier.map { $0 as NSUUID } }
+    }
+
+    @Test func aDocumentWithoutAnIdentityHasNone() {
+        #expect(KeyboardField.identifier(of: Document(nil)) == nil)
+    }
+
+    @Test func aDocumentSaysWhichFieldItIs() {
+        let field = UUID()
+        #expect(KeyboardField.identifier(of: Document(field)) == field)
+    }
+
+    @Test func somethingThatIsNoDocumentHasNone() {
+        #expect(KeyboardField.identifier(of: NSObject()) == nil)
     }
 }
