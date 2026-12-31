@@ -435,15 +435,18 @@ private struct ChatConversationContent: View, Equatable {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle(facts.heading.title)
-        // A sub-session's title opens the session it belongs to (Manny's ask, Dec 2026).
-        .navigationSubtitle(facts.heading.subtitle)
         .background {
-            // Only there: an empty title menu still shows its chevron. Held by a view of its own so
-            // the conversation keeps its state when the session gains or loses its parent. In islands
-            // the title isn't the bar's, and its own menu has it (`SessionComputerButton`).
-            if let parent = facts.heading.parent, !headerIsIslands {
-                Color.clear.toolbarTitleMenu {
-                    Button(parent.openTitle, systemImage: SessionHeading.Parent.openSymbol) { store.open(parent) }
+            // Held by views of their own so the conversation keeps its state when the window or the session's
+            // parent changes. In islands the title has both (`SessionComputerButton`), and the iPhone's bar would
+            // draw the subtitle again under it.
+            if !headerIsIslands {
+                Color.clear.navigationSubtitle(facts.heading.subtitle)
+                // A sub-session's title opens the session it belongs to (Manny's ask, Dec 2026). Only there: an
+                // empty title menu still shows its chevron.
+                if let parent = facts.heading.parent {
+                    Color.clear.toolbarTitleMenu {
+                        Button(parent.openTitle, systemImage: SessionHeading.Parent.openSymbol) { store.open(parent) }
+                    }
                 }
             }
         }
@@ -880,8 +883,6 @@ private struct SessionToolbar: ViewModifier {
     @State private var screenMachineId: String?
     @State private var terminalPlace: TerminalPlace?
     @State private var moving: Move?
-    /// How wide the bar is, for the title's island.
-    @State private var barWidth: CGFloat = 0
     @Binding var showActivity: Bool
     @Binding var finding: Bool
     @Binding var jumpTo: String?
@@ -892,17 +893,16 @@ private struct SessionToolbar: ViewModifier {
     @State private var showBrowser = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
-    @Environment(\.inSessionWindow) private var inSessionWindow
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Environment(BrowserModel.self) private var browser
 
-    /// A back button sits left of the title: the conversation was pushed over the session list
-    /// (iPhone, a narrow iPad window). A window of its own has none.
-    private var hasBackButton: Bool {
+    /// The iPhone, or a small iPad window, a conversation's own too: with three buttons its title had no room
+    /// left at all (Manny, Dec 2026).
+    private var isNarrow: Bool {
         #if os(iOS)
-        horizontalSizeClass == .compact && !inSessionWindow
+        horizontalSizeClass == .compact
         #else
         false
         #endif
@@ -915,9 +915,9 @@ private struct SessionToolbar: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        // The title matters most: at most three buttons beside it, and beside a back button only ⓘ, with
+        // The title matters most: at most three buttons beside it, and in a narrow bar only ⓘ, with
         // everything else (`SessionToolbarLayout`).
-        let slots = SessionToolbarLayout.slots(hasBackButton: hasBackButton)
+        let slots = SessionToolbarLayout.slots(isNarrow: isNarrow)
         content
             #if os(macOS)
             // Search keeps its shortcut now that it lives in the ⓘ menu.
@@ -929,29 +929,27 @@ private struct SessionToolbar: ViewModifier {
                     .accessibilityHidden(true)
             }
             #endif
-            .environment(\.headerIsIslands, hasBackButton)
-            .toolbar(removing: hasBackButton ? .title : nil)
-            .onGeometryChange(for: CGFloat.self) { [hasBackButton] in hasBackButton ? $0.size.width : 0 } action: { barWidth = $0 }
+            .environment(\.headerIsIslands, isNarrow)
             .toolbar {
                 #if os(iOS)
-                ToolbarSpacer(.fixed, placement: .topBarLeading)
-                ToolbarItem(placement: .topBarLeading) {
-                    if hasBackButton {
-                        SessionTitleIsland(details: details, barWidth: barWidth, perform: perform)
-                    } else {
-                        SessionComputerButton(details: details, perform: perform)
-                    }
+                if isNarrow {
+                    // In the title's place, which the bar fits between its buttons. Not one more item: when those
+                    // don't fit by a point, the bar puts them all away in a "…", ≡ included.
+                    ToolbarItem(placement: .principal) { SessionComputerButton(details: details, showsTitle: true, perform: perform) }
+                } else {
+                    ToolbarSpacer(.fixed, placement: .topBarLeading)
+                    ToolbarItem(placement: .topBarLeading) { SessionComputerButton(details: details, perform: perform) }
+                        .sharedBackgroundVisibility(.hidden)
                 }
-                .sharedBackgroundVisibility(.hidden)
                 #else
                 ToolbarItem(placement: .navigation) { SessionComputerButton(details: details, perform: perform) }
                 #endif
                 if slots.contains(.readAloud) {
                     ToolbarItem(placement: .primaryAction) { AutoReadButton(sessionId: sessionId, color: details.folderColor?.color ?? .userBubble) }
                 }
-                SessionUsageToolbar(sessionId: sessionId, hasBackButton: hasBackButton)
+                SessionUsageToolbar(sessionId: sessionId, isNarrow: isNarrow)
                 ToolbarItem(placement: .primaryAction) {
-                    SessionDetailsMenu(details: details, readAloudInMenu: !slots.contains(.readAloud), usageInMenu: hasBackButton, perform: perform).equatable()
+                    SessionDetailsMenu(details: details, readAloudInMenu: !slots.contains(.readAloud), usageInMenu: isNarrow, perform: perform).equatable()
                 }
             }
             .modifier(RenameSessionAlert(session: $renaming))
@@ -1055,38 +1053,22 @@ private struct SessionToolbar: ViewModifier {
 
 private struct SessionUsageToolbar: ToolbarContent {
     let sessionId: String
-    let hasBackButton: Bool
+    let isNarrow: Bool
     @Environment(HappierStore.self) private var store
 
     var body: some ToolbarContent {
         let usage = SessionUsage(sessionId, in: store)
-        if let usage, usage.slots(hasBackButton: hasBackButton).contains(.usage) {
+        if let usage, usage.slots(isNarrow: isNarrow).contains(.usage) {
             ToolbarItem(placement: .primaryAction) { SessionUsageButton(usage: usage) }
         }
     }
 }
 
 private extension SessionUsage {
-    func slots(hasBackButton: Bool) -> [SessionToolbarLayout.Slot] {
-        SessionToolbarLayout.slots(hasBackButton: hasBackButton, usage: [contextFraction, weeklyFraction])
+    func slots(isNarrow: Bool) -> [SessionToolbarLayout.Slot] {
+        SessionToolbarLayout.slots(isNarrow: isNarrow, usage: [contextFraction, weeklyFraction])
     }
 }
-
-#if os(iOS)
-/// The title between ≡ and the buttons at the right, which are one more when the usage comes out. A view of its
-/// own: it follows the usage without redrawing the bar.
-private struct SessionTitleIsland: View {
-    let details: SessionDetailsMenu.Details
-    let barWidth: CGFloat
-    let perform: (SessionDetailsMenu.Action) -> Void
-    @Environment(HappierStore.self) private var store
-
-    var body: some View {
-        let slots = SessionUsage(details.sessionId, in: store)?.slots(hasBackButton: true) ?? SessionToolbarLayout.slots(hasBackButton: true)
-        SessionComputerButton(details: details, titleWidth: SessionToolbarLayout.titleWidth(bar: barWidth, trailingButtons: slots.count), perform: perform)
-    }
-}
-#endif
 
 /// Which side of the conversation an item sits on, for grouping and bubble tails.
 private enum Side: Equatable {
