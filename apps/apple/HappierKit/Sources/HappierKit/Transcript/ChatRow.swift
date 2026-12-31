@@ -2,7 +2,8 @@ import Foundation
 
 /// A rendered transcript row. All the agent says shows, while it works and once it's done, its thinking
 /// included, with the steps between (tools, events, thoughts it keeps to itself) folded into one `.work` line
-/// each: how it got there is always in sight (Manny, 29 Dec 2026, asked for twice). What other sessions
+/// each: how it got there is in sight (Manny, 29 Dec 2026, asked for twice) unless the reader puts the thinking
+/// away, which is up to them (`hidingThinking`). What other sessions
 /// reported, when the agent had nothing to say about it, is one `.updates` line. Inside an expanded `.work`,
 /// consecutive tools collapse into `.tools`.
 public enum ChatRow: Identifiable, Sendable, Equatable {
@@ -34,8 +35,8 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
     }
 
     /// The conversation's rows. `working` means the latest turn is still running, so its latest steps are in
-    /// progress.
-    public static func rows(from items: [ChatItem], working: Bool) -> [ChatRow] {
+    /// progress. `hidingThinking` (ⓘ › Hide Thinking) folds the thinking with the steps around it.
+    public static func rows(from items: [ChatItem], working: Bool, hidingThinking: Bool = false) -> [ChatRow] {
         // What the user or another session said, and the agent's turn after it.
         var blocks: [(said: ChatItem?, turn: ArraySlice<ChatItem>)] = []
         var start = items.startIndex
@@ -69,7 +70,7 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             let isRunning = working && index == blocks.count - 1
             guard let said = block.said, said.isUpdate else {
                 if let said = block.said { rows.append(.item(said)) }
-                rows += turn(block.turn, running: isRunning)
+                rows += turn(block.turn, running: isRunning, hidingThinking: hidingThinking)
                 continue
             }
             let answer = answer(of: block.turn).flatMap { at in
@@ -77,7 +78,7 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             }
             if isRunning || answer != nil {
                 gather([said])
-                rows += turn(block.turn, running: isRunning)
+                rows += turn(block.turn, running: isRunning, hidingThinking: hidingThinking)
                 continue
             }
             // Nothing to tell the user: what it looked at goes with the report.
@@ -98,7 +99,8 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
     }
 
     /// All it says, and the steps in between.
-    private static func turn(_ turn: ArraySlice<ChatItem>, running: Bool) -> [ChatRow] {
+    private static func turn(_ turn: ArraySlice<ChatItem>, running: Bool, hidingThinking: Bool) -> [ChatRow] {
+        func isSaid(_ item: ChatItem) -> Bool { item.isMessage || !hidingThinking && item.isThoughtInWords }
         var rows: [ChatRow] = []
         var run: [ChatItem] = []
         func fold(inProgress: Bool) {
@@ -106,10 +108,10 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
             rows.append(.work(steps: run, id: "work:\(run[0].id)", inProgress: inProgress))
             run = []
         }
-        let lastMessage = turn.lastIndex { $0.isMessage || $0.isThoughtInWords }
+        let lastMessage = turn.lastIndex(where: isSaid)
         for index in turn.indices {
             let item = turn[index]
-            if item.isMessage || item.isThoughtInWords {
+            if isSaid(item) {
                 fold(inProgress: false)
                 rows.append(.item(item))
             } else if item.staysVisible {
@@ -123,6 +125,16 @@ public enum ChatRow: Identifiable, Sendable, Equatable {
         }
         fold(inProgress: running)
         return rows
+    }
+
+    /// The first transcript item in the row.
+    public var firstItemId: String? {
+        switch self {
+        case .item(let item): item.id
+        case .work(let steps, _, _): steps.first?.id
+        case .tools(let tools, _): tools.first?.itemId
+        case .updates(let items, _): items.first?.id
+        }
     }
 
     /// The row where a transcript item is, folded or not.

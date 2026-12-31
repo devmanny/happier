@@ -614,7 +614,9 @@ Not yet: live voice conversations, artifacts, file diffs.
 **The conversation shows all the agent says and thinks**, while it works and once it's done, with the steps in
 between (tools, thoughts without words) in a line each that opens: "Worked for 3m 12s · 14 steps"
 (`ChatRow.rows`). A finished turn folded into one line and its answer was tried for a day and taken back, and so
-was folding its thinking: how the agent got there must always be in sight. Claude Code only hands over its
+was folding its thinking: how the agent got there must be in sight. Whoever finds the thinking in the way puts it
+away with ⓘ › **Hide Thinking**, for every conversation on that device: it goes with the steps around it, where it
+still opens, until **Show Thinking** (`ThinkingMenuButton`). Claude Code only hands over its
 thinking in words with `"showThinkingSummaries": true` in its `settings.json`; without it, it comes empty.
 Thinking is never read aloud. What other sessions report, with the replies that are only for the record (`<fyi>`), is one line:
 "3 updates from your sessions · 1 failed" (`UpdatesRow`). Days are separated; the time of each message shows

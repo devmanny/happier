@@ -45,12 +45,24 @@ import Testing
     }
 
     /// A thought with words is part of how it got there; one the agent kept to itself is only a step.
-    @Test func aThoughtWithWordsIsNeverFolded() {
+    @Test func aThoughtWithWordsShowsUnlessHidden() {
         let items = [user("q"), text(" ", thinking: true), tool("1"), text("plan", thinking: true), tool("2"), text("answer")]
         #expect(shape(ChatRow.rows(from: items, working: false)) == ["user:q", "work2", "text:plan", "work1", "text:answer"])
         #expect(shape(ChatRow.rows(from: Array(items.prefix(5)), working: true)) == ["user:q", "work2", "text:plan", "work1…"])
         // While it reports on another session with nothing to say to the user, it goes with the report.
         #expect(shape(ChatRow.rows(from: [notice("n1"), text("plan", thinking: true), said("a", "<fyi>\nNoted.")], working: false)) == ["updates3"])
+    }
+
+    /// Thinking put out of sight (ⓘ › Hide Thinking) goes with the steps around it, where it still opens; all the
+    /// agent says stays.
+    @Test func hiddenThinkingFoldsWithTheStepsAroundIt() {
+        let items = [user("q"), text("plan", thinking: true), tool("1"), text("plan 2", thinking: true), tool("2"), text("narration"),
+                     text("plan 3", thinking: true), text("answer")]
+        let hidden = ChatRow.rows(from: items, working: false, hidingThinking: true)
+        #expect(shape(hidden) == ["user:q", "work4", "text:narration", "work1", "text:answer"])
+        #expect(ChatRow.rowId(showing: "plan 2", in: hidden) == hidden[1].id)
+        // The turn that's running shows it's thinking in its line.
+        #expect(shape(ChatRow.rows(from: Array(items.prefix(4)), working: true, hidingThinking: true)) == ["user:q", "work3…"])
     }
 
     @Test func nothingYouSaidIsLost() {
