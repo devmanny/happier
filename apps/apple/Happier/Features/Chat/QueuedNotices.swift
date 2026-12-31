@@ -1,9 +1,10 @@
 import HappierKit
 import SwiftUI
 
-/// What other sessions sent while the agent works, waiting in line under the header: one at a time, the next to
-/// get in first, and the rest by swiping. They used to pile up at the end of the conversation, always below what
-/// you had just written (Manny, Dec 2026). Touching one shows all it says and what can be done with it.
+/// What other sessions sent while the agent works, waiting in line under the header: a capsule each, no wider than
+/// its session's name, the next to get in first and the rest by swiping. They used to pile up at the end of the
+/// conversation, always below what you had just written (Manny, Dec 2026). Touching one shows all it says and what
+/// can be done with it.
 struct QueuedNotices: View {
     let messages: [PendingMessage]
     let sessionId: String
@@ -14,11 +15,7 @@ struct QueuedNotices: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                    card(message, position: index + 1)
-                        // The next one peeks out, so it's plain there are more.
-                        .containerRelativeFrame(.horizontal) { width, _ in max(0, min(messages.count > 1 ? width - 36 : width, 420)) }
-                }
+                ForEach(messages) { capsule($0) }
             }
             .scrollTargetLayout()
         }
@@ -33,33 +30,25 @@ struct QueuedNotices: View {
         }
     }
 
-    private func card(_ message: PendingMessage, position: Int) -> some View {
+    private func capsule(_ message: PendingMessage) -> some View {
         Button {
             AppHaptics.light()
             opened = message
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 Image(systemName: message.sessionNotice?.kind.symbol ?? SessionNotice.Kind.messageSymbol)
-                    .foregroundStyle(message.sessionNotice?.kind.color ?? .secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title(message)).font(.footnote.weight(.semibold))
-                    Text(says(message))
-                        .font(.caption)
-                        .foregroundStyle(message.isStuck ? Color.orange : Color.secondary)
-                }
-                .lineLimit(1)
-                Spacer(minLength: 0)
-                if messages.count > 1 {
-                    Text("\(position)/\(messages.count)").font(.caption2).monospacedDigit().foregroundStyle(.secondary)
-                }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(message.isStuck ? .orange : message.sessionNotice?.kind.color ?? .secondary)
+                Text(title(message)).font(.footnote.weight(.medium)).lineLimit(1)
             }
-            .padding(.horizontal, 14)
+            .frame(maxWidth: 190, minHeight: 18)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .glassEffect(.regular, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.pressable)
+        .accessibilityLabel("\(title(message)), \(says(message))")
     }
 
     private func title(_ message: PendingMessage) -> String {
@@ -68,7 +57,7 @@ struct QueuedNotices: View {
         return notice?.relatedSessionTitle ?? notice?.relatedSessionId.flatMap { store.sessions[$0]?.title } ?? String(localized: "Subagent")
     }
 
-    /// What happened, and how what it said begins.
+    /// What happened and how what it said begins, for VoiceOver: the icon says it by its color.
     private func says(_ message: PendingMessage) -> String {
         if message.isStuck { return String(localized: "Couldn't be delivered") }
         let text = message.sessionNotice.map { $0.detail ?? "" } ?? message.text

@@ -622,7 +622,8 @@ still opens, until **Show Thinking** (`ThinkingMenuButton`). Claude Code only ha
 thinking in words with `"showThinkingSummaries": true` in its `settings.json`; without it, it comes empty.
 Thinking is never read aloud. What other sessions report, with the replies that are only for the record (`<fyi>`), is one
 capsule too, with how many there were and what failed or needs you (`UpdatesRow`). Until the agent's turn ends they wait in
-line under the header, outside the conversation: a carousel with the next to get in first (`QueuedNotices`). Days are separated; the time of each message shows
+line under the header, outside the conversation: a capsule each, with what happened by its icon and the session's name,
+the next to get in first and the rest by swiping (`QueuedNotices`). Days are separated; the time of each message shows
 while dragging the conversation to the left (`MessageTimes`), and on a Mac or with a pointer in the message's
 menu. Search, a pinned message or a search result open the line that holds what they're looking for.
 A narrow bar (the iPhone, a small iPad window) only has ⓘ: the usage rings come out when a limit reaches 80%
