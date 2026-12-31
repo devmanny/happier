@@ -71,8 +71,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// Opens the app. A keyboard has no `UIApplication.shared`; the app object is reached through
-    /// the responder chain, as every keyboard that opens its app does.
-    func openApp(_ url: URL) {
+    /// the responder chain, as every keyboard that opens its app does. False when it isn't there.
+    func openApp(_ url: URL) -> Bool {
         let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let current = responder {
@@ -81,10 +81,11 @@ final class KeyboardViewController: UIInputViewController {
                 let open = unsafeBitCast(application.method(for: selector), to: Open.self)
                 open(application, selector, url as NSURL, NSDictionary(), nil)
                 log.notice("opened the app")
-                return
+                return true
             }
             responder = current.next
         }
         log.error("couldn't open the app: no application in the responder chain")
+        return false
     }
 }

@@ -51,6 +51,7 @@ final class KeyboardModel {
     @ObservationIgnored private var observers: [DictationKeyboard.Observer] = []
     @ObservationIgnored private var typing = KeyboardTyping()
     @ObservationIgnored private var fallback: Task<Void, Never>?
+    @ObservationIgnored private var givingUp: Task<Void, Never>?
     @ObservationIgnored private var noticeEnds: Task<Void, Never>?
     /// Our own edits take a moment to reach what the field reports; it's read once they have.
     @ObservationIgnored private var settling: Task<Void, Never>?
@@ -137,7 +138,7 @@ final class KeyboardModel {
         fallback?.cancel()
         settling?.cancel()
         settling = nil
-        waiting = false
+        stopWaiting()
     }
 
     func fieldChanged() {
@@ -311,7 +312,7 @@ final class KeyboardModel {
         // While a take types, the draft is on its way.
         if !(listening && status?.kind == nil) {
             typing.checkDraft(before: proxy.documentContextBeforeInput, after: proxy.documentContextAfterInput,
-                              hasText: proxy.hasText, field: proxy.documentIdentifier)
+                              hasText: proxy.hasText, field: KeyboardField.identifier(of: proxy))
         }
         saveTyping()
         showDraft()
@@ -363,13 +364,36 @@ final class KeyboardModel {
     private func open(for action: DictationKeyboard.Command.Action, change: String?) {
         autoStart.opened(for: action, change: change)
         saveAutoStart()
-        waiting = true
-        controller?.openApp(DictationKeyboard.openURL)
+        wait()
+        if controller?.openApp(DictationKeyboard.openURL) != true { giveUp() }
     }
 
     private func send(_ command: DictationKeyboard.Command) {
-        waiting = [.start, .ask, .rewrite, .finish, .next].contains(command.action)
+        if [.start, .ask, .rewrite, .finish, .next].contains(command.action) { wait() } else { stopWaiting() }
         channel?.send(command)
+    }
+
+    /// The keys wait for the app no longer than it would act on a command: past that nothing is
+    /// coming, and they'd stay spinning, unable to be tapped again.
+    private func wait() {
+        waiting = true
+        givingUp?.cancel()
+        givingUp = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(DictationKeyboard.Command.lifetime))
+            if !Task.isCancelled { self?.giveUp() }
+        }
+    }
+
+    private func stopWaiting() {
+        givingUp?.cancel()
+        if waiting { waiting = false }
+    }
+
+    private func giveUp() {
+        guard waiting else { return }
+        log.error("Happier didn't answer")
+        stopWaiting()
+        show(String(localized: "Happier didn’t answer. Tap again, or open Happier first."))
     }
 
     private func levelChanged() {
@@ -383,7 +407,7 @@ final class KeyboardModel {
         let last = self.status
         if status.take != last?.take { levels = [] }
         if status != last { self.status = status }
-        if status.isListening() || status.isWriting() || status.final || status.phase == .off { waiting = false }
+        if status.isListening() || status.isWriting() || status.final || status.phase == .off { stopWaiting() }
         // Told once, as it happens: the status keeps it until the next take.
         if let error = status.error, last?.error != error || last?.take != status.take, last != nil || autoStart.requested != nil {
             show(error)
