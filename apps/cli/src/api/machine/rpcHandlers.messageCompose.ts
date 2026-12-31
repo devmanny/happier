@@ -12,12 +12,12 @@ export function registerMachineMessageComposeRpcHandlers(params: Readonly<{
     const request = MessageComposeRequestV1Schema.safeParse(raw);
     if (!request.success) return { v: 1, ok: false, errorCode: 'invalid_parameters', error: 'invalid_parameters' };
     try {
-      const text = await composeMessageWithClaude(request.data.dictation);
+      const text = await composeMessageWithClaude(request.data);
       if (text) return { v: 1, ok: true, text };
       logger.warn('[MESSAGE COMPOSE] The model answered nothing');
       return { v: 1, ok: false, errorCode: 'compose_failed', error: 'The model answered nothing' };
     } catch (error) {
-      // Never the dictation: it's the user's private message.
+      // Never the draft or the change: they're the user's private message.
       const message = error instanceof Error ? error.message : String(error);
       logger.warn(`[MESSAGE COMPOSE] The model failed: ${message}`);
       return { v: 1, ok: false, errorCode: 'compose_failed', error: message };

@@ -1,5 +1,7 @@
 import { homedir } from 'node:os';
 
+import type { MessageComposeRequestV1 } from '@happier-dev/protocol';
+
 import { createExecutionRunPermissionHandler } from '@/agent/executionRuns/policy/executionRunPermissionDecision';
 import { runEphemeralExecutionRunTextPrompt } from '@/agent/executionRuns/runtime/runEphemeralExecutionRunTextPrompt';
 
@@ -10,16 +12,20 @@ import { readClaudeWritingStyle } from './readClaudeWritingStyle';
 const MODEL = 'sonnet';
 const EFFORT = 'low';
 
-const INSTRUCTIONS = `You write chat messages for the user, who dictates to you. They read what you write and send it themselves, as their own words.
+const INSTRUCTIONS = `You write chat messages for the user. They read what you write and send it themselves, as their own words.
 
-You receive what they said out loud. Usually it tells you what to say to someone ("tell him I'll be late", "dile que no puedo"); sometimes it already is the message. It can have filler words, repetitions and corrections halfway ("tomorrow, no, Friday"): keep only what they ended up meaning.
+You receive one of these:
+- What they dictated. Usually it tells you what to say to someone ("tell him I'll be late", "dile que no puedo"); sometimes it already is the message. Write that message.
+- A message already written, and what they say about it ("simpler", "no, add that I'm stopping for gas", "leave it as it was"). Make that change and leave the rest of the message as it is, their own edits included.
 
-Write that message, to that person, in the first person, ready to send:
+Everything they say is spoken: it can have filler words, repetitions and corrections halfway. Keep only what they ended up meaning ("tomorrow no Friday" and "a las cuatro no a las cinco" mean Friday and five).
+
+The message goes to that person, in the first person, ready to send:
 - Only what they asked to say. Never add reasons, times, apologies, promises, greetings or thanks they didn't say.
-- In the language they dictated in, unless they ask for another one ("in English", "en inglés"). Asking for a language is an instruction for you, not part of the message.
+- In the language they dictated in, or the message is in, unless they ask for another one ("in English", "en inglés"). Asking for a language or a change is an instruction for you, not part of the message.
 - It goes into one text field: at most one line per idea, without blank lines.
 
-Answer with the text of the message and nothing else: no quotes, no explanation, no signature, no alternatives.`;
+Answer with the text of the whole message and nothing else: no quotes, no explanation, no signature, no alternatives.`;
 
 /** After the style on purpose: said before it, a voice that "starts in lowercase" won over them. */
 const ABOVE_THE_STYLE = `Whatever the style says:
@@ -39,8 +45,18 @@ function withCapitalOpeningI(text: string): string {
   return text.replace(/^i(?=['’\s])/gmu, 'I');
 }
 
-/** The message the user's dictation asks for, in their style; throws when Claude doesn't answer. */
-export async function composeMessageWithClaude(dictation: string): Promise<string> {
+function prompt(request: MessageComposeRequestV1): string {
+  if (!request.change) return `What the user dictated:\n${request.draft}`;
+  const earlier = (request.earlier ?? []).map((version, index) => `Version ${index + 1}:\n${version}`);
+  return [
+    ...(earlier.length > 0 ? [`What the message was before, oldest first (the first is what they dictated):\n\n${earlier.join('\n\n')}`] : []),
+    `The message now:\n${request.draft}`,
+    `What the user says about it:\n${request.change}`,
+  ].join('\n\n');
+}
+
+/** The message the request asks for, in the user's style; throws when Claude doesn't answer. */
+export async function composeMessageWithClaude(request: MessageComposeRequestV1): Promise<string> {
   const style = await readClaudeWritingStyle(process.env);
   const cwd = homedir();
   const text = await runEphemeralExecutionRunTextPrompt({
@@ -50,7 +66,7 @@ export async function composeMessageWithClaude(dictation: string): Promise<strin
     modelId: MODEL,
     permissionMode: 'no_tools',
     intent: 'message_compose',
-    prompt: `What the user dictated:\n${dictation}`,
+    prompt: prompt(request),
     createBackend: () => new ClaudeSdkAgentBackend({
       cwd,
       modelId: MODEL,

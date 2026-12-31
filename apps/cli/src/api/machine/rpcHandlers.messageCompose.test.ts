@@ -91,7 +91,7 @@ describe('daemon.message.compose', () => {
     await mkdir(join(root, 'claude', 'skills', 'my-writing-style'), { recursive: true });
     await writeFile(join(root, 'claude', 'skills', 'my-writing-style', 'SKILL.md'), PROFILE);
 
-    await expect(compose({ v: 1, dictation: ' dile que voy tarde ' })).resolves.toEqual({ v: 1, ok: true, text: 'voy a llegar tarde' });
+    await expect(compose({ v: 1, draft: ' dile que voy tarde ' })).resolves.toEqual({ v: 1, ok: true, text: 'voy a llegar tarde' });
 
     const [started, told] = await launches();
     expect(told?.said).toContain('dile que voy tarde');
@@ -103,7 +103,7 @@ describe('daemon.message.compose', () => {
   });
 
   it('writes with none of the user\'s agents\' instructions, tools or servers', async () => {
-    await compose({ v: 1, dictation: 'tell him yes' });
+    await compose({ v: 1, draft: 'tell him yes' });
     const [started] = await launches();
     expect(started!.argv).toEqual(expect.arrayContaining(['--setting-sources=', '--tools=', '--strict-mcp-config', '--no-session-persistence']));
     expect(valueOf(started!.argv!, '--effort')).toBe('low');
@@ -111,20 +111,32 @@ describe('daemon.message.compose', () => {
 
   it('opens a line with a capital I in English, however lowercase the style is', async () => {
     process.env.FAKE_ANSWER = "i already checked it and I'll upload it today\ni'm on my way\nit's fine";
-    await expect(compose({ v: 1, dictation: 'dile en inglés que ya lo revisé' })).resolves.toMatchObject({
+    await expect(compose({ v: 1, draft: 'dile en inglés que ya lo revisé' })).resolves.toMatchObject({
       text: "I already checked it and I'll upload it today\nI'm on my way\nit's fine",
     });
   });
 
-  it('refuses an empty dictation without starting the model', async () => {
-    await expect(compose({ v: 1, dictation: '   ' })).resolves.toMatchObject({ ok: false, errorCode: 'invalid_parameters' });
+  it('changes a message already written, with what it was before at hand', async () => {
+    process.env.FAKE_ANSWER = 'llego tarde';
+    await expect(compose({
+      v: 1, draft: 'voy a llegar tarde, no me da tiempo', change: 'no, hazlo más simple', earlier: ['este dile que voy tarde'],
+    })).resolves.toEqual({ v: 1, ok: true, text: 'llego tarde' });
+    const [, told] = await launches();
+    const said = told!.said!;
+    expect(said.indexOf('este dile que voy tarde')).toBeGreaterThanOrEqual(0);
+    expect(said.indexOf('voy a llegar tarde, no me da tiempo')).toBeGreaterThan(said.indexOf('este dile que voy tarde'));
+    expect(said.indexOf('no, hazlo más simple')).toBeGreaterThan(said.indexOf('voy a llegar tarde, no me da tiempo'));
+  });
+
+  it('refuses an empty draft without starting the model', async () => {
+    await expect(compose({ v: 1, draft: '   ' })).resolves.toMatchObject({ ok: false, errorCode: 'invalid_parameters' });
     await expect(launches()).resolves.toEqual([]);
   });
 
   it('reports a model that fails or answers nothing', async () => {
     process.env.FAKE_ANSWER = '  ';
-    await expect(compose({ v: 1, dictation: 'tell him yes' })).resolves.toMatchObject({ ok: false, errorCode: 'compose_failed' });
+    await expect(compose({ v: 1, draft: 'tell him yes' })).resolves.toMatchObject({ ok: false, errorCode: 'compose_failed' });
     process.env.FAKE_EXIT = '1';
-    await expect(compose({ v: 1, dictation: 'tell him yes' })).resolves.toMatchObject({ ok: false, errorCode: 'compose_failed' });
+    await expect(compose({ v: 1, draft: 'tell him yes' })).resolves.toMatchObject({ ok: false, errorCode: 'compose_failed' });
   });
 });
