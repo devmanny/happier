@@ -145,6 +145,29 @@ import Testing
         #expect(!status.isListening(at: now))
     }
 
+    @Test func writingAMessageIsNotListeningAndNeedsALiveApp() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var status = DictationKeyboard.Status(phase: .writing, take: 3, kind: .message, standbyUntil: now.addingTimeInterval(120), heartbeat: now)
+        #expect(status.isWriting(at: now))
+        #expect(!status.isListening(at: now))
+        #expect(status.microphoneOn(at: now))
+        // The app was killed meanwhile: the keys must not wait for it for ever.
+        status.heartbeat = now.addingTimeInterval(-60)
+        #expect(!status.isWriting(at: now))
+    }
+
+    @Test func aStatusLeftByAnEarlierVersionKeepsItsTakeCount() throws {
+        // The app goes on counting from it after an update; starting over, the keyboard would take
+        // every new take for one it already typed.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "keyboard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let channel = DictationKeyboard.Channel(directory: folder)
+        let saved = #"{"phase":"ready","take":57,"text":"hola","final":true,"heartbeat":757382400}"#
+        try Data(saved.utf8).write(to: folder.appending(path: "status.json"))
+        #expect(channel.readStatus()?.take == 57)
+        #expect(channel.readStatus()?.kind == nil)
+    }
+
     @Test func statusAndCommandsCrossTheSharedFolder() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "keyboard-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -255,6 +278,50 @@ import Testing
         #expect(typing.edit(for: status(9, "nuevo"), before: "hola") == .init(delete: 0, insert: " nuevo"))
     }
 
+    private func message(_ take: Int, _ text: String, _ phase: DictationKeyboard.Status.Phase) -> DictationKeyboard.Status {
+        DictationKeyboard.Status(phase: phase, take: take, kind: .message, text: text, final: phase == .ready)
+    }
+
+    @Test func aMessageIsTypedOnlyOnceItIsWritten() {
+        var typing = KeyboardTyping()
+        _ = typing.edit(for: status(1, "x", final: true), before: "")
+        // What's heard is an instruction ("tell him I'll be late"): it never goes in the field.
+        #expect(typing.edit(for: message(2, "dile que voy", .recording), before: "") == nil)
+        #expect(typing.edit(for: message(2, "dile que voy tarde", .finishing), before: "") == nil)
+        #expect(typing.edit(for: message(2, "dile que voy tarde", .writing), before: "") == nil)
+        #expect(typing.edit(for: message(2, "voy a llegar tarde", .ready), before: "Hola,") == .init(delete: 0, insert: " voy a llegar tarde"))
+        #expect(typing.edit(for: message(2, "voy a llegar tarde", .ready), before: "Hola, voy a llegar tarde") == nil)
+    }
+
+    @Test func aMessageIsTypedAsItWasWritten() {
+        var typing = KeyboardTyping()
+        _ = typing.edit(for: status(1, "x", final: true), before: "")
+        // Whisper's closing period is a guess to leave out; a written message's is part of it.
+        #expect(typing.edit(for: message(2, "I'll be late.", .ready), before: "") == .init(delete: 0, insert: "I'll be late."))
+        #expect(typing.edit(for: message(3, "ya quedó\nme avisas?", .ready), before: "") == .init(delete: 0, insert: "ya quedó\nme avisas?"))
+    }
+
+    @Test func whereReturnSendsAMessageIsTypedOnOneLine() {
+        var typing = KeyboardTyping()
+        _ = typing.edit(for: status(1, "x", final: true), before: "")
+        // A line break typed there would send the first half.
+        #expect(typing.edit(for: message(2, "ya quedó\nte llegó?\n\nme avisas", .ready), before: "", returnTypesALine: false)
+            == .init(delete: 0, insert: "ya quedó, te llegó? me avisas"))
+    }
+
+    @Test func whatIsBeingHeardShowsItsLatestWholeWords() {
+        #expect(KeyboardTyping.latestWords(of: "dile que voy tarde", limit: 40) == "dile que voy tarde")
+        #expect(KeyboardTyping.latestWords(of: "dile que voy a llegar tarde y que pidan de comer", limit: 20) == "…y que pidan de comer")
+    }
+
+    @Test func aMessageLeftWhileItWasBeingWrittenIsNotTypedLater() {
+        var typing = KeyboardTyping()
+        _ = typing.edit(for: message(2, "dile que sí", .writing), before: "")
+        // The keyboard closed: on return it may be another conversation.
+        typing.leave(take: 2)
+        #expect(typing.edit(for: message(2, "si, claro", .ready), before: "") == nil)
+    }
+
     @Test func eachTakeIsTypedOnceAcrossKeyboardReloads() throws {
         var typing = KeyboardTyping()
         _ = typing.edit(for: status(1, "hola"), before: "")
@@ -322,6 +389,18 @@ import Testing
         let other = tapped.shouldStart(at: now.addingTimeInterval(1), microphoneOn: true, listening: true, take: 8)
         #expect(!other)
         #expect(tapped.requested == nil)
+    }
+
+    @Test func itStartsTheKindOfTakeThatWasTapped() throws {
+        var start = KeyboardAutoStart()
+        start.opened(at: now, for: .message)
+        var reloaded = try JSONDecoder().decode(KeyboardAutoStart.self, from: JSONEncoder().encode(start))
+        let started = starts(&reloaded, after: 8)
+        #expect(started)
+        #expect(reloaded.kind == .message)
+        // The next tap says its own.
+        reloaded.opened(at: now)
+        #expect(reloaded.kind == nil)
     }
 
     @Test func itSurvivesTheKeyboardBeingReloaded() throws {

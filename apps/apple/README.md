@@ -99,6 +99,18 @@ keyboard closes (another keyboard, another app) or Happier comes to the front; w
 the keyboard closed isn't typed. A take left recording would keep Whisper working and hold the
 audio, so reading a message aloud wouldn't start.
 
+**Write**, left of the microphone, has a message written from what you say: "tell him I'll be late"
+is typed as the message to him, in your style and in the language you ask for. Its take
+(`TakeKind.message`) types nothing while you talk; the keyboard shows what it hears above the keys.
+When you tap **Done** the app sends the words to a Mac (`HappierStore.composeMessage`,
+`daemon.message.compose` in [`docs/protocol.md`](../../docs/protocol.md)), trying each one online
+until one writes it, and keeps the relay connection in the background from the first such take until
+the microphone turns off. The message is typed once, whole, for you to read and send; where the
+field's return key sends instead of starting a line, it goes on one line. If no Mac could write it,
+your own words are typed, with the reason above the keys. Closing the keyboard meanwhile drops it: on
+return the field may be another conversation's. It can't see the conversation: iOS shows a keyboard
+only the text of the field it types in.
+
 The two sides talk through `HappierKit/Keyboard/DictationKeyboard.swift`: the app writes
 `status.json` and the keyboard `command.json` in the App Group's `DictationKeyboard/` folder, each
 followed by a Darwin notification. `KeyboardTyping` decides which takes the keyboard types (each

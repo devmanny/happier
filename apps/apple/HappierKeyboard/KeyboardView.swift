@@ -16,27 +16,36 @@ struct KeyboardView: View {
     private func keys(width: CGFloat) -> some View {
         let layout = Self.layout(width: width)
         return VStack(spacing: 6) {
-            caption
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .center)
+            // One height whatever it says, nothing included: the keys mustn't move under the finger
+            // when a take starts or as its words arrive.
+            ZStack { Color.clear; caption }
+                .frame(height: 36)
                 .padding(.horizontal, 12)
 
-            // The mic in the middle; delete over return on the right, centered on the mic; space
-            // under the mic.
+            // The mic in the middle; Write on its left; delete over return on the right, centered on
+            // the mic; space under the mic.
             Grid(horizontalSpacing: Self.spacing, verticalSpacing: 10) {
                 GridRow {
                     VStack(spacing: 8) {
                         if model.needsGlobe, let controller = model.globeTarget {
                             GlobeKey(controller: controller).frame(height: 44)
                         }
-                        if model.microphoneOn, !model.listening {
-                            Key(systemImage: "mic.slash", accessibility: "Turn off microphone", action: model.turnMicrophoneOff)
-                                .frame(height: 44)
+                        if model.hasFullAccess {
+                            WriteKey(listening: model.listeningToMessage,
+                                     working: model.writing || (model.waiting && model.tapped == .message),
+                                     action: model.messageTapped)
+                                // As tall as delete and return together, or as one key under the globe.
+                                .frame(height: model.needsGlobe ? 44 : 96)
+                                .disabled(model.writing || (model.listening && !model.listeningToMessage))
                         }
                     }
                     .frame(width: layout.side)
 
                     if model.hasFullAccess {
-                        MicButton(listening: model.listening, waiting: model.waiting, action: model.micTapped)
+                        MicButton(listening: model.listening && !model.listeningToMessage,
+                                  waiting: model.waiting && model.tapped == nil, action: model.micTapped)
+                            .disabled(model.writing || model.listeningToMessage)
+                            .opacity(model.writing || model.listeningToMessage ? 0.35 : 1)
                     } else {
                         Text("Turn on Allow Full Access in Settings › General › Keyboard › Keyboards › Happier, so the keyboard can type what the app hears.")
                             .font(.footnote)
@@ -54,7 +63,12 @@ struct KeyboardView: View {
                     .frame(width: layout.side)
                 }
                 GridRow {
-                    Color.clear.frame(width: layout.side, height: 1)
+                    if model.microphoneOn, !model.listening, !model.writing {
+                        Key(systemImage: "mic.slash", accessibility: "Turn off microphone", action: model.turnMicrophoneOff)
+                            .frame(width: layout.side, height: 44)
+                    } else {
+                        Color.clear.frame(width: layout.side, height: 1)
+                    }
                     SpaceKey(model: model)
                         .frame(width: layout.space, height: 44)
                     Color.clear.frame(width: layout.side, height: 1)
@@ -82,11 +96,22 @@ struct KeyboardView: View {
 
     /// Only what needs saying: why the microphone can't start, or what the first tap does. The
     /// words being heard go straight into the text field (shown here too, they piled up and
-    /// didn't follow deletes).
+    /// didn't follow deletes). A message's don't: here is where you see it's hearing you.
     @ViewBuilder private var caption: some View {
         let status = model.status
-        if let error = status?.error, !(status?.isListening() ?? false) {
-            Text(error).font(.footnote).foregroundStyle(.red).lineLimit(2)
+        if model.writing {
+            Text("Writing your message…").font(.footnote).foregroundStyle(.secondary)
+        } else if model.listeningToMessage {
+            // About what fits on two lines.
+            let heard = KeyboardTyping.latestWords(of: status?.text ?? "", limit: Int(model.width / 3.7))
+            Text(heard.isEmpty ? String(localized: "Say what to tell them. Tap again and it's written for you.") : heard)
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+        } else if let error = status?.error, !model.listening {
+            Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
         } else if model.hasFullAccess, !model.microphoneOn, !model.listening {
             Text("The first time, Happier opens to turn on the microphone. Come back with ◀ and it starts listening.")
                 .font(.footnote)
@@ -122,6 +147,47 @@ private struct MicButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(listening ? Text("Stop dictating") : Text("Dictate"))
+    }
+}
+
+/// Write: say what to tell someone ("tell him I'll be late") and the message is written for you.
+private struct WriteKey: View {
+    let listening: Bool
+    let working: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            KeyFace(fill: listening ? .red : nil) {
+                if working {
+                    ProgressView()
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        VStack(spacing: 6) {
+                            icon.font(.system(size: 24, weight: .medium))
+                            title
+                        }
+                        HStack(spacing: 4) {
+                            icon.font(.system(size: 15, weight: .medium))
+                            title
+                        }
+                    }
+                    .foregroundStyle(listening ? Color.white : isEnabled ? Color.accentColor : Color.secondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(listening ? Text("Write the message") : Text("Say what to write"))
+    }
+
+    private var icon: some View {
+        Image(systemName: listening ? "stop.fill" : "wand.and.sparkles")
+            .symbolEffect(.pulse, isActive: listening)
+    }
+
+    private var title: some View {
+        Text(listening ? "Done" : "Write").font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
     }
 }
 
@@ -241,13 +307,14 @@ private struct SpaceKey: View {
 }
 
 private struct KeyFace<Content: View>: View {
+    var fill: Color?
     @ViewBuilder let content: Content
 
     var body: some View {
         content
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemBackground).opacity(0.9), in: .rect(cornerRadius: 8))
+            .background(fill ?? Color(uiColor: .systemBackground).opacity(0.9), in: .rect(cornerRadius: 8))
             .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
             .contentShape(.rect)
     }

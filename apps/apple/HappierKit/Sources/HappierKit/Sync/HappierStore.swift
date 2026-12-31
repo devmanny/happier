@@ -2921,6 +2921,14 @@ public final class HappierStore {
         return try await MachineRPCCall.call(machine, method: method, params: params, timeout: timeout, emit: emit)
     }
 
+    /// Waits for the relay connection, back in a moment when the app was just reopened or asked to
+    /// keep it in the background; throws when `timeout` passes without it.
+    func waitForRelay(timeout: Duration) async throws {
+        guard testSocketAck == nil else { return }
+        let clock = ContinuousClock()
+        try await connectedSocket(until: clock.now + timeout, clock: clock)
+    }
+
     /// The machine as this device knows it, fetched (and kept) the first time it's needed.
     private func machine(_ machineId: String) async throws -> Machine {
         if let cached = machines.first(where: { $0.id == machineId }) { return cached }
@@ -5042,6 +5050,7 @@ public final class HappierStore {
 
     /// The relay connection once it's up, checked every tenth of a second until `deadline`. Only
     /// a signed-in store keeps reconnecting; signed out there is nothing to wait for.
+    @discardableResult
     private func connectedSocket(until deadline: ContinuousClock.Instant, clock: ContinuousClock) async throws -> SocketIOClient {
         while true {
             if let socket, connection == .online { return socket }

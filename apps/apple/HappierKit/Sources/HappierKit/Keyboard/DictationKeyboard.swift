@@ -18,6 +18,13 @@ public enum DictationKeyboard {
     /// Posted by the keyboard after writing a `Command`.
     public static let commandNotification = "com.devmanny.happier.keyboard.command"
 
+    /// What's said in a take besides words to type.
+    public enum TakeKind: String, Codable, Sendable {
+        /// What to tell someone ("tell him I'll be late"): a Mac writes the message, in the user's
+        /// style, and that is typed instead.
+        case message
+    }
+
     /// What the app is doing for the keyboard.
     public struct Status: Codable, Equatable, Sendable {
         public enum Phase: String, Codable, Sendable {
@@ -30,12 +37,17 @@ public enum DictationKeyboard {
             case recording
             /// No more audio; the last words are being transcribed.
             case finishing
+            /// A Mac is writing the message the take asked for.
+            case writing
         }
 
         public var phase: Phase
         /// Bumped by every take: the keyboard edits only the text of the take it's on.
         public var take: Int
-        /// The take's whole text so far.
+        /// What the take is for; nil is a dictation, typed as it's heard.
+        public var kind: TakeKind?
+        /// The take's whole text so far. A message's is what's being heard until it's `final`, and
+        /// then the message.
         public var text: String
         /// The take is over: `text` won't change any more.
         public var final: Bool
@@ -48,10 +60,11 @@ public enum DictationKeyboard {
         /// The last command the app acted on.
         public var command: UUID?
 
-        public init(phase: Phase = .off, take: Int = 0, text: String = "", final: Bool = false, standbyUntil: Date? = nil,
+        public init(phase: Phase = .off, take: Int = 0, kind: TakeKind? = nil, text: String = "", final: Bool = false, standbyUntil: Date? = nil,
                     heartbeat: Date = .distantPast, error: String? = nil, command: UUID? = nil) {
             self.phase = phase
             self.take = take
+            self.kind = kind
             self.text = text
             self.final = final
             self.standbyUntil = standbyUntil
@@ -75,12 +88,19 @@ public enum DictationKeyboard {
             guard phase == .starting || phase == .recording || phase == .finishing else { return false }
             return now.timeIntervalSince(heartbeat) < Self.heartbeatLifetime
         }
+
+        /// Whether the message of the last take is being written, in a live app.
+        public func isWriting(at now: Date = .now) -> Bool {
+            phase == .writing && now.timeIntervalSince(heartbeat) < Self.heartbeatLifetime
+        }
     }
 
     /// What the keyboard asks.
     public struct Command: Codable, Equatable, Sendable {
         public enum Action: String, Codable, Sendable {
             case start
+            /// Start a take whose words say what message to write (`TakeKind.message`).
+            case startMessage
             /// Stop listening and type the last words.
             case finish
             /// Stop listening and drop the take's last words.
@@ -309,14 +329,24 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// The edit that types `status`'s take into the field; nil when the take isn't one to type.
-    public mutating func edit(for status: DictationKeyboard.Status, before: String?) -> KeyboardTextSync.Edit? {
+    /// The edit that types `status`'s take into the field; nil when the take isn't one to type, or
+    /// is a message still to be written. `returnTypesALine`: the field's return key starts a new
+    /// line; where it sends or searches, a message goes on one line.
+    public mutating func edit(for status: DictationKeyboard.Status, before: String?, returnTypesALine: Bool = true) -> KeyboardTextSync.Edit? {
         guard let typedThrough else {
             self.typedThrough = status.final ? status.take : status.take - 1
-            return status.final ? nil : edit(for: status, before: before)
+            return status.final ? nil : edit(for: status, before: before, returnTypesALine: returnTypesALine)
         }
         guard status.take > typedThrough else { return nil }
-        let edit = sync.edit(take: status.take, text: Self.withoutClosingPeriod(Self.withoutOpeningPunctuation(status.text)), before: before)
+        let text: String
+        switch status.kind {
+        case .message:
+            guard status.final else { return nil }
+            text = returnTypesALine ? status.text : Self.onOneLine(status.text)
+        case nil:
+            text = Self.withoutClosingPeriod(Self.withoutOpeningPunctuation(status.text))
+        }
+        let edit = sync.edit(take: status.take, text: text, before: before)
         if sync.stopped {
             userTookOver = status.take
             leave(take: status.take)
@@ -350,6 +380,29 @@ public struct KeyboardTyping: Codable, Equatable, Sendable {
     public func hasLeft(take: Int) -> Bool {
         guard let typedThrough else { return false }
         return take <= typedThrough
+    }
+
+    /// The lines joined into one, with a comma where a line didn't close with a mark.
+    static func onOneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .reduce("") { joined, line in
+                guard let last = joined.last else { return line }
+                return joined + (last.isPunctuation ? " " : ", ") + line
+            }
+    }
+
+    /// The end of what's being heard, in whole words and up to `limit` characters: what was just
+    /// said is what shows you're being heard right.
+    public static func latestWords(of text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        var shown = ""
+        for word in text.split(whereSeparator: \.isWhitespace).reversed() {
+            guard shown.count + word.count + 1 <= limit else { break }
+            shown = shown.isEmpty ? String(word) : word + " " + shown
+        }
+        return "…" + shown
     }
 
     /// Whisper closes every take with a period, also when you stop mid-sentence to keep typing or
@@ -411,13 +464,16 @@ public struct KeyboardAutoStart: Codable, Equatable, Sendable {
     public static let window: TimeInterval = 120
 
     public private(set) var requested: Date?
+    /// What the tap was for: the take that starts is of that kind.
+    public private(set) var kind: DictationKeyboard.TakeKind?
     /// A take left recording that has to end first; another take listening settles the request.
     public private(set) var waitingOut: Int?
 
     public init() {}
 
-    public mutating func opened(at date: Date = .now, waitingOut take: Int? = nil) {
+    public mutating func opened(at date: Date = .now, for kind: DictationKeyboard.TakeKind? = nil, waitingOut take: Int? = nil) {
         requested = date
+        self.kind = kind
         waitingOut = take
     }
 

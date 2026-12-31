@@ -6,8 +6,9 @@ import UIKit
 private let log = Logger(subsystem: "dev.happier.apple", category: "keyboard")
 
 /// The dictation keyboard: a microphone button, the words appearing in the text field as they're
-/// heard, and the keys you still need (globe, space, delete, return). The app does the listening
-/// (`DictationKeyboard`); this types what it publishes.
+/// heard, a button that has a message written from what you say, and the keys you still need (globe,
+/// space, delete, return). The app does the listening (`DictationKeyboard`); this types what it
+/// publishes.
 final class KeyboardViewController: UIInputViewController {
     private lazy var model = KeyboardModel(controller: self)
 
@@ -87,6 +88,8 @@ final class KeyboardModel {
     private(set) var returnTitle = String(localized: "return")
     /// Waiting for the app to answer a command (or to come up after being opened).
     private(set) var waiting = false
+    /// Which button was tapped last, the one that shows the wait.
+    private(set) var tapped: DictationKeyboard.TakeKind?
     /// The space bar is held: the keyboard is a trackpad for the cursor.
     private(set) var trackpad = false
     /// The keyboard's width, for its layout (the iPad's floating keyboard is narrow).
@@ -109,6 +112,10 @@ final class KeyboardModel {
     }
 
     var listening: Bool { status?.isListening() ?? false }
+    /// The take under way says what message to write.
+    var listeningToMessage: Bool { listening && status?.kind == .message }
+    /// The message is being written, from the moment its last words are.
+    var writing: Bool { status?.isWriting() == true || (listeningToMessage && status?.phase == .finishing) }
     var microphoneOn: Bool { status?.microphoneOn() ?? false }
 
     func laidOut(width: CGFloat, needsGlobe: Bool) {
@@ -144,17 +151,18 @@ final class KeyboardModel {
     private func restartLeftTake() {
         guard let status, status.isListening(), typing.hasLeft(take: status.take) else { return }
         log.notice("back with a left take still recording: finishing it and starting a new one")
-        autoStart.opened(waitingOut: status.take)
+        autoStart.opened(for: status.kind, waitingOut: status.take)
         saveAutoStart()
-        send(.finish)
+        send(status.kind == .message ? .cancel : .finish)
     }
 
     /// The keyboard went away (another field's keyboard, the app closed, the message sent): a take
     /// still listening ends, so it doesn't record on with no field to type into.
     func disappeared() {
-        if listening, let take = status?.take {
-            log.notice("keyboard closed while listening: finishing the take")
-            send(.finish)
+        if listening || writing, let take = status?.take {
+            log.notice("keyboard closed mid-take: ending it")
+            // A message has typed nothing yet: there's no field left to write it for.
+            send(status?.kind == .message ? .cancel : .finish)
             typing.leave(take: take)
             saveTyping()
         }
@@ -179,11 +187,17 @@ final class KeyboardModel {
 
     // MARK: Keys
 
-    func micTapped() {
+    func micTapped() { takeTapped(nil) }
+
+    /// Starts a take whose words say what to write; tapped again, the message is written.
+    func messageTapped() { takeTapped(.message) }
+
+    private func takeTapped(_ kind: DictationKeyboard.TakeKind?) {
         guard hasFullAccess, let channel else {
             log.notice("mic tapped without Full Access")
             return
         }
+        tapped = kind
         let current = channel.readStatus()
         log.notice("mic tapped: app \(current.map { "\($0.phase.rawValue) on=\($0.microphoneOn())" } ?? "silent", privacy: .public)")
         if current?.isListening() == true {
@@ -191,19 +205,21 @@ final class KeyboardModel {
             saveAutoStart()
             send(.finish)
         } else if current?.microphoneOn() == true {
-            send(.start)
+            start(kind)
             // No answer (the app was killed since its last heartbeat): open it instead.
             let sent = current?.take
             fallback?.cancel()
             fallback = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(1500))
                 guard let self, !Task.isCancelled, self.status?.take == sent, !self.listening else { return }
-                self.open()
+                self.open(for: kind)
             }
         } else {
-            open()
+            open(for: kind)
         }
     }
+
+    private func start(_ kind: DictationKeyboard.TakeKind?) { send(kind == .message ? .startMessage : .start) }
 
     func turnMicrophoneOff() {
         send(.endStandby)
@@ -237,7 +253,8 @@ final class KeyboardModel {
     /// Deleting or moving the cursor mid-take: you're fixing the text, so the take stops and types
     /// nothing more (it would keep writing over what you're fixing).
     private func stopForEditing() {
-        guard listening, let take = status?.take else { return }
+        // A message being said has typed nothing: fixing the field meanwhile gets in no one's way.
+        guard listening, !listeningToMessage, let take = status?.take else { return }
         log.notice("edited while listening: finishing the take")
         send(.finish)
         typing.leave(take: take)
@@ -288,15 +305,15 @@ final class KeyboardModel {
 
     // MARK: The app
 
-    private func open() {
-        autoStart.opened()
+    private func open(for kind: DictationKeyboard.TakeKind?) {
+        autoStart.opened(for: kind)
         saveAutoStart()
         waiting = true
         controller?.openApp(DictationKeyboard.openURL)
     }
 
     private func send(_ action: DictationKeyboard.Command.Action) {
-        waiting = action == .start || action == .finish || action == .next
+        waiting = [.start, .startMessage, .finish, .next].contains(action)
         channel?.send(DictationKeyboard.Command(action: action))
     }
 
@@ -309,7 +326,8 @@ final class KeyboardModel {
         let hadRequest = autoStart.requested != nil
         if autoStart.shouldStart(microphoneOn: status.microphoneOn(), listening: status.isListening(), take: status.take) {
             log.notice("back from Happier with the microphone on: starting the take")
-            send(.start)
+            tapped = autoStart.kind
+            start(autoStart.kind)
         }
         if hadRequest { saveAutoStart() }
     }
@@ -318,7 +336,8 @@ final class KeyboardModel {
         guard let proxy else { return }
         checkMessageSent()
         let tookOver = typing.userTookOver
-        let edit = typing.edit(for: status, before: proxy.documentContextBeforeInput)
+        let edit = typing.edit(for: status, before: proxy.documentContextBeforeInput,
+                               returnTypesALine: (proxy.returnKeyType ?? .default) == .default)
         if typing.userTookOver != tookOver {
             // The user tapped into the text and edited it: the take stops, so it neither types into
             // their fix nor hears on for a field it no longer writes to.
