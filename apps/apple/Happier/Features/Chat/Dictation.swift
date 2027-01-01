@@ -15,6 +15,8 @@ final class Dictation {
     private(set) var error: String?
     /// The mic's loudness lately (0…1, newest last), for push to talk's moving bars.
     private(set) var levels: [Float] = []
+    /// This take's scale for `levels`.
+    @ObservationIgnored private var meter = VoiceMeter()
     /// What's been heard in this take so far (push to talk shows it live).
     private(set) var heard = ""
 
@@ -165,6 +167,7 @@ final class Dictation {
         guard take == current else { return }
         do {
             levels = []
+            meter = VoiceMeter()
             heard = ""
             let separator = prefix.isEmpty || prefix.hasSuffix(" ") ? "" : " "
             // Written in the user's style (Settings › Dictation), fixed for the whole take.
@@ -192,10 +195,10 @@ final class Dictation {
             }
             self.recognizer = recognizer
             self.deliver = deliver
-            let microphone = try await Self.openMicrophone(feeding: recognizer, level: { [weak self] level in
+            let microphone = try await Self.openMicrophone(feeding: recognizer, loudness: { [weak self] decibels, seconds in
                 Task { @MainActor in
-                    guard let self, self.isRecording else { return }
-                    self.levels.append(level)
+                    guard let self, self.take == current else { return }
+                    self.levels.append(self.meter.height(ofDecibels: decibels, lasting: seconds))
                     if self.levels.count > 40 { self.levels.removeFirst(self.levels.count - 40) }
                 }
             }, lost: { [weak self] in
@@ -260,17 +263,15 @@ final class Dictation {
 
     /// The microphone (the app's one, shared with Oído). It comes up off the main thread: it blocks
     /// for a noticeable moment (longer while something was playing), and push to talk shows at once.
-    private nonisolated static func openMicrophone(feeding recognizer: any DictationRecognizer, level: @escaping @Sendable (Float) -> Void,
+    private nonisolated static func openMicrophone(feeding recognizer: any DictationRecognizer,
+                                                   loudness: @escaping @Sendable (_ decibels: Float, _ seconds: Float) -> Void,
                                                    lost: @escaping @Sendable () -> Void) async throws -> Microphone.Tap {
         try await Microphone.shared.attach(.dictating, onBuffer: { buffer in
             recognizer.append(buffer)
-            // Loudness of this slice (RMS, as 0…1 over a −50…0 dB range) for the moving bars.
+            // Loudness of this slice, for the moving bars.
             guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
-            var sum: Float = 0
-            for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
-            let rms = (sum / Float(buffer.frameLength)).squareRoot()
-            let db = 20 * log10(max(rms, 0.000_01))
-            level(min(max((db + 50) / 50, 0), 1))
+            loudness(DictationSpeech.level(of: UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength))),
+                     Float(Double(buffer.frameLength) / buffer.format.sampleRate))
         }, onPhase: { phase in
             if phase == .interrupted || phase == .waiting { lost() }
         })

@@ -56,7 +56,7 @@ public enum DictationSpeech {
     }
 
     /// A frame's loudness in dBFS.
-    public static func level(of samples: ArraySlice<Float>) -> Float {
+    public static func level(of samples: some Collection<Float>) -> Float {
         guard !samples.isEmpty else { return -120 }
         let power = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
         return 10 * log10(max(power, 1e-12))

@@ -634,6 +634,43 @@ public enum KeyboardCursor {
     }
 }
 
+/// The field's own key (send, go, search…) tapped while a take is still on its way: it's pressed once
+/// the take's words are in the field, and not at all if they didn't make it or the field is another one.
+public struct KeyboardReturnWhenDone: Equatable, Sendable {
+    /// The take it waits for; nil when it isn't waiting.
+    public private(set) var take: Int?
+    private var field: UUID?
+
+    public init() {}
+
+    public var isWaiting: Bool { take != nil }
+
+    public mutating func tapped(during take: Int, field: UUID?) {
+        self.take = take
+        self.field = field
+    }
+
+    public mutating func cancel() {
+        take = nil
+        field = nil
+    }
+
+    /// Whether to press it now, with the take's text already in `field`; true once per tap.
+    public mutating func shouldPress(_ status: DictationKeyboard.Status, field: UUID?) -> Bool {
+        guard let take else { return false }
+        guard status.take == take else {
+            cancel()
+            return false
+        }
+        guard status.final else { return false }
+        let tappedIn = self.field
+        cancel()
+        // Said to the AI, no text means nothing was written.
+        guard status.error == nil, status.kind == nil || !status.text.isEmpty else { return false }
+        return tappedIn == nil || field == nil || tappedIn == field
+    }
+}
+
 /// The microphone tap that opened Happier to turn the microphone on. A keyboard can't listen by
 /// itself, so that tap leaves for the app; back in the app being typed in, the take starts as soon
 /// as the microphone is on, without a second tap. Saved: the system often reloads the keyboard

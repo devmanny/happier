@@ -32,6 +32,9 @@ final class KeyboardModel {
     private(set) var returnTitle: String?
     /// Waiting for the app to answer a command (or to come up after being opened).
     private(set) var waiting = false
+    /// The field's key (send, search…) was tapped with words still on their way: it's pressed once
+    /// they're in the field.
+    private(set) var returning = false
     /// The space bar is held: the keyboard is a trackpad for the cursor.
     private(set) var trackpad = false
     /// The keyboard's width, for its layout (the iPad's floating keyboard is narrow).
@@ -53,6 +56,8 @@ final class KeyboardModel {
     @ObservationIgnored private var fallback: Task<Void, Never>?
     @ObservationIgnored private var givingUp: Task<Void, Never>?
     @ObservationIgnored private var noticeEnds: Task<Void, Never>?
+    @ObservationIgnored private var returnWhenDone = KeyboardReturnWhenDone()
+    @ObservationIgnored private var pressing: Task<Void, Never>?
     /// Our own edits take a moment to reach what the field reports; it's read once they have.
     @ObservationIgnored private var settling: Task<Void, Never>?
     /// The text before the cursor while delete is held: the field reports it late.
@@ -136,6 +141,7 @@ final class KeyboardModel {
         }
         observers = []
         fallback?.cancel()
+        dontReturn()
         settling?.cancel()
         settling = nil
         stopWaiting()
@@ -162,7 +168,7 @@ final class KeyboardModel {
     /// Starts a take said to the AI: what to write, or what to change in the text of ours.
     func ask() { ask(for: .ask) }
 
-    /// Has the text of ours written again, or changed as `change` says.
+    /// Has the text of ours changed as `change` says; with none, made into a message again from what it says.
     func rewrite(_ change: String?) { ask(for: .rewrite, change: change) }
 
     /// The take has been said.
@@ -206,7 +212,42 @@ final class KeyboardModel {
 
     func space() { proxy?.insertText(" ") }
 
+    /// Return, or the field's own key. With words still on their way the key waits for them, so
+    /// "send" in the middle of a take is Done and then send.
     func newline() {
+        guard returnTitle != nil, let status, listening || status.isWriting(), let proxy else { return pressReturn() }
+        guard !returning else { return }
+        returnWhenDone.tapped(during: status.take, field: KeyboardField.identifier(of: proxy))
+        returning = true
+        if listening, status.phase != .finishing { done() }
+    }
+
+    /// The take is over, its words in the field: the key that waited for them is pressed, unless they
+    /// didn't make it.
+    private func returnIfDone(_ status: DictationKeyboard.Status) {
+        guard returnWhenDone.isWaiting, let proxy else { return }
+        let press = returnWhenDone.shouldPress(status, field: KeyboardField.identifier(of: proxy))
+        guard !returnWhenDone.isWaiting else { return }
+        guard press, !status.text.isEmpty || proxy.hasText else { return dontReturn() }
+        pressing?.cancel()
+        pressing = Task { [weak self] in
+            // The last words reach the field a moment after they're typed.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            log.notice("the take is in the field: pressing its key")
+            self?.pressReturn()
+        }
+    }
+
+    private func dontReturn() {
+        pressing?.cancel()
+        pressing = nil
+        returnWhenDone.cancel()
+        if returning { returning = false }
+    }
+
+    private func pressReturn() {
+        dontReturn()
         proxy?.insertText("\n")
         // A send key: the app takes the text and empties the field a moment later.
         guard proxy?.returnKeyType == .send else { return }
@@ -228,6 +269,8 @@ final class KeyboardModel {
     }
 
     func deleteBackward() {
+        // About to go out: delete calls that off, and the text stays to be read first.
+        guard !returning else { return dontReturn() }
         stopForEditing()
         proxy?.deleteBackward()
     }
@@ -267,6 +310,7 @@ final class KeyboardModel {
     @ObservationIgnored private lazy var tick = UISelectionFeedbackGenerator()
 
     func trackpadBegan() {
+        dontReturn()
         stopForEditing()
         trackpad = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -393,6 +437,7 @@ final class KeyboardModel {
         guard waiting else { return }
         log.error("Happier didn't answer")
         stopWaiting()
+        dontReturn()
         show(String(localized: "Happier didn’t answer. Tap again, or open Happier first."))
     }
 
@@ -413,6 +458,7 @@ final class KeyboardModel {
             show(error)
         }
         typeTake(status)
+        returnIfDone(status)
         startWhatWasTapped()
     }
 
@@ -438,6 +484,7 @@ final class KeyboardModel {
             // The user tapped into the text and edited it: the take stops, so it neither types into
             // their fix nor hears on for a field it no longer writes to.
             log.notice("field edited while listening: finishing the take")
+            dontReturn()
             saveTyping()
             showDraft()
             if listening { send(.init(action: .finish)) }

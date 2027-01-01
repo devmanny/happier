@@ -104,11 +104,13 @@ struct KeyboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Changes one tap away. Rewrite leads while the text is still as it was dictated.
+    /// Changes one tap away. Fix It, which makes a message of whatever was said, leads while the text is
+    /// still as it was dictated.
     private var changes: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Self.gap) {
-                change("Rewrite", nil, leads: model.face == .dictated)
+                change("Fix It", nil, leads: model.face == .dictated)
+                change("Polish", Self.polish)
                 change("Simpler", "Make it simpler")
                 change("Shorter", "Make it shorter")
                 change("In English", "Write it in English")
@@ -122,13 +124,22 @@ struct KeyboardView: View {
         .padding(.horizontal, -Self.margin)
     }
 
+    /// Only the mistakes: a message with every mark in its place, colons and semicolons included, reads
+    /// as an AI's and not as theirs. In Spanish on purpose, and it works for a message in any language:
+    /// asked the same in English, Sonnet now and then broke a Spanish one ("ni modo" came back "ni mod..").
+    private static let polish = """
+    Corrígelo sin reescribirlo: arregla la ortografía y los acentos, y pon las comas, los puntos y los signos de \
+    pregunta o exclamación que le faltan. Deja mis palabras y su orden como están. Sin dos puntos, punto y coma ni \
+    guiones, que se vea escrito en el teléfono. Déjalo en el idioma en que está
+    """
+
     private func change(_ title: LocalizedStringKey, _ change: String?, leads: Bool = false) -> some View {
         Button { model.rewrite(change) } label: {
             Text(title)
                 .font(.system(size: 14.5, weight: leads ? .semibold : .medium))
                 .foregroundStyle(leads ? (scheme == .dark ? Color.black : .white) : .primary)
                 .fixedSize()
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity)
                 .frame(maxHeight: 38)
                 .glassKey(Capsule(), leads ? .contrast : .plain)
@@ -150,7 +161,11 @@ struct KeyboardView: View {
             case .dictating, .asking:
                 mainKey("Done", .accent, action: model.done) { symbol("checkmark", weight: .bold) }
             case .writing:
-                Text("Writing it your way").font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+                HStack(spacing: 9) {
+                    if model.returning { ProgressView().controlSize(.small) }
+                    (model.returning ? Text("Writing it, then \(model.returnTitle ?? "")") : Text("Writing it your way"))
+                        .font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .glassKey(Self.mainShape)
                     .opacity(0.65)
@@ -176,7 +191,7 @@ struct KeyboardView: View {
                          @ViewBuilder icon: () -> some View) -> some View {
         Button(action: action) {
             HStack(spacing: 9) {
-                if model.waiting { ProgressView().tint(material == .accent ? .white : nil).controlSize(.small) } else { icon() }
+                if model.waiting || model.returning { ProgressView().tint(material == .accent ? .white : nil).controlSize(.small) } else { icon() }
                 Text(title).font(.system(size: 16.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(material == .accent ? Color.white : .primary)
@@ -185,7 +200,7 @@ struct KeyboardView: View {
             .glassKey(Self.mainShape, material)
         }
         .buttonStyle(KeyPress())
-        .disabled(model.waiting)
+        .disabled(model.waiting || model.returning)
     }
 
     // MARK: The low floor
@@ -208,11 +223,14 @@ struct KeyboardView: View {
                         Image(systemName: "return").font(.system(size: 16, weight: .medium)).frame(width: 44)
                     }
                 }
+                .opacity(model.returning ? 0 : 1)
+                .overlay { if model.returning { ProgressView().controlSize(.small) } }
                 .frame(maxHeight: .infinity)
                 .glassKey()
             }
             .buttonStyle(KeyPress())
             .accessibilityLabel(Text(model.returnTitle ?? String(localized: "return")))
+            .accessibilityValue(model.returning ? Text("Waiting for your words") : Text(verbatim: ""))
         }
     }
 
