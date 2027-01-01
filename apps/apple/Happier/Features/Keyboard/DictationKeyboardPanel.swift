@@ -33,7 +33,7 @@ struct DictationKeyboardPanel: View {
                             .multilineTextAlignment(.center)
                     } else {
                         Text(Self.onPad
-                             ? "Happier opens this one time to turn on the microphone, because a keyboard can't do it by itself. Now tap the window you were typing in (or ◀ in the top-left corner, if Happier covers the screen): the keyboard starts listening as soon as you’re back."
+                             ? "Happier opens this one time to turn on the microphone, because a keyboard can't do it by itself. Now go back to the window you were typing in, or tap ◀ in the top-left corner if you don’t see it: the keyboard starts listening as soon as you’re back."
                              : "Happier opens this one time to turn on the microphone, because a keyboard can't do it by itself. Now go back to the app you were typing in: the keyboard starts listening as soon as you’re back.")
                             .font(.body)
                             .foregroundStyle(.secondary)
@@ -135,13 +135,49 @@ private struct BackHint: View {
 #endif
 
 #if os(iOS)
-/// Presents the panel while the app was opened from the dictation keyboard.
-struct DictationKeyboardSheet: ViewModifier {
+/// Puts the panel over Happier's window in front, in a window of its own. As a sheet of the main window
+/// it didn't come out when that one already had a sheet up, or when another window was in front (a
+/// conversation's own, the browser's).
+@MainActor
+final class DictationKeyboardPanelWindow {
+    private var window: UIWindow?
+
+    func show(_ keyboard: DictationKeyboardService) {
+        guard window == nil, let scene = Self.sceneInFront else { return }
+        remove()
+        let host = UIHostingController(rootView: PanelHost(closed: { [weak self] in self?.remove() })
+            .environment(keyboard)
+            .modifier(FollowsAppAppearance()))
+        host.view.backgroundColor = .clear
+        let window = UIWindow(windowScene: scene)
+        window.backgroundColor = .clear
+        // Over the remote screen's too.
+        window.windowLevel = .normal + 2
+        window.rootViewController = host
+        window.isHidden = false
+        self.window = window
+    }
+
+    func remove() {
+        window?.isHidden = true
+        window?.windowScene = nil
+        window = nil
+    }
+
+    private static var sceneInFront: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive && $0.session.role == .windowApplication }
+        return scenes.first { $0.traitCollection.activeAppearance == .active } ?? scenes.first
+    }
+}
+
+private struct PanelHost: View {
+    let closed: () -> Void
     @Environment(DictationKeyboardService.self) private var keyboard
 
-    func body(content: Content) -> some View {
+    var body: some View {
         @Bindable var keyboard = keyboard
-        content.sheet(isPresented: $keyboard.showsPanel) {
+        Color.clear.sheet(isPresented: $keyboard.showsPanel, onDismiss: closed) {
             DictationKeyboardPanel()
                 .environment(keyboard)
                 .presentationDetents([.large])
