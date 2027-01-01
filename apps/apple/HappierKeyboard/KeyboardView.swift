@@ -104,11 +104,13 @@ struct KeyboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Changes one tap away. Proofread leads while the text is still as it was dictated.
+    /// Changes one tap away. Fix It, which makes a message of whatever was said, leads while the text is
+    /// still as it was dictated.
     private var changes: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Self.gap) {
-                change("Proofread", Self.proofread, leads: model.face == .dictated)
+                change("Fix It", nil, leads: model.face == .dictated)
+                change("Polish", Self.polish)
                 change("Simpler", "Make it simpler")
                 change("Shorter", "Make it shorter")
                 change("In English", "Write it in English")
@@ -125,19 +127,19 @@ struct KeyboardView: View {
     /// Only the mistakes: a message with every mark in its place, colons and semicolons included, reads
     /// as an AI's and not as theirs. In Spanish on purpose, and it works for a message in any language:
     /// asked the same in English, Sonnet now and then broke a Spanish one ("ni modo" came back "ni mod..").
-    private static let proofread = """
+    private static let polish = """
     Corrígelo sin reescribirlo: arregla la ortografía y los acentos, y pon las comas, los puntos y los signos de \
     pregunta o exclamación que le faltan. Deja mis palabras y su orden como están. Sin dos puntos, punto y coma ni \
     guiones, que se vea escrito en el teléfono. Déjalo en el idioma en que está
     """
 
-    private func change(_ title: LocalizedStringKey, _ change: String, leads: Bool = false) -> some View {
+    private func change(_ title: LocalizedStringKey, _ change: String?, leads: Bool = false) -> some View {
         Button { model.rewrite(change) } label: {
             Text(title)
                 .font(.system(size: 14.5, weight: leads ? .semibold : .medium))
                 .foregroundStyle(leads ? (scheme == .dark ? Color.black : .white) : .primary)
                 .fixedSize()
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity)
                 .frame(maxHeight: 38)
                 .glassKey(Capsule(), leads ? .contrast : .plain)

@@ -80,12 +80,12 @@ bar, where the panel's own button sits alone.
 `HappierKeyboard` is a keyboard extension for talking into any app's text field, three low floors
 high (`KeyboardView`). While the field has nothing of the keyboard's, its main keys are **Dictate**,
 which types your words as Whisper hears them, and **AI**, which writes a message from what you tell it.
-Once there's text, only the AI goes on: tell it what to change, or tap Proofread (only the mistakes, so
-it still reads as yours), Simpler, Shorter or In English, as many times as you want, and undo goes back
-a version. The keyboard never sends on its own: that's the app's own key, or the field's
-(send, search…). Tapped with words still on their way, the field's key is Done and then itself: it's
-pressed once they're in, and not at all if they didn't make it (`KeyboardReturnWhenDone`). Delete calls
-it off.
+Once there's text, only the AI goes on: tell it what to change, or tap Fix It (makes a message of
+whatever was said, however it came out), Polish (only the mistakes: your words stay), Simpler, Shorter or
+In English, as many times as you want, and undo goes back a version. The keyboard never sends on its own:
+that's the app's own key, or the field's (send, search…). Tapped with words still on their way, the
+field's key is Done and then itself: it's pressed once they're in, and not at all if they didn't make it
+(`KeyboardReturnWhenDone`). Delete calls it off.
 
 Delete takes a letter; held, a word at a time, faster and faster. Holding space turns the keyboard into
 a trackpad that moves the cursor sideways and up or down (`KeyboardCursor`; a keyboard can't see the
