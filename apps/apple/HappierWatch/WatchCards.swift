@@ -49,8 +49,7 @@ final class WatchCards {
     /// Opened from its notification: read once it's here.
     @ObservationIgnored private var toRead: String?
     @ObservationIgnored private var target: String?
-    @ObservationIgnored private var aiming: Task<Void, Never>?
-    /// You already turned the crown or opened the list since the app came to the front: the cards stay
+    /// You already opened the list since the app came to the front: the conversations stay
     /// where they are. Until then, the phone may still be catching up and its order is the good one.
     @ObservationIgnored private var keepsPlaces = false
 
@@ -66,7 +65,6 @@ final class WatchCards {
     }
 
     var selected: WalkieContext.Choice? { cards.first { $0.sessionId == selectedId } }
-    var index: Int { cards.firstIndex { $0.sessionId == selectedId } ?? 0 }
     var selectedWords: WalkieWords? { selectedId.flatMap { words[$0] } }
 
     private func startThread() {
@@ -169,7 +167,7 @@ final class WatchCards {
         cards = WalkieContext.arranged(phone.walkie?.choices ?? [], after: keepsPlaces ? cards : [])
         // The receiver was changed on another device.
         let receiver = phone.walkie?.targetId
-        if receiver != target, aiming == nil {
+        if receiver != target {
             target = receiver
             if let receiver { selectedId = receiver }
         }
@@ -177,7 +175,7 @@ final class WatchCards {
         if selectedId != before { startThread() }
     }
 
-    /// The crown, a swipe or the list: shown now, and the receiver on every device once it stays.
+    /// From the list, or its notification: shown now, and the receiver on every device.
     func select(_ sessionId: String, byHand: Bool = true) {
         guard sessionId != selectedId, cards.contains(where: { $0.sessionId == sessionId }) else { return }
         WatchVoice.shared.stop("another conversation")
@@ -185,18 +183,11 @@ final class WatchCards {
         problem = nil
         selectedId = sessionId
         startThread()
-        aiming?.cancel()
-        aiming = Task {
-            try? await Task.sleep(for: .seconds(0.8))
-            guard !Task.isCancelled else { return }
-            aim()
-        }
+        aim()
     }
 
     /// The card on screen is who hears you.
     private func aim() {
-        aiming?.cancel()
-        aiming = nil
         guard let selectedId else { return }
         target = selectedId
         phone.aimWalkie(at: selectedId)
@@ -234,8 +225,6 @@ final class WatchCards {
 
     /// Keeps the card on screen up to date while the app is in front.
     func follow(_ sessionId: String) async {
-        // Passing by on the crown.
-        try? await Task.sleep(for: .seconds(0.3))
         while !Task.isCancelled {
             // While you talk nothing changes, sounds or taps.
             if !WatchWalkie.shared.isBusy {

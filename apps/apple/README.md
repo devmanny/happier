@@ -564,11 +564,11 @@ starts again when the app is back in front. "Oído" (`ToggleOidoIntent`) is also
 the watch for the Ultra's Action button (Settings › Action Button › Shortcut), Siri and Shortcuts: it
 opens the app (a recording can't start from the background), listens or stops, and taps the wrist.
 
-**Walkie-talkie.** The watch shows one card per conversation (`WatchCards`, `WalkieView`): the crown
-turns through the pinned ones, in the order of the iPhone's Pinned section, and then the most recent, 15 in all
-without the ones another started. They keep their place from the first turn of the crown until the app is next opened,
-turning it up goes up the list (`WalkieCrown`). The screen goes past the system's margins to the edge, with the buttons following the corners,
-and the one on screen hears you. The receiver is an account setting (`nativeWalkieSessionV1`), so any
+**Walkie-talkie.** The watch shows one conversation (`WatchCards`, `WalkieView`), which the crown and the
+finger scroll. Its name, a glass button on top, lists the others to pick from: the pinned ones, in the order
+of the iPhone's Pinned section, and then the most recent, 15 in all without the ones another started. They
+keep their place from when the list is opened until the app is next opened. The screen goes past the
+system's margins to the edge, with the buttons following the corners, and the one on screen hears you. The receiver is an account setting (`nativeWalkieSessionV1`), so any
 device can change it: also **Receive Walkie-Talkie** in a conversation's ⓘ menu or its context menu in
 the list, where a small watch marks it. The iPhone leaves the watch the receiver and the list
 (`WalkieContext`, in the application context; a new receiver goes at once, not at the widgets' pace). A
@@ -579,7 +579,7 @@ A card shows what you said last, in blue, and what the agent answered. While it'
 asks the iPhone for the last messages (`WatchMessage.words` → `HappierStore.walkieWords`, read without
 opening the conversation, with yours still waiting for the agent), every 25 s, or every 5 s while the
 agent works, owes an answer or is being read. `WalkieWords.main` picks the answer since your last message,
-skipping the short asides after it ("nothing else found"), and the card opens there (`anchorId`). The finger
+skipping the short asides after it ("nothing else found"), and the card opens there (`anchorId`). The crown or the finger
 moves inside the conversation, never to another one: down to the rest of a long answer, up to older messages,
 which load on the way (`WatchMessage.olderWords`). Touching one reads it aloud, and holding it also reads what the
 agent said after it (`WalkieWords.recap`), unless the speaker is crossed out.

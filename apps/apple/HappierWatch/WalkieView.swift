@@ -1,8 +1,9 @@
 import HappierKit
 import SwiftUI
 
-/// One card per conversation: what the agent answered, listen to it, and hold to talk. The crown turns
-/// through the conversations, and only it; the finger moves inside this one. The name lists them all.
+/// One conversation: what the agent answered, listen to it, and hold to talk. The crown and the finger move
+/// inside it. Its name, the glass button on top, is how to go to another: turning the crown used to change
+/// it, and what was said went to the wrong one (Manny, Dec 2026).
 struct WalkieView: View {
     private enum Sheet: Identifiable {
         case conversations
@@ -16,18 +17,17 @@ struct WalkieView: View {
     @Environment(WatchVoice.self) private var voice
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isLuminanceReduced) private var isDimmed
-    @State private var crown = 0.0
     @State private var sheet: Sheet?
-    @FocusState private var crownFocused: Bool
 
     private struct Following: Equatable {
         let sessionId: String?
         let active: Bool
     }
 
+    private static let nameHeight = 34.0
+
     private var busy: Bool { walkie.isBusy }
     private var hasComputer: Bool { phone.walkie?.hasComputer == true }
-    private var crownRange: ClosedRange<Double> { WalkieCrown.range(count: cards.cards.count) }
 
     var body: some View {
         // Over something without a size of its own: what's here never pushes the button from under your finger.
@@ -45,19 +45,7 @@ struct WalkieView: View {
         // Impossible to miss: the whole screen says that letting go here deletes it.
         .background { if walkie.button.willCancel { Color.red.ignoresSafeArea() } }
         .animation(.easeOut(duration: 0.12), value: walkie.button.willCancel)
-        .focusable(!busy)
-        .focused($crownFocused)
-        .digitalCrownRotation($crown, from: crownRange.lowerBound, through: crownRange.upperBound,
-                              by: 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
-        .onChange(of: WalkieCrown.index(at: crown)) { _, index in
-            guard !busy, cards.cards.indices.contains(index) else { return }
-            cards.select(cards.cards[index].sessionId)
-        }
-        .onChange(of: cards.index, initial: true) { _, index in
-            if WalkieCrown.index(at: crown) != index { crown = WalkieCrown.turn(of: index) }
-        }
         .onChange(of: phone.walkie) { _, _ in cards.contextChanged() }
-        .onChange(of: sheet == nil, initial: true) { _, closed in if closed { crownFocused = true } }
         .onChange(of: cards.asksWhom, initial: true) { _, asks in
             guard asks else { return }
             cards.asksWhom = false
@@ -66,9 +54,6 @@ struct WalkieView: View {
             atOnce.disablesAnimations = true
             withTransaction(atOnce) { sheet = .conversations }
         }
-        // The finger on the messages must not take the crown to them.
-        .onChange(of: crownFocused) { _, focused in if !focused, sheet == nil, !busy { crownFocused = true } }
-        .onChange(of: busy) { _, busy in if !busy { crownFocused = true } }
         .onChange(of: isDimmed, initial: true) { _, dimmed in
             cards.isDimmed = dimmed
             voice.note(dimmed ? "dimmed" : "bright")
@@ -131,30 +116,47 @@ struct WalkieView: View {
     }
 
     private func card(_ card: WalkieContext.Choice) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { sheet = .conversations } label: {
-                HStack(spacing: 6) {
-                    AgentBadge(agentId: card.agentId, size: 20)
-                    Text(card.title).font(.headline).lineLimit(1)
-                    Spacer(minLength: 0)
-                    // Here and not above the buttons, where they'd take a line from the messages.
-                    if cards.selectedWords?.working == true {
-                        Image(systemName: "ellipsis").foregroundStyle(.blue).symbolEffect(.variableColor.iterative, isActive: !isDimmed)
-                            .accessibilityLabel("Working…")
-                    } else if let later = cards.selectedWords?.laterThanMain, later > 0 {
-                        Text("+\(later)").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("+\(later) after this")
-                    }
+        ThreadView(sessionId: card.sessionId)
+            // They fade as they go under the name: past it, a sliver of text would show below the time.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.nameHeight)
+                    Color.black.ignoresSafeArea(.container, edges: .bottom)
                 }
-                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-                .contentShape(Rectangle())
+                .padding(.top, -Self.nameHeight)
+                .padding(.horizontal, -6)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Lists the conversations")
-            ThreadView(sessionId: card.sessionId)
+            .safeAreaInset(edge: .top, spacing: 0) { name(card).padding(.bottom, 4) }
+            .id(card.sessionId)
+            .transition(.opacity)
+            .animation(.snappy(duration: 0.2), value: card.sessionId)
+    }
+
+    /// Glass over the messages, which pass under it.
+    private func name(_ card: WalkieContext.Choice) -> some View {
+        Button { sheet = .conversations } label: {
+            HStack(spacing: 6) {
+                AgentBadge(agentId: card.agentId, size: 20)
+                Text(card.title).font(.caption.weight(.semibold)).lineLimit(1)
+                // Here and not above the buttons, where they'd take a line from the messages.
+                if cards.selectedWords?.working == true {
+                    Image(systemName: "ellipsis").foregroundStyle(.blue).symbolEffect(.variableColor.iterative, isActive: !isDimmed)
+                        .accessibilityLabel("Working…")
+                } else if let later = cards.selectedWords?.laterThanMain, later > 0 {
+                    Text("+\(later)").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("+\(later) after this")
+                }
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.leading, 7)
+            .padding(.trailing, 11)
+            .frame(height: Self.nameHeight)
+            .contentShape(Capsule())
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .id(card.sessionId)
-        .transition(.opacity)
-        .animation(.snappy(duration: 0.2), value: card.sessionId)
+        .buttonStyle(.plain)
+        .accessibilityHint("Lists the conversations")
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var empty: some View {
@@ -405,8 +407,8 @@ private struct NewConversationRow: View {
     }
 }
 
-/// The conversation under the finger: it opens where the last answer starts, and goes back up through the
-/// older ones, loaded on the way. The crown isn't for this: it changes conversation.
+/// The conversation, for the crown and the finger: it opens where the last answer starts, and goes back up
+/// through the older ones, loaded on the way.
 private struct ThreadView: View {
     private static let sayingId = "saying"
 
@@ -415,8 +417,9 @@ private struct ThreadView: View {
     @Environment(WatchVoice.self) private var voice
     @Environment(\.isLuminanceReduced) private var isDimmed
     @State private var position = ScrollPosition(idType: String.self)
-    /// The finger moved it: new messages don't take it away from there.
+    /// The crown or the finger moved it: new messages don't take it away from there.
     @State private var isBrowsing = false
+    @FocusState private var hasCrown: Bool
     /// Yours that are shown whole.
     @State private var opened: Set<String> = []
 
@@ -447,11 +450,13 @@ private struct ThreadView: View {
             .font(.caption)
         }
         .scrollPosition($position, anchor: .top)
-        // The crown stays with the conversations (`WalkieView`).
-        .focusable(false)
+        // Without a touch first: it's the only thing here for the crown to move.
+        .focused($hasCrown)
+        .onAppear { hasCrown = true }
         .onScrollPhaseChange { _, phase in if phase == .interacting { isBrowsing = true } }
         .onChange(of: anchor, initial: true) { _, anchor in
-            guard let anchor, !isBrowsing || anchor == Self.sayingId else { return }
+            // The crown needn't go through that phase; the position knows who moved it.
+            guard let anchor, !(isBrowsing || position.isPositionedByUser) || anchor == Self.sayingId else { return }
             isBrowsing = false
             position.scrollTo(id: anchor, anchor: .top)
         }

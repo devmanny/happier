@@ -14,7 +14,7 @@ struct AgentBadge: View {
         ZStack {
             Circle().fill(.fill.tertiary)
             if let agentId {
-                Image("Agents/\(agentId)").resizable().scaledToFit().padding(size * 0.2)
+                Image("Agents/\(agentId)").renderingMode(.template).resizable().scaledToFit().padding(size * 0.2)
                     .foregroundStyle(Self.brand[agentId] ?? .primary)
             }
         }
