@@ -168,8 +168,8 @@ final class KeyboardModel {
     /// Starts a take said to the AI: what to write, or what to change in the text of ours.
     func ask() { ask(for: .ask) }
 
-    /// Has the text of ours written again, or changed as `change` says.
-    func rewrite(_ change: String?) { ask(for: .rewrite, change: change) }
+    /// Has the text of ours changed as `change` says.
+    func rewrite(_ change: String) { ask(for: .rewrite, change: change) }
 
     /// The take has been said.
     func done() { send(.init(action: .finish)) }

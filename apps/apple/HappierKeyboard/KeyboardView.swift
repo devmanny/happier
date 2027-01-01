@@ -104,15 +104,14 @@ struct KeyboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Changes one tap away. Rewrite leads while the text is still as it was dictated.
+    /// Changes one tap away. Proofread leads while the text is still as it was dictated.
     private var changes: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Self.gap) {
-                change("Rewrite", nil, leads: model.face == .dictated)
+                change("Proofread", Self.proofread, leads: model.face == .dictated)
                 change("Simpler", "Make it simpler")
                 change("Shorter", "Make it shorter")
                 change("In English", "Write it in English")
-                change("Proofread", Self.proofread)
             }
             .frame(minWidth: min(model.width, Self.widest) - 2 * Self.margin)
             .frame(maxHeight: .infinity)
@@ -132,7 +131,7 @@ struct KeyboardView: View {
     guiones, que se vea escrito en el teléfono. Déjalo en el idioma en que está
     """
 
-    private func change(_ title: LocalizedStringKey, _ change: String?, leads: Bool = false) -> some View {
+    private func change(_ title: LocalizedStringKey, _ change: String, leads: Bool = false) -> some View {
         Button { model.rewrite(change) } label: {
             Text(title)
                 .font(.system(size: 14.5, weight: leads ? .semibold : .medium))
