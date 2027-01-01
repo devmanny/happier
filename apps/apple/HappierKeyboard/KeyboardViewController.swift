@@ -11,43 +11,35 @@ private let log = Logger(subsystem: "dev.happier.apple", category: "keyboard")
 final class KeyboardViewController: UIInputViewController {
     private lazy var model = KeyboardModel(controller: self)
 
-    /// The keyboard's height, the one size a keyboard has a say in. Under the system's own
-    /// constraints, which win while it animates in or floats.
-    private lazy var height: NSLayoutConstraint = {
-        let height = view.heightAnchor.constraint(equalToConstant: KeyboardView.height)
-        height.priority = .required - 1
-        return height
-    }()
-
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The system gives a keyboard its width: the screen's, or a narrow one while it floats on an
-        // iPad. What's inside only fills it, by its frame. Held by constraints, the content's own
-        // size counted too: one laid out for the full width kept the floating keyboard from narrowing.
+        // The system gives a keyboard its width: the screen's, or a narrow one while it floats on an iPad.
+        // Its height is ours to say, and the system only hears it through content held to all four edges.
+        // Set on `view` alone it's ignored, `allowsSelfSizing` or not: the keyboard keeps the height of
+        // the one shown before it, giant or squashed (measured on an iPad, docked and floating).
         let host = UIHostingController(rootView: KeyboardView(model: model))
         host.sizingOptions = []
         host.safeAreaRegions = []
         host.view.backgroundColor = .clear
-        host.view.frame = view.bounds
-        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
         view.addSubview(host.view)
         view.clipsToBounds = true
+        // Under the system's own, which say otherwise while the keyboard comes in.
+        let height = host.view.heightAnchor.constraint(equalToConstant: KeyboardView.height)
+        height.priority = .required - 1
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            height,
+        ])
         host.didMove(toParent: self)
     }
 
-    override func updateViewConstraints() {
-        super.updateViewConstraints()
-        // Once the keyboard is on its way in: before, the view still has the size it was made with.
-        if appearing, !height.isActive { height.isActive = true }
-    }
-
-    private var appearing = false
-
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        appearing = true
-        view.setNeedsUpdateConstraints()
         model.appeared()
     }
 
