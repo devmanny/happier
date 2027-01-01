@@ -482,6 +482,75 @@ import Testing
     }
 }
 
+@Suite struct KeyboardReturnWhenDoneTests {
+    private let field = UUID()
+
+    private func status(_ phase: DictationKeyboard.Status.Phase, take: Int = 4, kind: DictationKeyboard.TakeKind? = .ask, text: String = "",
+                        final: Bool = false, error: String? = nil) -> DictationKeyboard.Status {
+        .init(phase: phase, take: take, kind: kind, text: text, final: final, heartbeat: .now, error: error)
+    }
+
+    private func tapped() -> KeyboardReturnWhenDone {
+        var key = KeyboardReturnWhenDone()
+        key.tapped(during: 4, field: field)
+        return key
+    }
+
+    private func presses(_ key: inout KeyboardReturnWhenDone, _ status: DictationKeyboard.Status, field: UUID?) -> Bool {
+        key.shouldPress(status, field: field)
+    }
+
+    @Test func itWaitsForTheMessageAndIsPressedOnce() {
+        var key = tapped()
+        for phase in [DictationKeyboard.Status.Phase.recording, .finishing, .writing] {
+            #expect(!presses(&key, status(phase, text: "dile que llego tarde"), field: field))
+            #expect(key.isWaiting)
+        }
+        let written = status(.ready, text: "voy a llegar tarde", final: true)
+        #expect(presses(&key, written, field: field))
+        #expect(!key.isWaiting)
+        // The app says the same again with every heartbeat.
+        #expect(!presses(&key, written, field: field))
+    }
+
+    @Test func aDictationIsSentOnceItsLastWordsAreTyped() {
+        var key = tapped()
+        #expect(!presses(&key, status(.finishing, kind: nil, text: "ya voy"), field: field))
+        #expect(presses(&key, status(.ready, kind: nil, text: "ya voy para allá", final: true), field: field))
+    }
+
+    @Test func nothingIsSentWhenTheMessageWasNotWritten() {
+        // What was in the field before would go out instead of what was asked for.
+        var failed = tapped()
+        #expect(!presses(&failed, status(.ready, final: true, error: "No connection"), field: field))
+        #expect(!failed.isWaiting)
+        var unheard = tapped()
+        #expect(!presses(&unheard, status(.ready, final: true), field: field))
+        #expect(!unheard.isWaiting)
+        // The microphone was taken halfway: part of what was said isn't there.
+        var cut = tapped()
+        #expect(!presses(&cut, status(.ready, kind: nil, text: "ya voy", final: true, error: "The microphone was taken"), field: field))
+    }
+
+    @Test func nothingIsSentInAnotherField() {
+        var key = tapped()
+        #expect(!presses(&key, status(.ready, text: "voy a llegar tarde", final: true), field: UUID()))
+        #expect(!key.isWaiting)
+        // A field that doesn't say which one it is can't be told from the one it was tapped in.
+        var unnamed = tapped()
+        #expect(presses(&unnamed, status(.ready, text: "voy a llegar tarde", final: true), field: nil))
+    }
+
+    @Test func anotherTakeOrAnEditLetsGoOfIt() {
+        var key = tapped()
+        #expect(!presses(&key, status(.ready, take: 5, text: "otra cosa", final: true), field: field))
+        #expect(!key.isWaiting)
+        var cancelled = tapped()
+        cancelled.cancel()
+        #expect(!presses(&cancelled, status(.ready, text: "voy a llegar tarde", final: true), field: field))
+    }
+}
+
 /// Tapping the microphone with it off opens Happier to turn it on; back in the app you were typing
 /// in, the take starts by itself: the tap already asked for it.
 @Suite struct KeyboardAutoStartTests {
