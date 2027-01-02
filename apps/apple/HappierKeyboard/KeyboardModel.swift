@@ -409,6 +409,7 @@ final class KeyboardModel {
         autoStart.opened(for: action, change: change)
         saveAutoStart()
         wait()
+        channel?.send(.init(action: .microphone))
         if controller?.openApp(DictationKeyboard.openURL) != true { giveUp() }
     }
 

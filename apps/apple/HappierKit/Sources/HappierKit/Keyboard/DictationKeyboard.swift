@@ -126,6 +126,9 @@ public enum DictationKeyboard {
             case finish
             /// Stop listening and drop the take's last words.
             case cancel
+            /// Turn the microphone on, sent as the keyboard opens Happier. The link that opens it can reach
+            /// a window that does nothing with it, and this reaches the app whichever comes to the front.
+            case microphone
             /// Turn the microphone off now.
             case endStandby
             /// The message went out mid-take: end this take, dropping what's still being

@@ -3,6 +3,7 @@ import AVFoundation
 import HappierKit
 import os
 import SwiftUI
+import UIKit
 
 /// The app's side of the dictation keyboard. A keyboard can't use the microphone, so the keyboard
 /// opens the app (`happier-native://keyboard-dictation`), which turns the microphone on and keeps it
@@ -39,9 +40,27 @@ final class DictationKeyboardService {
     @ObservationIgnored private var voice: Task<Void, Never>?
     /// The text in the field the take under way is about.
     @ObservationIgnored private var draft: DictationKeyboard.Draft?
+    @ObservationIgnored private var start = KeyboardMicrophoneStart()
+    @ObservationIgnored private let panel = DictationKeyboardPanelWindow()
+    @ObservationIgnored private var appObservers: [any NSObjectProtocol] = []
 
     init(store: HappierStore) {
         self.store = store
+        // The app's own notices, not a window's phase: that one comes from the main window alone, which can
+        // be closed or in another space, and a late "background" in it took the panel away.
+        let center = NotificationCenter.default
+        appObservers = [
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.appBecameActive() }
+            },
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.appEnteredBackground() }
+            },
+            // The app can count as active a moment before its window does.
+            center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, self.showsPanel { self.panel.show(self) } }
+            },
+        ]
         guard let channel else {
             Self.log.error("keyboard dictation: the App Group container isn't reachable")
             return
@@ -60,11 +79,44 @@ final class DictationKeyboardService {
 
     var microphoneOn: Bool { standby != nil }
 
-    /// Opened from the keyboard: the microphone on, nothing more. The panel sends you back, and the
-    /// keyboard's next tap starts the take where you're typing.
-    func openedFromKeyboard() {
+    private static var inFront: Bool { UIApplication.shared.applicationState == .active }
+
+    /// The keyboard opened Happier: the microphone on, nothing more. The panel sends you back, and the
+    /// keyboard starts the take where you're typing.
+    func microphoneAsked() {
+        if standby != nil {
+            extendStandby()
+        } else {
+            status.error = nil
+            follow(start.asked(inFront: Self.inFront))
+        }
+        if Self.inFront { showPanel() }
+    }
+
+    private func showPanel() {
         showsPanel = true
-        Task { _ = await turnOnMicrophone() }
+        panel.show(self)
+    }
+
+    private func follow(_ step: KeyboardMicrophoneStart.Step) {
+        switch step {
+        case .wait:
+            break
+        case .start:
+            Task { await turnOnMicrophone() }
+        case .retry(let seconds):
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                follow(start.retryDue(inFront: Self.inFront))
+            }
+        case .giveUp:
+            Self.log.error("keyboard dictation: the microphone never started")
+            publish()
+            let report: JSONValue = ["kind": "keyboardMicrophoneRefused", "error": .string(status.error ?? ""),
+                                     "windows": .number(Double(UIApplication.shared.connectedScenes.count))]
+            guard let data = try? JSONEncoder().encode(report) else { return }
+            Task { await store.saveDeviceDiagnostic(data, kind: .diagnostic, origin: MetricKitReports.origin()) }
+        }
     }
 
     /// Ends the take, typing its last words.
@@ -80,7 +132,12 @@ final class DictationKeyboardService {
     /// Back in Happier: a keyboard take still recording was left behind in the app you were typing
     /// in (no stop tapped). It ends here, typing its last words there; left running it would keep
     /// Whisper working and hold the audio, so reading a message aloud wouldn't start.
-    func appBecameActive() {
+    private func appBecameActive() {
+        // Asked for while Happier slept, or on its way to the front.
+        commandArrived()
+        let step = start.cameToFront()
+        if step == .start { showPanel() }
+        follow(step)
         // Only back from the background: on an iPad, Happier's window can stay on screen beside the
         // app being typed in and turn active again as focus moves, while the keyboard's take goes on.
         guard cameFromBackground else { return }
@@ -92,8 +149,9 @@ final class DictationKeyboardService {
 
     /// Happier left the screen: the panel is done, and a take still recording when it comes back
     /// was left behind.
-    func appEnteredBackground() {
+    private func appEnteredBackground() {
         showsPanel = false
+        panel.remove()
         cameFromBackground = true
     }
 
@@ -257,17 +315,17 @@ final class DictationKeyboardService {
 
     // MARK: The microphone
 
-    /// Turns the microphone on for the keyboard (or keeps it on longer). Only from the foreground:
-    /// iOS doesn't let an app in the background start recording.
-    private func turnOnMicrophone() async -> Bool {
-        if standby != nil {
-            extendStandby()
-            return true
+    /// Turns the microphone on for the keyboard. Only in front: iOS doesn't let an app in the background
+    /// start recording (`KeyboardMicrophoneStart`).
+    private func turnOnMicrophone() async {
+        guard standby == nil else {
+            start.settled()
+            return extendStandby()
         }
         guard await AVAudioApplication.requestRecordPermission() else {
+            start.settled()
             status.error = String(localized: "Allow the microphone for Happier in Settings to dictate.")
-            publish()
-            return false
+            return publish()
         }
         do {
             standby = try await Microphone.shared.attach(.standby, onBuffer: { _ in }, onPhase: { [weak self] phase in
@@ -277,16 +335,16 @@ final class DictationKeyboardService {
             })
         } catch {
             Self.log.error("keyboard dictation: microphone didn't start: \(String(describing: error), privacy: .public)")
-            status.error = error.localizedDescription
-            publish()
-            return false
+            let step = start.refused(inFront: Self.inFront)
+            if step == .giveUp { status.error = error.localizedDescription }
+            return follow(step)
         }
+        start.settled()
         await WhisperRuntime.shared.keepLoadedInBackground(true)
         Self.log.notice("keyboard dictation: microphone on")
         startHeartbeat()
         status.phase = .ready
         extendStandby()
-        return true
     }
 
     private func microphoneLost() {
@@ -337,6 +395,8 @@ final class DictationKeyboardService {
             if dictation.isRecording { dictation.stop() }
             if status.kind != nil { status.text = "" }
             takeEnded()
+        case .microphone:
+            microphoneAsked()
         case .endStandby:
             turnOff()
         case .next:

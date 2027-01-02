@@ -102,7 +102,11 @@ A keyboard can't use the microphone or hold a Whisper model, so the app does the
 first tap opens Happier (`happier-native://keyboard-dictation`), which only turns the microphone on
 (`AudioUse.standby`, mixing like Oído) and explains how to go back with the system's ◀, which returns
 to the exact app you came from; back there, the keyboard starts the take by itself once the
-microphone is on (`KeyboardAutoStart`, within 2 minutes of the tap). The microphone then
+microphone is on (`KeyboardAutoStart`, within 2 minutes of the tap). The keyboard also asks by command
+(`Command.Action.microphone`): on an iPad the link can go to a window that does nothing with it (a
+conversation's own). The microphone starts once Happier is in front, its space slid in, and is tried
+again if iOS refuses it on the way (`KeyboardMicrophoneStart`); the explanation shows in a window of its
+own, over whatever Happier had open (`DictationKeyboardPanelWindow`). The microphone then
 stays on in the background for 5 minutes after the last take
 (`DictationKeyboardService.standbyDuration`), and Whisper stays loaded meanwhile
 (`WhisperRuntime.keepLoadedInBackground`), so later taps start takes without leaving the app in

@@ -65,8 +65,7 @@ struct RootView: View {
                 if store.handleTerminalConnectLink(url.absoluteString) { AppHaptics.light() }
             case .keyboardDictation:
                 #if os(iOS)
-                showBrowser = false
-                AppDelegate.current?.keyboard.openedFromKeyboard()
+                AppDelegate.current?.keyboard.microphoneAsked()
                 #endif
             case .website:
                 browser.show(url, forSession: nil)
@@ -78,9 +77,6 @@ struct RootView: View {
             }
         }
         .modifier(BrowserSheet(shown: $showBrowser))
-        #if os(iOS)
-        .modifier(DictationKeyboardSheet())
-        #endif
         .sheet(isPresented: $showCookieImport) {
             NavigationStack { SafariCookieImportView(requestID: cookieImportID) }
         }
